@@ -1,0 +1,81 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Weave
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **Weave**! Please search [existing issues](https://github.com/Bistutu/weave/issues) before filing a new report, and never include personal credentials or private workspace databases.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear, concise description of the bug and what you expected to happen instead.
+      placeholder: Describe the actual behavior vs. expected behavior...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps to reliably trigger the issue.
+      placeholder: |
+        1. Open Weave and switch to Task Map
+        2. Press '...'
+        3. Observe '...'
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows (x64)
+        - Windows (ARM64)
+        - Linux / Debian (x64)
+        - Linux / Debian (ARM64)
+        - Built from source / Browser dev mode
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Weave version & OS version
+      description: Include the app version (or commit hash) and your OS release.
+      placeholder: e.g. Weave 0.7.9 on macOS 15.2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Task Mind Map / Canvas
+        - Dependency Graph
+        - Terminal Leaves
+        - Kanban Board
+        - Task Inspector / Editor / Images
+        - Keyboard Shortcuts / Drag & Drop
+        - Backup / Import / Trash / Version History
+        - MCP / AI Agent Integration
+        - Settings / Theme / Localization (EN / ZH)
+        - Desktop Window / Packaging / Launch
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots, logs, or additional context
+      description: Attach screenshots, console errors, or any extra context that helps diagnose the issue.
+    validations:
+      required: false

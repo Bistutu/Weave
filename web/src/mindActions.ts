@@ -1,5 +1,6 @@
 import type { Ref, ShallowRef } from 'vue'
 import { ApiError } from './api.ts'
+import { tText as t } from './localeText.ts'
 import type { Task } from './model.ts'
 import type { MindNode, Outline } from './outline.ts'
 import { topicKey } from './outline.ts'
@@ -12,9 +13,9 @@ export async function runCopyBranch(graph: Outline, roots: readonly Task[], form
   try {
     const { writePlanClipboard } = await import('./branchClipboard.ts')
     await writePlanClipboard(graph, roots, format)
-    onNotice('已复制分支')
+    onNotice(t('已复制分支'))
   } catch (e) {
-    onError(e instanceof ApiError ? e.message : '无法写入剪贴板。')
+    onError(e instanceof ApiError ? e.message : t('无法写入剪贴板。'))
   }
 }
 

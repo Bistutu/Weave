@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { outline, visibleTopics } from '../web/src/outline.ts'
-import { layoutTerminals, moveInTerminals, terminalsByProject } from '../web/src/terminalTopics.ts'
+import { layoutTerminals, moveInTerminals, syncLeavesPosition, syncLeavesRoute, terminalsByProject } from '../web/src/terminalTopics.ts'
 import type { Project, Task } from '../web/src/model.ts'
 
 const projects: Project[] = [
@@ -28,7 +28,7 @@ test('gathers true terminal tasks in original branch order and retains their tas
   assert.deepEqual(terminalsByProject(outline(projects, tasks, { branch: 5 })).get('p1')?.map(node => node.key), ['t5'])
 })
 
-test('lays out terminals at one semantic depth with a responsive grid and windowing', () => {
+test('lays out terminals at one semantic depth with a responsive grid and windowing', async () => {
   const graph = outline(projects, tasks)
   const wide = layoutTerminals(graph, 1050)
   const narrow = layoutTerminals(graph, 390)
@@ -56,4 +56,25 @@ test('lays out terminals at one semantic depth with a responsive grid and window
   const topLevel = wide.nodes.get('t5')!
   assert.ok(topLevel.height < card.height, 'cards without parent origin stay compact')
   assert.ok(visibleTopics(wide, { x: card.x, y: card.y + card.height - 4, width: 50, height: 6 }).includes(card))
+
+  const pos = { left: 10, top: 20, zoom: 1 }
+  let restored: typeof pos | undefined
+  const cam = { capturePosition: () => pos, restorePosition: (p: typeof pos) => { restored = p } }
+  const saved = syncLeavesPosition('leaves', 'mind', 'w', true, true, 'leaves:w', undefined, cam)
+  assert.deepEqual(saved, { key: 'mind:w', position: pos })
+  assert.equal(syncLeavesPosition('leaves', 'mind', 'w', false, false, 'leaves:w', saved, cam), undefined)
+  syncLeavesPosition('mind', 'leaves', 'w', true, true, 'mind:w', saved, cam)
+  assert.deepEqual(restored, pos)
+  assert.equal(syncLeavesPosition('map', 'mind', 'w', false, false, 'map:w', saved, cam), saved)
+
+  let cleared = false, swept: boolean[] = [], zoomed: number[] = [], revealed: string[] = []
+  await syncLeavesRoute([null, null, undefined, 'leaves'], [null, null, undefined, 'mind'], false, false, 'leaves:w', saved,
+    () => { cleared = true }, false, r => swept.push(r),
+    { setZoom: async v => { zoomed.push(v) }, reveal: async k => { revealed.push(k) } }, () => 'leaves', () => 't1')
+  assert.deepEqual([cleared, swept, zoomed, revealed], [false, [true], [1], ['t1']])
+  await syncLeavesRoute([null, null, undefined, 'mind'], [null, null, undefined, 'leaves'], false, true, 'mind:w', saved,
+    () => { cleared = true }, false, r => swept.push(r),
+    { setZoom: async () => {}, reveal: async () => {} }, () => 'mind', () => 't1')
+  assert.equal(cleared, true)
+  assert.equal(swept.at(-1), false)
 })

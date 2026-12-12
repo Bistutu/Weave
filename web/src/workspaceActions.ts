@@ -1,6 +1,7 @@
 import { nextTick } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import { ApiError, message } from './api.ts'
+import { tText as t } from './localeText.ts'
 import { parseView } from './model.ts'
 import type { Change, Filter, Project, Task, TaskIndex, TopicMoveGroup, ViewState } from './model.ts'
 import { projectKey, topicKey } from './outline.ts'
@@ -270,7 +271,7 @@ export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView 
   if (view === 'leaves' && !ctx.hasTerminals()) {
     const canEnter = ctx.captureViewFocus()
     try { await ctx.loadTerminals() }
-    catch { ctx.notice('暂时无法打开末端任务，请重试。'); return }
+    catch { ctx.notice(t('暂时无法打开末端任务，请重试。')); return }
     if (!canEnter()) return
   }
   const from = ctx.state.view

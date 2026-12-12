@@ -1,12 +1,13 @@
 import { nextTick, watch } from 'vue'
 import type { Ref } from 'vue'
 import { ApiError, message, send, writeReplyUncertain } from './api.ts'
+import { tText as t } from './localeText.ts'
 import type { Change, Project } from './model.ts'
 
 type Projects = Readonly<Ref<Project[]>>
 let projectOrder: Promise<boolean> | undefined
 let hint: HTMLElement | undefined
-const orderChanged = '项目顺序已更新，请重新排序。'
+const orderChanged = () => t('项目顺序已更新，请重新排序。')
 
 export function clearProjectHint(event?: DragEvent) {
   if (event?.relatedTarget instanceof Node && hint?.contains(event.relatedTarget)) return
@@ -66,13 +67,13 @@ export async function reorderProjects(projects: Projects, moving: number, anchor
     try {
       await accept(await send<Change>('projects/order', 'PATCH', { before, order }))
       if (hasOrder()) return true
-      report(orderChanged)
+      report(orderChanged())
     } catch (error) {
       const uncertain = writeReplyUncertain(error)
       const conflict = error instanceof ApiError && error.status === 409
       if (uncertain || conflict) await refresh()
       if (uncertain && hasOrder()) return true
-      report(conflict ? orderChanged : message(error))
+      report(conflict ? orderChanged() : message(error))
     } finally { stop() }
     return false
   })()

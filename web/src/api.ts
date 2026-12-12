@@ -1,4 +1,5 @@
 import type { Snapshot, Task } from './model'
+import { tText as t } from './localeText.ts'
 
 const storageKey = 'weave.ui-session'
 
@@ -46,7 +47,7 @@ export function request(path: string, method = 'GET', body?: unknown, signal = A
 
 export async function readJSON<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => null)
-  if (!response.ok || !data) throw new ApiError(response.status, data?.error ?? '读取本地数据失败，请重试。', data?.code)
+  if (!response.ok || !data) throw new ApiError(response.status, data?.error ?? t('读取本地数据失败，请重试。'), data?.code)
   return data
 }
 
@@ -65,7 +66,7 @@ async function readSnapshot(knownRevision?: number) {
 }
 
 export function message(error: unknown) {
-  return error instanceof ApiError ? error.message : '暂时无法连接 Weave，请确认应用仍在运行。'
+  return error instanceof ApiError ? error.message : t('暂时无法连接 Weave，请确认应用仍在运行。')
 }
 
 export function creationRejected(error: unknown) {

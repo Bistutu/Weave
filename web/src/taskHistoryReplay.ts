@@ -1,4 +1,5 @@
 import { ApiError, message, writeReplyUncertain } from './api.ts'
+import { tText as t } from './localeText.ts'
 import { nextTick } from 'vue'
 import type { Change, Project, Task, TaskVersion, TopicMoveGroup } from './model.ts'
 import type { CreationUndo, createTaskUndoHistory, HistoryCommand, HistoryStep, SingleTaskUndo, TaskUndo, TaskWrite } from './taskUndo.ts'
@@ -73,7 +74,7 @@ export function createTaskHistoryReplay({
   async function apply(taskHistory: TaskHistory, command: HistoryCommand, action: HistoryStep) {
     const archiveRetry = pendingArchiveReplay?.step === action ? pendingArchiveReplay : undefined
     const task = archiveRetry?.task ?? tasks().get(action.id)
-    const reject = (text = '数据已更新，无法' + (command === 'undo' ? '撤销' : '重做')) => {
+    const reject = (text = t(command === 'undo' ? '数据已更新，无法撤销' : '数据已更新，无法重做')) => {
       if (!taskHistory.discard(action)) return
       notice(text)
     }
@@ -87,7 +88,7 @@ export function createTaskHistoryReplay({
           pendingArchiveReplay = { step: action }
           changed = Boolean(await commitTask(() => projectWrites.restore(action.id, action.version),
             () => ({ kind: 'archive-project', id: action.id, version: action.version + 1, taskCount: action.taskCount }),
-            (_, change) => change.missingDependencies ? '已恢复项目，部分跨项目依赖已移除' : '已恢复项目', action))
+            (_, change) => t(change.missingDependencies ? '已恢复项目，部分跨项目依赖已移除' : '已恢复项目'), action))
         }
       } else if (action.kind === 'archive-project') {
         const project = projects().get(action.id)
@@ -100,14 +101,14 @@ export function createTaskHistoryReplay({
           pendingArchiveReplay = { step: action }
           changed = Boolean(await commitTask(() => projectWrites.archive(action.id, action.version, action.taskCount),
             () => ({ kind: 'restore-project', id: action.id, version: action.version + 1, taskCount: action.taskCount }),
-            '项目已移到回收站', action))
+            t('项目已移到回收站'), action))
         }
       } else if (action.kind === 'restore') {
         if (task && !archiveRetry) reject()
         else {
           pendingArchiveReplay = { step: action }
           changed = Boolean(await commitTask(writes => writes.restoreTask(action.id, action.version),
-            change => undoForRestore(action, change), action.descendants?.length ? '已恢复分支' : '已恢复任务', action))
+            change => undoForRestore(action, change), t(action.descendants?.length ? '已恢复分支' : '已恢复任务'), action))
         }
       } else if (action.kind === 'group-placement') {
         const moves = taskHistory.replayMoves(action, tasks())
@@ -122,7 +123,7 @@ export function createTaskHistoryReplay({
           changed = Boolean(await commitTask(
             writes => (removing ? writes.undoCreation : writes.redoCreation)(action.requestId, versions),
             change => undoForCreationReplay(action, versions, change),
-            removing ? '已撤销新建' : '已恢复新建', action,
+            t(removing ? '已撤销新建' : '已恢复新建'), action,
           ))
           pendingCreationReplay = undefined
         } else reject()
@@ -157,7 +158,7 @@ export function createTaskHistoryReplay({
         } else {
           if (e.status !== 422) await refresh()
           const expired = e.status === 404 && (action.kind === 'restore' || action.kind === 'restore-project' || action.kind === 'restore-creation' || action.kind === 'images')
-          reject(expired ? '这次操作的恢复记录已不可用' : undefined)
+          reject(expired ? t('这次操作的恢复记录已不可用') : undefined)
         }
       } else reportError(message(e))
     }

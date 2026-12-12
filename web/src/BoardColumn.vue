@@ -6,6 +6,7 @@ import { firstAtOrAfter } from './layout'
 import { inheritsCompletion, taskState } from './completion'
 import { priorityLabels, statusLabels } from './model'
 import { taskLocation } from './taskLocation'
+import { t } from './locale'
 import type { Project, Status, Task, TaskIndex } from './model'
 
 const props = defineProps<{
@@ -178,13 +179,13 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
 
 <template>
   <section class="board-column" :class="{ 'drop-target': canDrop }" :data-column="status"
-    :aria-label="statusLabels[status]" @dragover="over" @dragleave="leave" @drop="drop">
+    :aria-label="t(statusLabels[status])" @dragover="over" @dragleave="leave" @drop="drop">
     <header class="board-col-header">
       <div class="task-state" :data-state="status"><Icon :name="status" :size="16" /></div>
-      <h2>{{ statusLabels[status] }}</h2>
+      <h2>{{ t(statusLabels[status]) }}</h2>
       <span class="board-count">{{ tasks.length }}</span>
-      <button class="icon-button" type="button" :aria-label="'在' + statusLabels[status] + '新建任务'"
-        :title="'在' + statusLabels[status] + '新建任务'" @click="emit('add', status)">
+      <button class="icon-button" type="button" :aria-label="t('在{status}新建任务', { status: t(statusLabels[status]) })"
+        :title="t('在{status}新建任务', { status: t(statusLabels[status]) })" @click="emit('add', status)">
         <Icon name="plus" :size="16" />
       </button>
     </header>
@@ -196,9 +197,9 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
           :data-task="task.id" :data-state="taskState(task, index)" :title="task.title" data-testid="board-card" :aria-pressed="selected === task.id"
           :class="{ selected: selected === task.id }" :style="{ top: cardTop + 'px', height: height + 'px' }"
           @click="emit('select', task.id)" @dragstart="startDrag($event, task)" @dragend="emit('start', null)">
-          <span v-if="index.pending.has(task.id)" class="task-state"><Icon name="blocked" :size="14" />受阻</span>
+          <span v-if="index.pending.has(task.id)" class="task-state"><Icon name="blocked" :size="14" />{{ t('受阻') }}</span>
           <span class="board-title">{{ task.title }}</span>
-          <span v-if="task.markers?.length" class="board-markers" aria-label="表情标记">
+          <span v-if="task.markers?.length" class="board-markers" :aria-label="t('表情标记')">
             <span v-for="emoji in task.markers" :key="emoji" class="board-marker">{{ emoji }}</span>
           </span>
           <span class="board-meta">
@@ -206,7 +207,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
               <span>{{ location }}</span>
             </span>
             <span class="board-meta-right">
-              <span v-if="task.priority" class="board-priority" :data-priority="task.priority">{{ priorityLabels[task.priority] }}</span>
+              <span v-if="task.priority" class="board-priority" :data-priority="task.priority">{{ t(priorityLabels[task.priority]) }}</span>
               <span v-if="task.owner" class="node-owner">{{ task.owner }}</span>
             </span>
           </span>

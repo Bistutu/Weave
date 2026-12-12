@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/Bistutu/weave/security/advisories/new
+    about: Privately report security vulnerabilities via GitHub Security Advisories instead of opening a public issue.
+  - name: Agent & MCP Integration Guide
+    url: https://github.com/Bistutu/weave/blob/main/docs/agent.md
+    about: Read how to connect local AI agents (Codex, Claude, and other MCP clients) to Weave.
+  - name: Contributing Guide
+    url: https://github.com/Bistutu/weave/blob/main/CONTRIBUTING.md
+    about: Learn how to build, test, and contribute to Weave.

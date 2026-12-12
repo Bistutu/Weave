@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import { taskQuery } from './model'
+import { t } from './locale'
 import type { Project, Task } from './model'
 import type { TaskFormValues } from './taskDraft'
 
@@ -35,17 +36,17 @@ function add(id: number) {
 
 <template>
   <div class="dependencies-field">
-    <label class="field"><span>前置任务</span>
-      <input :value="query" type="search" maxlength="140" placeholder="搜索标题或 #任务编号" @input="query = ($event.target as HTMLInputElement).value">
+    <label class="field"><span>{{ t('前置任务') }}</span>
+      <input :value="query" type="search" maxlength="140" :placeholder="t('搜索标题或 #任务编号')" @input="query = ($event.target as HTMLInputElement).value">
     </label>
-    <ul v-if="form.dependsOn.length" class="dependency-tags" aria-label="已选前置任务">
+    <ul v-if="form.dependsOn.length" class="dependency-tags" :aria-label="t('已选前置任务')">
       <li v-for="id in form.dependsOn" :key="id">
         <span>{{ byId.get(id)?.title ?? '#' + id }}</span>
-        <button type="button" class="icon-button" :aria-label="'移除前置任务 ' + (byId.get(id)?.title ?? id)"
+        <button type="button" class="icon-button" :aria-label="t('移除前置任务') + ' ' + (byId.get(id)?.title ?? id)"
           @click="form.dependsOn = form.dependsOn.filter(other => other !== id)"><Icon name="close" :size="14" /></button>
       </li>
     </ul>
-    <ul v-if="candidates.length" class="dependency-choices" aria-label="可选前置任务">
+    <ul v-if="candidates.length" class="dependency-choices" :aria-label="t('可选前置任务')">
       <li v-for="candidate in candidates" :key="candidate.id">
         <button type="button" @click="add(candidate.id)">
           <Icon name="plus" :size="15" /><span>{{ candidate.title }}</span>
@@ -53,6 +54,6 @@ function add(id: number) {
         </button>
       </li>
     </ul>
-    <small v-else-if="query.trim()" class="field-hint">没有匹配任务</small>
+    <small v-else-if="query.trim()" class="field-hint">{{ t('没有匹配任务') }}</small>
   </div>
 </template>

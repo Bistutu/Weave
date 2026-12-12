@@ -3,10 +3,20 @@ import { topicKey, wouldNestInItself } from './outline.ts'
 import { placement } from './topicPlacement.ts'
 import type { FlowLink, MindNode, MindScene, Outline } from './outline.ts'
 import type { Placement, Task } from './model.ts'
-import { dragTargetCard, rowDropIntent } from './canvasLinks.ts'
-import type { BranchDrop } from './canvasLinks.ts'
+import type { BranchDrop, DropIntent } from './canvasLinks.ts'
+import { tText as t } from './localeText.ts'
 
 export { openInkOverlay, releaseInkOverlay } from './canvasInkOverlay.ts'
+
+export function dragTargetCard(target: EventTarget | null) {
+  return target instanceof Element ? target.closest<HTMLElement>('.mind-node[data-mind-key],.mind-completed-group') : null
+}
+
+export function rowDropIntent(box: Pick<Box, 'y' | 'height'>, y: number, reorder = false): DropIntent {
+  const row = (y - box.y) / box.height
+  if (reorder) return row < .5 ? 'before' : 'after'
+  return row < .23 ? 'before' : row > .77 ? 'after' : 'child'
+}
 
 export interface DragGesture {
   source: string
@@ -39,6 +49,29 @@ export interface MindDragHost {
   move: (task: Task, target: Placement, branches: Task[]) => Promise<void>
 }
 
+export function canvasPointAt(el: HTMLElement | undefined, origin: Point, zoom: number, x: number, y: number): Point | undefined {
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  const left = x - rect.left, top = y - rect.top
+  if (left < 0 || top < 0 || left > el.clientWidth || top > el.clientHeight) return
+  return { x: (left + el.scrollLeft - origin.x) / zoom, y: (top + el.scrollTop - origin.y) / zoom }
+}
+
+let activeDragPan: ReturnType<typeof createDragPan> | undefined
+export function resetDragPan() { activeDragPan = undefined }
+export function stepDragPan(el: HTMLElement, point: Point, time: number) {
+  return (activeDragPan ??= createDragPan())(el, point, time)
+}
+export function paintDragAt(
+  ctx: CanvasRenderingContext2D, el: HTMLElement, origin: Point, zoom: number,
+  scene: MindScene, sourceKey: string | undefined,
+  preview: { point: Point; drop?: BranchDrop; promote?: DragPromoteState },
+  position: (node: MindNode) => Point, dark = false,
+) {
+  const pointer = canvasPointAt(el, origin, zoom, preview.point.x, preview.point.y)
+  if (pointer) paintDragPreview(ctx, scene, sourceKey, pointer, preview.drop, position, preview.promote, dark)
+}
+
 export function createMindDragFromRefs(
   scene: { value: MindScene },
   base: { value: Outline },
@@ -47,7 +80,7 @@ export function createMindDragFromRefs(
   faded: { value: ReadonlyMap<string, number> | undefined },
   poses: { value: ReadonlyMap<string, Point> | undefined },
   zoom: { value: number },
-  camera: Pick<MindDragHost, 'pointAt' | 'coordinates' | 'movingLinks' | 'schedule'>,
+  camera: Pick<MindDragHost, 'coordinates' | 'movingLinks' | 'schedule'> & { pointAt?: MindDragHost['pointAt']; origin?: { value: Point } },
   dragged: { value: DragGesture | undefined },
   drop: { value: BranchDrop | undefined },
   dragPoint: { value: Point | undefined },
@@ -58,7 +91,9 @@ export function createMindDragFromRefs(
   return createMindDragController({
     scene: () => scene.value, base: () => base.value, viewport: () => viewport.value,
     visible: () => visible.value, faded: () => faded.value, poses: () => poses.value,
-    zoom: () => zoom.value, pointAt: camera.pointAt, coordinates: camera.coordinates,
+    zoom: () => zoom.value,
+    pointAt: camera.pointAt ?? ((x, y) => canvasPointAt(viewport.value, camera.origin!.value, zoom.value, x, y)),
+    coordinates: camera.coordinates,
     movingLinks: camera.movingLinks, schedule: camera.schedule,
     getDragged: () => dragged.value, setDragged: v => { dragged.value = v },
     getDrop: () => drop.value, setDropState: v => { drop.value = v },
@@ -640,7 +675,7 @@ function drawRoundedSlot(ctx: CanvasRenderingContext2D, box: Box, accent: string
 
 function drawDragBadge(ctx: CanvasRenderingContext2D, pointer: Point, title: string, promote?: DragPromoteState, dark = false) {
   const palette = dragPalette(dark)
-  const hint = promote ? (promote.ready ? ' · 松手独立为主主题' : ' · 按住独立为主主题') : ''
+  const hint = promote ? ' · ' + t(promote.ready ? '松手独立为主主题' : '按住独立为主主题') : ''
   const label = (title.length > 16 ? title.slice(0, 15) + '…' : title) + hint
   ctx.save()
   ctx.font = '600 11.5px "PingFang SC", system-ui, sans-serif'

@@ -1,27 +1,101 @@
 <script lang="ts">
 import type { MindScene } from './outline'
 import type { Box, Point } from './layout'
-import { beginCanvasMotion, planCanvasMotion } from './canvasMotion.ts'
+import { beginCanvasMotion, celebrateCompletion, paintFlowStream, paintTracePulse, planCanvasMotion, stepCanvasMotion } from './canvasMotion.ts'
 import type { Ghost, RunningCanvasMotion } from './canvasMotion.ts'
 export * from './canvasMotion.ts'
 
-export function startSceneMotion(
-  previous: MindScene, next: MindScene, bounds: Box, duration: number,
-  before: { left: number; top: number }, after: { left: number; top: number },
-  oldOffset: Point, newOffset: Point, zoom: number,
-  state: { poses?: ReadonlyMap<string, Point>; faded?: ReadonlyMap<string, number>; ghosts: Ghost[]; transition?: RunningCanvasMotion },
+export function runSceneMotion(
+  previous: MindScene, next: MindScene, held: { frame: { left: number; top: number }; origin: Point } | undefined,
+  sameRoot: boolean, widthChanged: boolean, duration: number, el: HTMLElement | undefined,
+  host: {
+    camera: { value: { left: number; top: number } }
+    bounds: { value: Box }
+    zoom: { value: number }
+    poses: { value: ReadonlyMap<string, Point> | undefined }
+    faded: { value: ReadonlyMap<string, number> | undefined }
+    ghosts: { value: Ghost[] }
+    originFor: (s: MindScene) => Point
+    readCamera: () => void
+    clearLinkPulse: () => void
+    finishMotion: () => void
+    transition: () => RunningCanvasMotion | undefined
+    setTransition: (t: RunningCanvasMotion | undefined) => void
+  },
   limit: number, inView: (points: Point[], box: Box) => boolean,
 ) {
-  const offset = {
-    x: (oldOffset.x - newOffset.x + after.left - before.left) / zoom,
-    y: (oldOffset.y - newOffset.y + after.top - before.top) / zoom,
+  if (sameRoot && !widthChanged && duration && el) {
+    const before = held?.frame ?? host.camera.value
+    const oldOffset = held?.origin ?? host.originFor(previous)
+    host.readCamera()
+    const offset = {
+      x: (oldOffset.x - host.originFor(next).x + host.camera.value.left - before.left) / host.zoom.value,
+      y: (oldOffset.y - host.originFor(next).y + host.camera.value.top - before.top) / host.zoom.value,
+    }
+    const prev = host.transition()
+    const plan = planCanvasMotion(previous, next, host.bounds.value, offset,
+      { poses: host.poses.value, faded: host.faded.value, ghosts: host.ghosts.value,
+        delayedEntries: prev?.delayedEntries, departingLinks: prev?.departingLinks },
+      limit, inView)
+    if (plan) {
+      host.setTransition(beginCanvasMotion(plan, duration))
+      host.clearLinkPulse()
+      host.poses.value = plan.from
+      host.faded.value = plan.entries
+      host.ghosts.value = plan.removed
+      return
+    }
   }
-  const plan = planCanvasMotion(previous, next, bounds, offset,
-    { poses: state.poses, faded: state.faded, ghosts: state.ghosts,
-      delayedEntries: state.transition?.delayedEntries, departingLinks: state.transition?.departingLinks },
-    limit, inView)
-  if (!plan) return
-  return { plan, transition: beginCanvasMotion(plan, duration) }
+  host.finishMotion()
+  if (held) host.readCamera()
+}
+
+export function paintMotionEffects(
+  ctx: CanvasRenderingContext2D,
+  traced: Map<string, { path: Path2D; style: import('./outline').LineStyle; opacity: number }>,
+  start: number | undefined,
+  streamActive: boolean,
+  visible: import('./outline').MindNode[],
+  traceNodes: ReadonlySet<string>,
+  coordinates: (n: import('./outline').MindNode) => Point,
+  bounds: Box,
+  time: number,
+  dark: boolean,
+  front: boolean,
+  clearPulse: () => void,
+  schedule: () => void,
+) {
+  if (start !== undefined) {
+    if (traced.size && paintTracePulse(ctx, traced.values(), visible, traceNodes, coordinates, bounds, time - start)) schedule()
+    else { clearPulse(); if (front) schedule() }
+  }
+  if (streamActive && traced.size) { paintFlowStream(ctx, traced.values(), time, dark); schedule() }
+}
+
+export function celebrateCard(viewport: HTMLElement | undefined, key: string) {
+  const card = viewport?.querySelector('[data-mind-key="' + key + '"]')
+  if (card) celebrateCompletion(card)
+}
+
+export function advanceSceneMotion(
+  transition: RunningCanvasMotion, scene: MindScene, time: number,
+  poses: { value: ReadonlyMap<string, Point> | undefined },
+  faded: { value: ReadonlyMap<string, number> | undefined },
+  ghosts: { value: Ghost[] },
+  finishMotion: () => void, schedule: () => void,
+) {
+  const frame = stepCanvasMotion(transition, scene, time)
+  if (!frame) { finishMotion(); return }
+  poses.value = frame.poses; faded.value = frame.faded; ghosts.value = frame.ghosts
+  schedule()
+}
+
+export function tryPulseLinks(
+  ok: boolean, now: number, lastPulse: number, interval: number,
+  pulseStart: { value: number | undefined }, schedule: () => void,
+) {
+  if (!ok || now - lastPulse < interval) return lastPulse
+  pulseStart.value = now; schedule(); return now
 }
 </script>
 
@@ -29,6 +103,7 @@ export function startSceneMotion(
 import Icon from './Icon.vue'
 import { taskState } from './completion.ts'
 import { statusLabels } from './model.ts'
+import { t } from './locale'
 import type { TaskIndex } from './model.ts'
 
 const props = defineProps<{ ghosts: Ghost[]; index: TaskIndex }>()
@@ -45,7 +120,7 @@ function stateFor(ghost: Ghost) {
       opacity: ghost.opacity, transform: 'translate('+ghost.x+'px,'+ghost.y+'px)' }">
     <div class="mind-node" :class="{ group: ghost.node.progress }" :data-state="stateFor(ghost)">
       <span v-if="ghost.node.topic.task" class="mind-meta">
-        <span class="mind-state"><Icon :name="stateFor(ghost) || 'todo'" :size="14" />{{ statusLabels[stateFor(ghost)!] }}</span>
+        <span class="mind-state"><Icon :name="stateFor(ghost) || 'todo'" :size="14" />{{ t(statusLabels[stateFor(ghost)!]) }}</span>
         <span v-if="ghost.node.topic.task.owner" class="node-owner">{{ ghost.node.topic.task.owner }}</span>
       </span>
       <span v-else class="project-glyph"><Icon name="project" :size="14" /></span>

@@ -1,14 +1,15 @@
 import { ApiError, message, send, writeReplyUncertain } from './api.ts'
+import { tText as t } from './localeText.ts'
 import { confirmedWrite } from './taskWriteReceipt.ts'
 import { statusLabels } from './model.ts'
 import type { Change, Task, TaskBatch, TaskVersion, TopicMoveGroup } from './model.ts'
 import type { HistoryCommand, TaskMutation, TaskWrite } from './taskUndo.ts'
 
-export { undoForCreation, undoForGroupPlacement, undoForMutation, undoForPlanCreation } from './taskUndoActions.ts'
+export { undoForCreation, undoForGroupPlacement, undoForMutation } from './taskUndoActions.ts'
 export { createTaskUndoHistory } from './taskUndo.ts'
 export { createTaskCommands } from './taskCommands.ts'
 
-export const busyTaskError = () => new ApiError(409, '正在保存另一项任务，请稍后重试。')
+export const busyTaskError = () => new ApiError(409, t('正在保存另一项任务，请稍后重试。'))
 export async function runChangeStatus(
   write: () => Promise<Change | undefined>,
   afterWrite: (route: string, focused: Element | null) => Promise<void>,
@@ -25,11 +26,17 @@ export async function runChangeStatus(
 }
 
 export function taskFeedback(task: Task, m: TaskWrite, replay?: HistoryCommand) {
-  if (m.kind === 'delete') return m.descendants?.length ? '已删除分支' : '已删除任务'
-  if (m.kind === 'placement') return replay === 'undo' ? '已恢复原位置' : replay ? '已重做移动' : '已移动主题'
-  if (replay) return (replay === 'undo' ? '已撤销' : '已重做') + (m.kind === 'status' ? '状态变更' : '任务修改')
-  if (m.kind !== 'status') return '已保存'
-  return m.value === 'done' ? '已标记完成' : task.status === 'done' ? '已重新打开' : '改为' + statusLabels[m.value]
+  const { kind } = m
+  if (kind === 'status' && !replay && m.value !== 'done' && task.status !== 'done') {
+    return t('改为{status}', { status: t(statusLabels[m.value]) })
+  }
+  return t(
+    kind === 'delete' ? (m.descendants?.length ? '已删除分支' : '已删除任务')
+    : kind === 'placement' ? (replay === 'undo' ? '已恢复原位置' : replay ? '已重做移动' : '已移动主题')
+    : replay ? (replay === 'undo' ? '已撤销' : '已重做') + (kind === 'status' ? '状态变更' : '任务修改')
+    : kind !== 'status' ? '已保存'
+    : m.value === 'done' ? '已标记完成' : '已重新打开',
+  )
 }
 
 function sendTaskChange(path: string, method: 'PATCH' | 'PUT', fields: object) {
@@ -42,8 +49,7 @@ async function archiveTask(id: number, version: number, restoring: boolean, desc
   const write = () => send<Change>('tasks/' + id + (restoring ? '/restore' : ''), restoring ? 'POST' : 'DELETE', {
     version, clientId: archiveClientId ??= crypto.randomUUID(), ...(descendants && { descendants }),
   })
-  try { return await write() }
-  catch (e) { if (!writeReplyUncertain(e)) throw e; return write() }
+  return write().catch(e => { if (writeReplyUncertain(e)) return write(); throw e })
 }
 
 const creationWrite = (id: string, tasks: TaskVersion[], redo = false) =>

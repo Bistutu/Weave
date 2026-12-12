@@ -6,7 +6,7 @@ import { message, workspaceResourceURL } from './api'
 import { priorities, priorityLabels, statusLabels } from './model'
 import type { Change, Placement, Priority, Project, Status, Task, TaskBatch, TaskIndex, TopicMoveGroup } from './model'
 import { draftKey, layoutOutline, moveInOutline, outline, outlineCompletion, outlineSpacing, topicKey, topicsInScope, wouldNestInItself, workspaceKey } from './outline'
-import type { FlowLayout, MindNode, Outline, TopicAction } from './outline'
+import type { FlowLayout, MindNode, Outline, Topic, TopicAction } from './outline'
 import { reuseCanvasCards } from './canvasCards'
 import type { CanvasCards, CardAppearance } from './canvasCards'
 import { firstAtOrAfter } from './layout'
@@ -15,7 +15,7 @@ import type { BranchDrop } from './canvasLinks'
 import type { DragPromoteState } from './canvasDrop'
 import { useMindCamera } from './useMindCamera'
 import type { TerminalGrid } from './terminalGrid'
-import { isMac, shortcutLabel } from './shortcuts'
+import { isComposing, isMac, shortcutLabel } from './shortcuts'
 import { inheritsCompletion, taskState, toggledCompletion } from './completion'
 import { completedCollectKey, groupCompletedNodes } from './completedGroups'
 import type { CardSize, MotionStyle } from './preferences'
@@ -26,6 +26,7 @@ import type { TaskMarks, TaskWrite } from './taskUndo'
 import type { nextVisibleTask } from './taskResultNavigation'
 import { readTextPaste } from './clipboardInput'
 import { diagramViewLabels } from './workspaceViews'
+import { t } from './locale'
 import type { createInlineEditor, InlineEdit } from './inlineDraft'
 import type { PlanFormat } from './branchClipboard'
 
@@ -142,7 +143,7 @@ const camera = useMindCamera(scene, active, inlineKey, () => props.motion, () =>
   zoom: () => showZoom(),
   hover: () => dragged.value ? undefined : hoveredTopic.value,
 })
-const { viewport, canvas, visible, viewportX, viewportY, viewportWidth, dragging, zoom, origin, extent, frame, poses, ghosts, faded, pulseStart, flowing, tracedNodes } = camera
+const { viewport, canvas, visible, viewportX, viewportY, viewportWidth, bounds, dragging, zoom, origin, extent, frame, poses, ghosts, faded, pulseStart, flowing, tracedNodes } = camera
 const visibleKeys = computed(() => new Set(visible.value.map(node => node.topic.key)))
 watch(solo, enabled => {
   if (enabled) void props.folds.loadColumns().catch(() => undefined)
@@ -162,20 +163,14 @@ let filteredDiagram: { key: string; position: CanvasPosition } | undefined
 watch(() => [props.layout, base.value.root, Boolean(props.results)] as const, ([layout], [previous, root, filtered]) => {
   if (layout === previous) return
   hoveredTopic.value = undefined
-  if (layout === 'leaves') {
-    const position = filtered && camera.capturePosition()
-    filteredDiagram = position ? { key: previous + ':' + root, position } : undefined
-  } else if (previous === 'leaves' && props.results && filteredDiagram?.key === diagramKey.value) {
-    camera.restorePosition(filteredDiagram.position)
-  }
+  filteredDiagram = props.terminals?.syncLeavesPosition(layout, previous, root, filtered, Boolean(props.results), diagramKey.value, filteredDiagram, camera)
 })
 function firstResultNode() {
   for (const n of scene.value.nodes.values()) if (n.width && n.topic.task && !n.topic.context) return n
 }
 watch(() => props.results, results => {
-  const n = results?.length && !props.selected && frame.value.width ? firstResultNode() : undefined
-  if (n && (n.x < viewportX.value || n.x + n.width > viewportX.value + viewportWidth.value ||
-    n.y < viewportY.value || n.y + n.height > viewportY.value + frame.value.height / zoom.value))
+  const n = results?.length && !props.selected && frame.value.width ? firstResultNode() : undefined, b = bounds.value
+  if (n && (n.x < b.x || n.x + n.width > b.x + b.width || n.y < b.y || n.y + n.height > b.y + b.height))
     requestAnimationFrame(() => { if (props.results === results && !props.selected && scene.value.nodes.has(n.topic.key)) void camera.reveal(n.topic.key) })
 }, { flush: 'post' })
 const showColumns = computed(() => props.showLevels && !reviewing.value && viewportY.value <= 70 &&
@@ -257,21 +252,12 @@ function sweepRoute(revealSelection = true) {
   }
   if (revealSelection && props.selected && !inline.value) void camera.reveal(active.value)
 }
-watch(() => [props.selected, props.branch, props.projectId, props.layout] as const, async (current, previous) => {
-  const enteringReview = props.layout === 'leaves' && previous[3] !== 'leaves'
-  const leavingReview = props.layout !== 'leaves' && previous[3] === 'leaves'
-  const reviewSwitch = enteringReview || leavingReview
-  const remembered = reviewSwitch && (props.positions.get(positionScope.value) ||
-    leavingReview && props.results && filteredDiagram?.key === diagramKey.value)
-  // The route notification for a local selection can arrive before its camera move.
-  const alreadyRevealing = localReveal?.task === current[0] &&
-    current[1] === previous[1] && current[2] === previous[2] && current[3] === previous[3]
-  if (leavingReview) filteredDiagram = undefined
-  sweepRoute(!remembered && !alreadyRevealing)
-  if (enteringReview && !remembered) {
-    await camera.setZoom(1)
-    if (props.layout === current[3]) await camera.reveal(active.value, undefined, true)
-  }
+watch(() => [props.selected, props.branch, props.projectId, props.layout] as const, async (cur, prev) => {
+  const already = localReveal?.task === cur[0] && cur[1] === prev[1] && cur[2] === prev[2] && cur[3] === prev[3]
+  if (props.terminals && (cur[3] === 'leaves' || prev[3] === 'leaves')) {
+    await props.terminals.syncLeavesRoute(cur, prev, Boolean(props.positions.get(positionScope.value)), Boolean(props.results),
+      diagramKey.value, filteredDiagram, () => { filteredDiagram = undefined }, already, sweepRoute, camera, () => props.layout, () => active.value)
+  } else sweepRoute(!already)
 }, { flush: 'post' })
 watch(() => [props.layout, props.branch, props.projectId], () => { selectedKeys.value = undefined })
 watch(scene, (next, previous) => {
@@ -312,30 +298,26 @@ watch([diagramKey, () => !!props.results], ([scope, filtered], [previousScope, w
   void resumeInline()
 })
 
-const eventAnchor = (t: Element | Event) => t instanceof Element ? t : t.currentTarget as Element | null
+const menuGuard = (target: Element | Event) => {
+  const anchor = target instanceof Element ? target : target.currentTarget as Element | null
+  return !anchor || busy.value || inline.value ? undefined : anchor
+}
+const menuOpenArgs = () => [() => ++menuRequest, () => menuRequest, invalidateInlineOpening, closeActions] as const
 async function openActions(key: string, target: Element | Event, statusOnly = false) {
-  const anchor = eventAnchor(target)
-  if (!anchor || busy.value || inline.value) return
-  invalidateInlineOpening()
-  if (menuAnchor.value?.statusOnly === statusOnly && key === active.value) { closeActions(); return }
-  const select = key !== active.value || selectedKeys.value && !selectedKeys.value.has(key)
-  if (select) choose(key, false, selectedKeys.value?.has(key))
-  else closeMenu()
-  const request = ++menuRequest, scope = diagramKey.value
-  const current = () => request === menuRequest && key === active.value && scope === diagramKey.value && !busy.value && !inline.value
+  const anchor = menuGuard(target)
+  if (!anchor) return
   try {
     const mod = await import('./TopicMenu.vue')
     menuContent.value ??= mod.default
-    await mod.runOpenMenu(anchor, statusOnly, Boolean(select), () => camera.reveal(key), current, () => viewport.value,
-      m => { menuAnchor.value = m }, t => { error.value = t })
-  } catch (e) { if (request === menuRequest) error.value = message(e) }
+    await mod.runOpenMenu(key, anchor, statusOnly, motionCtx, menuAnchor, ...menuOpenArgs())
+  } catch (e) { error.value = message(e) }
 }
 async function openMarks(key: string, target: Element | Event) {
-  const anchor = eventAnchor(target)
-  if (!anchor || busy.value || inline.value) return
+  const anchor = menuGuard(target)
+  if (!anchor) return
   const mod = await import('./TaskMarkPopover.vue')
   markContent.value ??= mod.default
-  await mod.openMarkPopover(key, anchor, motionCtx, markAnchor, () => ++menuRequest, () => menuRequest, invalidateInlineOpening, closeActions)
+  await mod.openMarkPopover(key, anchor, motionCtx, markAnchor, ...menuOpenArgs())
 }
 const locked = computed(() => busy.value || props.changing)
 function markTask(task: Task, marks: TaskMarks) {
@@ -379,7 +361,7 @@ async function beginInline(draft: InlineEdit, label: string) {
     if (!current()) return
     const [editor] = await Promise.all([loadInlineEditor(current), draft.placement && props.loadOutlineProjections()])
     if (editor && current()) await editor.begin(draft, label, current)
-  } catch { if (current()) error.value = '暂时无法打开主题编辑，请重试。' }
+  } catch { if (current()) error.value = t('暂时无法打开主题编辑，请重试。') }
   finally { if (inlineRequest === pending) invalidateInlineOpening() }
 }
 
@@ -471,7 +453,8 @@ function focusBranch() {
 function acceptKey(event: KeyboardEvent) {
   const target = event.target
   if (event.defaultPrevented || !(target instanceof Element)) return
-  const { key: pressed } = event, composing = event.isComposing || event.keyCode === 229
+  const { key: pressed, altKey: alt, metaKey: meta, ctrlKey: ctrl, shiftKey: shift } = event
+  const composing = isComposing(event)
   const consume = () => { event.preventDefault(); event.stopPropagation() }
   if (inline.value) {
     if (!target.matches('[data-topic-editor]') || !inlineEditor) return
@@ -483,16 +466,16 @@ function acceptKey(event: KeyboardEvent) {
   if (openingInline.value) { consume(); if (pressed === 'Escape') invalidateInlineOpening(); return }
   const item = target.closest<HTMLElement>('[data-mind-key]')
   if (!item && target !== viewport.value) return
-  const letter = pressed.toLowerCase(), plain = !event.altKey && !event.metaKey && !event.ctrlKey, unmodified = plain && !event.shiftKey
+  const letter = pressed.toLowerCase(), mod = isMac ? meta : ctrl, plain = !alt && !meta && !ctrl, unmod = plain && !shift
   const run = (fn: () => void) => { consume(); if (event.repeat && !pressed.startsWith('Arrow')) return; invalidateInlineOpening(); fn() }
-  if (letter === 'm' && unmodified) return run(toggleOverview)
-  if (letter === 'c' && (isMac ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey && moveRoots.value.length) return run(() => copyBranch('markdown'))
+  if (letter === 'm' && unmod) return run(toggleOverview)
+  if (letter === 'c' && mod && !alt && !shift && moveRoots.value.length) return run(() => copyBranch('markdown'))
   const key = item?.dataset.mindKey ?? active.value, node = scene.value.nodes.get(key)
   if (!node) return
-  const task = node.topic.task, canFold = !reviewing.value && node.topic.children.length > 0 && (!task || key !== scene.value.root.topic.key)
+  const task = node.topic.task, foldable = !reviewing.value && node.topic.children.length > 0 && (!task || key !== scene.value.root.topic.key)
   if (node.completed && (pressed === 'Enter' || pressed === ' ')) run(() => showCompleted(node))
-  else if ((pressed === 'ContextMenu' || (event.shiftKey && pressed === 'F10')) && item && !node.completed) run(() => { void openActions(key, item) })
-  else if (letter === 'l' && unmodified) run(() => emit('toggleTerminals'))
+  else if ((pressed === 'ContextMenu' || (shift && pressed === 'F10')) && item && !node.completed) run(() => { void openActions(key, item) })
+  else if (letter === 'l' && unmod) run(() => emit('toggleTerminals'))
   else if (pressed === 'Escape') {
     if (props.inspecting) return
     run(() => {
@@ -502,37 +485,35 @@ function acceptKey(event: KeyboardEvent) {
       else if (props.branch) emit('returnToMap')
       else { active.value = scene.value.root.topic.key; emit('select', null); focusViewport() }
     })
-  } else if (pressed === 'Enter' && !event.altKey && !event.shiftKey && (event.metaKey || event.ctrlKey)) { if (task) run(() => { void rename(task) }) }
+  } else if (pressed === 'Enter' && !alt && !shift && (meta || ctrl)) { if (task) run(() => { void rename(task) }) }
   else if (pressed === 'Enter' && plain) {
     if (reviewing.value) { if (task) run(() => emit('details', task.id)) }
-    else run(() => { void start(event.shiftKey ? 'before' : 'after', key) })
+    else run(() => { void start(shift ? 'before' : 'after', key) })
   } else if (pressed === 'Tab' && item && plain && !reviewing.value) {
-    if (!event.shiftKey && node.topic.projectId) run(() => { void start('child', key) })
-    else if (event.shiftKey && task && node.topic.parentKey && base.value.topics.get(node.topic.parentKey)?.task) run(() => arrange('outdent', key))
+    if (!shift && node.topic.projectId) run(() => { void start('child', key) })
+    else if (shift && task && node.topic.parentKey && base.value.topics.get(node.topic.parentKey)?.task) run(() => arrange('outdent', key))
   } else if (pressed === 'F2' && task) run(() => { void rename(task) })
-  else if (!reviewing.value && pressed === ' ' && event.shiftKey && task && plain) run(() => toggleSelected(key, true))
-  else if (pressed === ' ' && canFold && node.width) run(() => toggle(key))
-  else if (!reviewing.value && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && task && pressed.startsWith('Arrow')) {
+  else if (!reviewing.value && pressed === ' ' && shift && task && plain) run(() => toggleSelected(key, true))
+  else if (pressed === ' ' && foldable && node.width) run(() => toggle(key))
+  else if (!reviewing.value && alt && !meta && !ctrl && !shift && task && pressed.startsWith('Arrow')) {
     const dir = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'outdent', ArrowRight: 'indent' } as const)[pressed as 'ArrowUp']
     if (dir) run(() => arrange(dir, key))
-  } else if (unmodified && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(pressed)) {
+  } else if (unmod && (pressed.startsWith('Arrow') || pressed === 'Home' || pressed === 'End')) {
     run(() => {
-      if (pressed === 'ArrowRight' && canFold && !node.children.length && !display.value.filtered) toggle(key)
+      if (pressed === 'ArrowRight' && foldable && !node.children.length && !display.value.filtered) toggle(key)
       else {
-        const next = (reviewing.value ? props.terminals!.moveInTerminals : moveInOutline)(scene.value, key, pressed)
+        const next = (reviewing.value ? props.terminals!.moveInTerminals : props.layout === 'map' ? props.outlineProjections!.moveInMap : moveInOutline)(scene.value, key, pressed)
         if (next) choose(next, true, Boolean(selectedKeys.value))
       }
     })
-  } else if (letter === 'd' && unmodified && task) run(() => toggleDone(task))
-  else if (letter === 'e' && unmodified && task && item) run(() => { void openMarks(key, item) })
-  else if (unmodified && task && pressed >= '0' && pressed <= '4') run(() => {
+  } else if (unmod && task && letter === 'd') run(() => toggleDone(task))
+  else if (unmod && task && letter === 'e' && item) run(() => { void openMarks(key, item) })
+  else if (unmod && task && pressed >= '0' && pressed <= '4') run(() => {
     const p: Priority = pressed === '0' ? '' : priorities[+pressed - 1]
     if ((task.priority ?? '') !== p) markTask(task, { priority: p })
   })
   else if (!reviewing.value && letter === 'f' && plain && task) run(focusBranch)
-  else if ((pressed === 'Backspace' || pressed === 'Delete') && task && !event.metaKey && !event.ctrlKey) {
-    run(() => { pendingDeletion.value = task; error.value = '' })
-  }
+  else if ((pressed === 'Backspace' || pressed === 'Delete') && task && !meta && !ctrl) run(() => { pendingDeletion.value = task; error.value = '' })
 }
 
 function setStatus(task: Task, status: Status) {
@@ -588,7 +569,7 @@ function startDrag(event: DragEvent, node: MindNode) {
   dragged.value = { source, branches, keys: new Set(branches.map(task => topicKey(task.id))) }
   void camera.prepareDrop()
   event.dataTransfer.effectAllowed = 'move'
-  event.dataTransfer.setData('text/plain', node.topic.key)
+  event.dataTransfer.setData('text/plain', source)
   camera.dropTools()?.hideNativeDragImage(event.dataTransfer)
 }
 function stopDrag(placing = false) {
@@ -598,26 +579,41 @@ function stopDrag(placing = false) {
   if (!placing) openedForDrag.value = undefined
 }
 function refreshDrop(point: Point) { getDragCtrl()?.refresh(point) }
+const cardOf = (t: EventTarget | null) => t instanceof Element ? t.closest<HTMLElement>('[data-mind-key]') : null
 function handleBranchDrag(event: DragEvent) {
-  if (!dragged.value) return
+  const g = dragged.value
+  if (!g) return
   const ctrl = getDragCtrl()
   if (ctrl) return ctrl.handle(event)
-  event.preventDefault()
+  const key = cardOf(event.target)?.dataset.mindKey, topic = key ? base.value.topics.get(key) : undefined
+  const ok = Boolean(topic && !g.keys.has(key!) && !g.branches.some(b => wouldNestInItself(base.value, topicKey(b.id), key!)))
   if (event.type === 'drop') {
-    const { target, clientX, clientY } = event
-    void (camera.prepareDrop() ?? Promise.resolve()).then(() =>
-      getDragCtrl()?.handle({ type: 'drop', target, clientX, clientY, preventDefault() {} } as unknown as DragEvent))
+    event.preventDefault(); stopDrag(ok)
+    if (ok) void move(g.branches.find(b => topicKey(b.id) === g.source) ?? g.branches[0], { projectId: topic!.projectId, parentId: topic!.task?.id ?? 0 }, g.branches)
+    return
   }
+  drop.value = ok ? { key: key!, intent: 'child' } : undefined
+  if (ok) event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = ok ? 'move' : 'none'
 }
-const leaveCanvasDrag = (event: DragEvent) => getDragCtrl()?.leave(event)
+function leaveCanvasDrag(event: DragEvent) {
+  const ctrl = getDragCtrl()
+  if (ctrl) return ctrl.leave(event)
+  const card = cardOf(event.target)
+  if (card && card.dataset.mindKey === drop.value?.key && !(event.relatedTarget instanceof Node && card.contains(event.relatedTarget))) drop.value = undefined
+}
 
 const focusViewport = () => viewport.value?.focus({ preventScroll: true })
+const completedText = (count: number) => t('{count} 项已完成', { count })
+const inspectLabel = computed(() => t('查看详情与备注'))
+const moreTopicLabel = computed(() => t('更多主题操作'))
 const cardSelector = (key: string) => '[data-mind-key="' + key + '"]'
+const topicTitle = (topic: Topic) => topic.key === workspaceKey ? t(topic.title) : topic.title
 const statusLocked = (task: Task) => busy.value || props.changing || inheritsCompletion(task, props.index)
-const statusTitle = (task: Task, label: string) => inheritsCompletion(task, props.index) ? '随上级任务完成' : label
-const checkLabel = (task: Task) => '标为' + statusLabels[toggledCompletion(task.status)]
+const statusTitle = (task: Task, label: string) => inheritsCompletion(task, props.index) ? t('随上级任务完成') : label
+const checkLabel = (task: Task) => t('标为{status}', { status: t(statusLabels[toggledCompletion(task.status)]) })
 const toggleDone = (task: Task) => setStatus(task, toggledCompletion(task.status))
-const foldLabel = (node: MindNode) => (node.children.length ? '折叠 ' : '展开 ') + node.topic.title
+const foldLabel = (node: MindNode) => t(node.children.length ? '折叠' : '展开') + ' ' + topicTitle(node.topic)
 
 function openMove() {
   const roots = moveRoots.value, task = roots.find(b => b.id === activeTask.value?.id) ?? roots[0]
@@ -660,9 +656,9 @@ function isTerminal(node: MindNode) {
 }
 function description(node: MindNode) {
   if (!node.topic.task) return
-  const s = statusLabels[stateFor(node)!]
+  const s = t(statusLabels[stateFor(node)!])
   return reviewing.value && node.topic.origin ? s + ' · ' + node.topic.origin.path
-    : props.layout === 'mind' && isTerminal(node) ? s + ' · 末端任务' : s
+    : props.layout === 'mind' && isTerminal(node) ? s + ' · ' + t('末端任务') : s
 }
 const closeOverview = () => { overviewOpen.value = false; focusViewport() }
 function finishedTopic(id: number) {
@@ -726,14 +722,14 @@ defineExpose({
 </script>
 
 <template>
-  <section class="mind-shell" :aria-label="diagramViewLabels[layout].region">
+  <section class="mind-shell" :aria-label="t(diagramViewLabels[layout].region)">
     <div class="mind-stage" :data-background="background">
       <div ref="viewport" class="mind-scroll" :class="{ dragging }" data-testid="mind-scroll"
         :data-layout="layout" :data-moving="!!poses" :data-pulsing="pulseStart !== undefined"
         :data-flowing="flowing || undefined"
         :aria-busy="!!openingInline || undefined"
         :data-drag-preview="dragPoint ? (promoteState?.ready ? 'root' : drop ? 'target' : 'free') : undefined"
-        tabindex="0" role="tree" :aria-multiselectable="!reviewing" :aria-label="diagramViewLabels[layout].tree"
+        tabindex="0" role="tree" :aria-multiselectable="!reviewing" :aria-label="t(diagramViewLabels[layout].tree)"
         :aria-owns="cardSlots.treeOrder"
         @keydown="acceptKey" @beforepaste="pasteBranch" @paste="pasteBranch"
         @click.self="blank" @dblclick="createOnBlank"
@@ -745,7 +741,7 @@ defineExpose({
             <div v-for="column in columns" :key="column.rank" class="flow-column" aria-hidden="true"
               :style="{ left: column.left+'px' }">
               <Icon v-if="column.rank === 0" :name="layout === 'map' ? 'arrow' : 'branch'" :size="14" />
-              {{ layout === 'map' ? (column.rank === 0 ? '起点' : '依赖层 '+(column.rank+1)) : (column.rank === 0 ? '主主题' : '子主题 '+column.rank) }}
+              {{ layout === 'map' ? (column.rank === 0 ? t('起点') : t('依赖层 {n}', { n: column.rank + 1 })) : (column.rank === 0 ? t('主主题') : t('子主题 {n}', { n: column.rank })) }}
             </div>
             <component :is="camera.ghostLayer()" v-if="ghosts.length" :ghosts :index />
             <div v-for="{ node, id } in cardSlots.slots" :key="id" class="mind-mark" :style="boxStyle(node)"
@@ -757,9 +753,9 @@ defineExpose({
                 :id="'canvas-' + node.topic.key" :data-mind-key="node.topic.key" :aria-level="node.layer" aria-expanded="false"
                 :data-in-flow="tracedNodes.has(node.topic.key) || undefined"
                 :data-drop="drop?.key === node.topic.key ? drop.intent : undefined"
-                :aria-selected="isSelected(node.topic.key)" :aria-label="'展开 ' + node.topic.title"
+                :aria-selected="isSelected(node.topic.key)" :aria-label="t('展开') + ' ' + completedText(node.completed.count)"
                 @click.stop="showCompleted(node)">
-                <Icon name="done" :size="14" /><span>{{ node.topic.title }}</span><Icon name="chevron" :size="12" />
+                <Icon name="done" :size="14" /><span>{{ completedText(node.completed.count) }}</span><Icon name="chevron" :size="12" />
               </button>
               <div v-else class="mind-node" :class="{ current: isSelected(node.topic.key),
                   group: node.progress, context: node.topic.context,
@@ -790,54 +786,54 @@ defineExpose({
                     </button>
                     <button type="button" class="mind-complete mind-status-slot" tabindex="-1"
                       :disabled="statusLocked(node.topic.task)"
-                      :aria-label="'更改状态 ' + node.topic.title"
+                      :aria-label="t('更改状态') + ' ' + node.topic.title"
                       :aria-expanded="!!menuAnchor?.statusOnly && active === node.topic.key"
-                      :title="statusTitle(node.topic.task, '更改任务状态')"
+                      :title="statusTitle(node.topic.task, t('更改任务状态'))"
                       @click.stop="openActions(node.topic.key, $event, true)">
                       <Transition name="card-status">
                         <span :key="stateFor(node)" class="mind-state" :data-state="stateFor(node)">
-                          {{ statusLabels[stateFor(node)!] }}<Icon class="mind-status-chevron" name="down" :size="10" />
+                          {{ t(statusLabels[stateFor(node)!]) }}<Icon class="mind-status-chevron" name="down" :size="10" />
                         </span>
                       </Transition>
                     </button>
                   </span>
                   <button v-if="node.topic.task.priority" type="button" class="mind-priority" tabindex="-1"
                     :data-priority="node.topic.task.priority" :disabled="locked" @dblclick.stop
-                    @click.stop="openMarks(node.topic.key, $event)">{{ priorityLabels[node.topic.task.priority] }}</button>
+                    @click.stop="openMarks(node.topic.key, $event)">{{ t(priorityLabels[node.topic.task.priority]) }}</button>
                   <span class="mind-meta-end" @dblclick.stop>
                     <span v-if="showOwner && node.topic.task.owner" class="node-owner">{{ node.topic.task.owner }}</span>
                     <button v-if="!inline && (hoveredTopic || active) === node.topic.key" type="button" class="mind-inspect" tabindex="-1"
-                      aria-label="查看详情与备注" :disabled="busy"
+                      :aria-label="inspectLabel" :disabled="busy"
                       @click.stop="inspectCard(node.topic.task.id)">
                       <Icon name="panel" :size="13" />
                     </button>
                   </span>
                 </span>
                 <span v-else class="project-glyph"><Icon name="project" :size="14" /></span>
-                <span class="mind-label">{{ node.topic.title }}</span>
-                <div v-if="node.topic.task?.markers?.length" class="mind-markers" role="group" aria-label="表情标记" @dblclick.stop>
+                <span class="mind-label">{{ topicTitle(node.topic) }}</span>
+                <div v-if="node.topic.task?.markers?.length" class="mind-markers" role="group" :aria-label="t('表情标记')" @dblclick.stop>
                   <button v-for="emoji in node.topic.task.markers" :key="emoji" type="button" class="marker-chip" tabindex="-1"
                     :disabled="locked" @click.stop="markTask(node.topic.task!, { markers: node.topic.task!.markers!.filter(m => m !== emoji) })">{{ emoji }}</button>
                   <button v-if="node.topic.task.markers.length < 8" type="button" class="marker-add" tabindex="-1"
-                    aria-label="添加表情标记" :disabled="locked"
+                    :aria-label="t('添加表情标记')" :disabled="locked"
                     @click.stop="openMarks(node.topic.key, $event)">+</button>
                 </div>
                 <span v-if="!reviewing && hasCardPreview(node.topic.task)" class="mind-preview"
-                  :title="node.topic.task!.noteSnippet || '查看备注与图片'" @click.stop="emit('details', node.topic.task!.id)">
+                  :title="node.topic.task!.noteSnippet || t('查看备注与图片')" @click.stop="emit('details', node.topic.task!.id)">
                   <img v-if="node.topic.task!.coverImageId" class="mind-preview-thumb" :src="cardCoverURL(node.topic.task!)" alt="" loading="lazy" decoding="async">
-                  <span v-if="node.topic.task!.imageCount" class="mind-preview-count">{{ node.topic.task!.imageCount }}图</span>
+                  <span v-if="node.topic.task!.imageCount" class="mind-preview-count">{{ t('{count}图', { count: node.topic.task!.imageCount }) }}</span>
                   <span v-if="node.topic.task!.noteSnippet" class="mind-preview-note">{{ node.topic.task!.noteSnippet }}</span>
                   <Icon v-if="node.topic.task!.hasLink" class="mind-preview-link" name="external" :size="11" />
                 </span>
                 <span v-if="layout === 'mind' && isTerminal(node)" class="terminal-mark" aria-hidden="true"></span>
                 <span v-if="reviewing && node.topic.origin" class="terminal-origin" :title="node.topic.origin.path">{{ node.topic.origin.parent }}</span>
                 <span v-if="node.progress?.count" class="lane-progress" :class="{ complete: !results && node.progress.done === node.progress.count }">
-                  {{ results ? node.progress.count + ' 项' : node.progress.done + ' / ' + node.progress.count + ' 完成' }}
+                  {{ results ? t('{count} 项', { count: node.progress.count }) : t('{done} / {count} 完成', { done: node.progress.done, count: node.progress.count }) }}
                 </span>
               </div>
               <template v-if="!reviewing && !inline && node.topic.task">
                 <button v-for="[axis, cls, label] in resizeAxes" :key="axis" :class="cls" type="button" tabindex="-1"
-                  :aria-label="'统一调整导图卡片' + label" :title="'拖动调整全部卡片' + label + '，双击恢复默认'"
+                  :aria-label="t('统一调整导图卡片{axis}', { axis: t(label) })" :title="t('拖动调整全部卡片{axis}，双击恢复默认', { axis: t(label) })"
                   @pointerdown.stop.prevent="beginResize($event, node, axis)"
                   @dblclick.stop="resizeCard(axis, node.topic.key, null)" />
               </template>
@@ -855,21 +851,21 @@ defineExpose({
                 </span>
               </button>
               <button v-if="!inline && completedCount(node.topic.key)" type="button" class="completed-collect"
-                :aria-label="'收起同级 ' + completedCount(node.topic.key) + ' 项已完成'"
-                @click.stop="foldCompleted(node.topic.key)">收起 {{ completedCount(node.topic.key) }} 项已完成</button>
+                :aria-label="t('收起同级 {count} 项已完成', { count: completedCount(node.topic.key) })"
+                @click.stop="foldCompleted(node.topic.key)">{{ t('收起 {count} 项已完成', { count: completedCount(node.topic.key) }) }}</button>
               <button v-if="node.topic.task && inline?.key === node.topic.key" type="button" class="mind-inspect inline-inspect"
-                aria-label="查看详情与备注" :disabled="busy" @click.stop="inspectCard(node.topic.task.id)">
+                :aria-label="inspectLabel" :disabled="busy" @click.stop="inspectCard(node.topic.task.id)">
                 <Icon name="panel" :size="13" />
               </button>
               <button v-if="!node.completed && !inline && active === node.topic.key" type="button" class="topic-more"
-                aria-label="更多主题操作" :title="'更多主题操作 · ' + shortcutLabel('Shift', 'F10')" :aria-expanded="menuOpen && !menuAnchor?.statusOnly"
+                :aria-label="moreTopicLabel" :title="moreTopicLabel + ' · ' + shortcutLabel('Shift', 'F10')" :aria-expanded="menuOpen && !menuAnchor?.statusOnly"
                 @click.stop="openActions(node.topic.key, $event)">
                 <Icon name="menu" :size="15" />
               </button>
               <button v-if="!inline && !results && node.progress?.count === 0 && node.topic.projectId === projectId"
                 type="button" class="text-button mind-first-task" :disabled="changing || busy || !!openingInline"
                 @click.stop="start('child', node.topic.key)">
-                <Icon name="plus" :size="14" />添加首个任务
+                <Icon name="plus" :size="14" />{{ t('添加首个任务') }}
               </button>
               <span v-if="node.progress" class="lane-rule" aria-hidden="true"></span>
             </div>
@@ -883,8 +879,8 @@ defineExpose({
         <CanvasOverview v-if="overviewOpen" :scene :frame :origin :zoom :extent :theme @pan="camera.panTo" @close="closeOverview" />
       </Transition>
       <div v-if="reviewing && !scene.columns.length" class="terminal-empty">
-        <span role="status">{{ results ? '没有匹配的末端任务' : '还没有末端任务' }}</span>
-        <button v-if="results" type="button" class="text-button" @click="emit('clearFilters')">重置筛选</button>
+        <span role="status">{{ t(results ? '没有匹配的末端任务' : '还没有末端任务') }}</span>
+        <button v-if="results" type="button" class="text-button" @click="emit('clearFilters')">{{ t('重置筛选') }}</button>
       </div>
       <Transition name="task-menu" @before-leave="hideLeaving">
         <component :is="menuContent" v-if="menuAnchor && activeTopic" :key="String(menuAnchor.statusOnly)"
@@ -909,11 +905,11 @@ defineExpose({
       </Transition>
       <div v-if="error && !chooser && !pendingDeletion" class="mind-error" role="alert">
         {{ error }}
-        <button v-if="conflict" class="text-button" :disabled="busy" @click="inlineEditor?.keepDraft()">保留草稿并读取最新版本</button>
-        <button v-else-if="!inline" class="icon-button" aria-label="关闭提示" @click="error = ''"><Icon name="close" :size="14" /></button>
+        <button v-if="conflict" class="text-button" :disabled="busy" @click="inlineEditor?.keepDraft()">{{ t('保留草稿并读取最新版本') }}</button>
+        <button v-else-if="!inline" class="icon-button" :aria-label="t('关闭提示')" @click="error = ''"><Icon name="close" :size="14" /></button>
       </div>
     </div>
-    <span class="sr-only" role="status" aria-live="polite">{{ selectedKeys?.size ? '已选 ' + selectedKeys.size + ' 张卡片' : notice }}</span>
+    <span class="sr-only" role="status" aria-live="polite">{{ selectedKeys?.size ? t('已选 {count} 张卡片', { count: selectedKeys.size }) : notice }}</span>
 
     <ShortcutGuideDialog v-if="help" :layout @close="closeHelp" />
     <MoveTopicDialog v-if="chooser" :roots="chooser.roots" :graph="moveGraph" :busy :error

@@ -1,5 +1,6 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { message, send, workspaceResourceURL } from './api.ts'
+import { tText as t } from './localeText.ts'
 import { createBackupImporter } from './backupImport.ts'
 import type { BackupImport } from './backupImport.ts'
 import { workspaceChannel } from './useWorkspaceSync.ts'
@@ -34,8 +35,8 @@ export function createWorkspaceBackup(storage?: Parameters<typeof createBackupIm
 
   function completed(receipt: BackupImport) {
     notice.value = receipt.projects
-      ? `已导入 ${receipt.projects} 个项目、${receipt.tasks} 项任务和 ${receipt.images} 张图片。`
-      : '这份备份中没有可导入的项目。'
+      ? t('已导入 {projects} 个项目、{tasks} 项任务和 {images} 张图片。', { ...receipt })
+      : t('这份备份中没有可导入的项目。')
   }
   async function recoverImport() {
     if (disposed || (recovery && !recovery.signal.aborted) || pending.value) return
@@ -45,7 +46,7 @@ export function createWorkspaceBackup(storage?: Parameters<typeof createBackupIm
       const previous = await importer.recover(controller.signal)
       if (!previous || controller.signal.aborted || pending.value || selectedFile.value) return
       if (previous.receipt) completed(previous.receipt)
-      else if (previous.unresolved) notice.value = '有一次导入尚未确认。重新选择原备份可继续。'
+      else if (previous.unresolved) notice.value = t('有一次导入尚未确认。重新选择原备份可继续。')
     } catch { /* Saving and choosing a file remain available. */ }
     finally { if (recovery === controller) recovery = undefined }
   }
@@ -86,11 +87,11 @@ export function createWorkspaceBackup(storage?: Parameters<typeof createBackupIm
         const ready = await send<{ url?: unknown }>('backup', 'POST', undefined, signal)
         if (signal.aborted) return
         if (typeof ready.url !== 'string' || !/^\/api\/backup\/[a-f0-9]{32}$/.test(ready.url)) {
-          error.value = '备份下载地址无效，请重新保存。'
+          error.value = t('备份下载地址无效，请重新保存。')
           return
         }
         download(ready.url)
-        notice.value = '备份已生成。'
+        notice.value = t('备份已生成。')
       }
     } catch (e) {
       if (!signal.aborted) error.value = message(e)

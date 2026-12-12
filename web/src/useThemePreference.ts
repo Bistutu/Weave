@@ -2,6 +2,7 @@ import { computed, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { Preferences } from './preferences.ts'
 import { useMediaQuery } from './useMotionPreference.ts'
+import { applyLocale } from './locale.ts'
 
 export function useThemePreference(preferences: Ref<Preferences>) {
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)')
@@ -12,6 +13,7 @@ export function useThemePreference(preferences: Ref<Preferences>) {
     const root = document.documentElement
     root.dataset.theme = mode
     root.lang = lang
+    void applyLocale(lang)
   }, { immediate: true })
   return { theme, systemDark }
 }

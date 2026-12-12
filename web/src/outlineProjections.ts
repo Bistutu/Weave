@@ -1,5 +1,5 @@
 import { draftKey, orderChildren, projectKey, topicKey, workspaceKey } from './outline.ts'
-import type { LineStyle, MindNode, Outline, Topic } from './outline.ts'
+import type { LineStyle, MindNode, MindScene, Outline, Topic } from './outline.ts'
 import type { Placement, TaskIndex } from './model.ts'
 
 const indexedRanks = new WeakMap<TaskIndex, Map<number, number>>()
@@ -47,12 +47,60 @@ export const dependencyLayout = {
     anchors.sort((a, b) => a.row - b.row)
     return anchors.map(anchor => anchor.node)
   },
+  place(
+    groups: [number, MindNode[]][],
+    columnByRank: ReadonlyMap<number, number>,
+    columns: MindScene['columns'],
+    nodes: Map<string, MindNode>,
+    y: number,
+    rowGap: number,
+  ) {
+    const heights: number[] = []
+    for (const [rank, items] of groups) {
+      const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
+      const group = rank && items.length > 1 ? dependencyLayout.align(items, nodes) : items
+      group.forEach((node, row) => {
+        node.x = col.left; node.rank = colIndex; node.row = row
+        heights[row] = Math.max(heights[row] ?? 0, node.height)
+        col.nodes.push(node); nodes.set(node.topic.key, node)
+      })
+    }
+    const positions = heights.map(height => { const top = y; y += height + rowGap; return top })
+    for (const [, items] of groups) for (const node of items) node.y = positions[node.row]
+    return y
+  },
   connect(to: MindNode, nodes: ReadonlyMap<string, MindNode>, addLink: (from: MindNode, to: MindNode, style: LineStyle) => void) {
     for (const id of to.topic.task?.dependsOn ?? []) {
       const from = nodes.get(topicKey(id))
       if (from && from.rank < to.rank) addLink(from, to, from.done ? 'resolved' : 'pending')
     }
   },
+}
+
+export function moveInMap(scene: MindScene, key: string, direction: string): string | undefined {
+  const current = scene.nodes.get(key)
+  if (!current) return
+  const shown = (id: string) => scene.foldedTasks?.get(id) ?? id
+  const parent = current.parentKey ? scene.nodes.get(shown(current.parentKey)) : undefined
+  if (direction === 'ArrowRight' || direction === 'ArrowLeft') {
+    const forward = direction === 'ArrowRight'
+    if (!forward && current.rank < 0 && parent?.width) return parent.topic.key
+    if (current.rank < 0) return forward ? current.children.map(shown).find(child => scene.nodes.has(child)) : undefined
+    const linked = ((forward ? scene.outgoing : scene.incoming).get(key) ?? []).map(link => forward ? link.to : link.from)
+    const candidates = linked.length ? linked : (scene.columns[current.rank + (forward ? 1 : -1)]?.nodes ?? []).filter(node => node.topic.projectId === current.topic.projectId)
+    const closest = candidates.reduce<MindNode | undefined>((best, node) =>
+      !best || Math.abs(node.y - current.y) < Math.abs(best.y - current.y) ? node : best, undefined)
+    return closest?.topic.key ?? (!forward && parent?.width ? parent.topic.key : undefined)
+  }
+  const candidates = current.width === 0 ? current.children
+    : current.rank >= 0 ? scene.columns[current.rank].nodes.map(node => node.topic.key)
+    : scene.headings.length > 1 ? scene.headings.map(node => node.topic.key) : parent?.children ?? current.children
+  const group = scene.foldedTasks ? [...new Set(candidates.map(shown))] : candidates
+  if (direction === 'Home') return group[0]
+  if (direction === 'End') return group.at(-1)
+  const ordinal = group.indexOf(key)
+  if (ordinal < 0) return direction === 'ArrowUp' ? group.at(-1) : group[0]
+  return group[ordinal + (direction === 'ArrowUp' ? -1 : 1)] ?? (direction === 'ArrowUp' ? parent?.topic.key : undefined)
 }
 
 export function filterOutline(graph: Outline, matches: ReadonlySet<number>, projectId?: number): Outline {

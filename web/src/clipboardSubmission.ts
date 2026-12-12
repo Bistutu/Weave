@@ -1,8 +1,18 @@
 import { ApiError, creationRejected, send, writeReplyUncertain } from './api.ts'
+import { tText as t } from './localeText.ts'
 import { prepareClipboardPlan } from './branchClipboard.ts'
 import type { ClipboardPlan } from './branchClipboard.ts'
 import type { Change } from './model.ts'
 import type { CommitTask } from './taskHistoryReplay.ts'
+import type { CreationUndo } from './taskUndo.ts'
+
+export function undoForPlanCreation(change: Change, count: number, requestId?: string): CreationUndo | undefined {
+  if (!requestId || !change.tasks?.length) return
+  // A replay reads current tasks. Undo must never remove intervening edits or a partial batch.
+  if (change.replayed && (change.tasks.length !== count || change.tasks.some(task => task.version !== 1))) return
+  const tasks = change.tasks.map(({ id, version }) => ({ id, version }))
+  return { kind: 'remove-creation', requestId, id: tasks[0].id, parentId: change.tasks[0].parentId, tasks }
+}
 
 const pending = new Map<string, string>()
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -42,7 +52,7 @@ export async function submitClipboardPlan(plan: ClipboardPlan) {
     if (!Number.isSafeInteger(change.revision) || change.revision < 0 ||
         (change.tasks !== undefined && !Array.isArray(change.tasks)) ||
         (!change.replayed && change.tasks?.length !== plan.items.length)) {
-      throw new ApiError(502, '粘贴回执不完整。')
+      throw new ApiError(502, t('粘贴回执不完整。'))
     }
     return change
   }
@@ -55,7 +65,7 @@ export async function submitClipboardPlan(plan: ClipboardPlan) {
   } catch (error) {
     if (creationRejected(error)) finish()
     if (writeReplyUncertain(error)) {
-      throw new ApiError(503, '粘贴结果尚未确认。回到原位置再次粘贴相同内容，Weave 会核对上次提交。')
+      throw new ApiError(503, t('粘贴结果尚未确认。回到原位置再次粘贴相同内容，Weave 会核对上次提交。'))
     }
     throw error
   }
@@ -68,11 +78,11 @@ export async function commitClipboardPlan(text: string, { projectId, parentId }:
   const change = await commit(async () => {
     submission = await submitClipboardPlan(plan)
     return submission.change
-  }, (saved, actions) => actions.undoForPlanCreation(saved, plan.items.length, submission?.requestId),
+  }, saved => undoForPlanCreation(saved, plan.items.length, submission?.requestId),
   (_, saved) => {
-    if (!saved.replayed) return '已粘贴 ' + plan.items.length + ' 项任务'
-    return saved.tasks?.length ? '已核对上次粘贴' : '已核对上次粘贴，原任务已移除'
+    if (!saved.replayed) return t('已粘贴 {count} 项任务', { count: plan.items.length })
+    return t(saved.tasks?.length ? '已核对上次粘贴' : '已核对上次粘贴，原任务已移除')
   }, undefined, () => submission?.finish())
-  if (!change) throw new ApiError(409, '正在保存另一项任务，请稍后重试。')
+  if (!change) throw new ApiError(409, t('正在保存另一项任务，请稍后重试。'))
   return change
 }

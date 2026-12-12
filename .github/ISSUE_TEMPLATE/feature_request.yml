@@ -1,0 +1,60 @@
+name: Feature Request
+description: Propose a new feature, workflow improvement, or enhancement for Weave
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Weave aims to stay calm, fast, keyboard-first, and local-first. Please check [existing issues](https://github.com/Bistutu/weave/issues) and [PRODUCT.md](https://github.com/Bistutu/weave/blob/main/PRODUCT.md) before opening a new proposal.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow need
+      description: Describe the task or workflow that feels difficult or missing today.
+      placeholder: When organizing a large project with many branches, I need...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you envision the feature working, including any keyboard shortcuts or UI behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Have you considered other workarounds or designs?
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Related area
+      options:
+        - Task Mind Map / Canvas
+        - Dependency Graph
+        - Terminal Leaves
+        - Kanban Board
+        - Keyboard Navigation & Shortcuts
+        - Backup / Export / Recovery
+        - MCP / AI Agent Integration
+        - Localization / Accessibility / Themes
+        - Desktop Platform Integration
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context or mockups
+      description: Add sketches, screenshots, or references if helpful.
+    validations:
+      required: false

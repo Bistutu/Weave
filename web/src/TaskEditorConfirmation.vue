@@ -1,5 +1,6 @@
 <script lang="ts">
 import { ApiError, creationRejected, message } from './api'
+import { t } from './locale'
 import type { Change, Task, TaskBatch } from './model'
 import type { TaskDetails } from './taskUndo'
 import type { CreationAttempt, TaskFormValues } from './taskDraft'
@@ -36,8 +37,8 @@ export async function submitTaskForm(host: TaskSubmitHost) {
       host.finishDraft()
       const n = change.tasks?.length ?? 0
       host.onSaved(change, change.replayed
-        ? (n ? '已回到原任务' : '已核对提交记录，原任务已移除')
-        : !host.existing && n ? (n === 1 ? '已创建任务' : `已创建 ${n} 项任务`) : undefined)
+        ? t(n ? '已回到原任务' : '已核对提交记录，原任务已移除')
+        : !host.existing && n ? (n === 1 ? t('已创建任务') : t('已创建 {count} 项任务', { count: n })) : undefined)
     }
   } catch (e) {
     if (creationRejected(e)) { host.setAttempt(undefined); host.flushDraft() }
@@ -113,14 +114,14 @@ async function confirmRemove() {
 
 <template>
   <div v-if="task" class="delete-confirm">
-    <span>删除「{{ task.title }}」<template v-if="descendants.length">及其 {{ descendants.length }} 项子任务</template>？</span>
+    <span>{{ descendants.length ? t('删除「{title}」及其 {count} 项子任务？', { title: task.title, count: descendants.length }) : t('删除「{title}」？', { title: task.title }) }}</span>
     <button ref="keep" type="button" class="text-button" :disabled="busy" @click="keepTask">
-      {{ descendants.length ? '保留分支' : '保留任务' }}
+      {{ t(descendants.length ? '保留分支' : '保留任务') }}
     </button>
-    <button type="button" class="button danger" :disabled="busy" @click="confirmRemove">确认删除</button>
+    <button type="button" class="button danger" :disabled="busy" @click="confirmRemove">{{ t('确认删除') }}</button>
   </div>
   <template v-else>
-    <button class="text-button" type="button" :disabled="busy" @click="resolve(true)">保留我的修改</button>
-    <button class="text-button" type="button" :disabled="busy" @click="resolve(false)">放弃我的修改</button>
+    <button class="text-button" type="button" :disabled="busy" @click="resolve(true)">{{ t('保留我的修改') }}</button>
+    <button class="text-button" type="button" :disabled="busy" @click="resolve(false)">{{ t('放弃我的修改') }}</button>
   </template>
 </template>

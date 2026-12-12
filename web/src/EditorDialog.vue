@@ -2,6 +2,7 @@
 import { onMounted, ref, useId } from 'vue'
 import Icon from './Icon.vue'
 import { isSaveShortcut } from './shortcuts'
+import { t } from './locale'
 
 const props = defineProps<{ title: string; busy: boolean; cancelLabel?: string; closeOnly?: boolean; keyboardSave?: boolean }>()
 const emit = defineEmits<{ close: []; submit: [] }>()
@@ -30,14 +31,14 @@ function save(event: KeyboardEvent) {
         <h2 :id="titleId">{{ title }}</h2>
         <button v-if="closeOnly && cancelLabel" type="button" class="button quiet"
           :disabled="busy" @click="emit('close')">{{ cancelLabel }}</button>
-        <button v-else type="button" class="icon-button" aria-label="关闭"
+        <button v-else type="button" class="icon-button" :aria-label="t('关闭')"
           :disabled="busy" @click="emit('close')"><Icon name="close" :size="17" /></button>
       </header>
       <div class="editor-body"><slot /></div>
       <footer v-if="!closeOnly || $slots.left || $slots.submit" class="editor-footer">
         <slot name="left" />
         <button v-if="!closeOnly" type="button" class="button ghost"
-          :disabled="busy" @click="emit('close')">{{ cancelLabel ?? '取消' }}</button>
+          :disabled="busy" @click="emit('close')">{{ cancelLabel ?? t('取消') }}</button>
         <slot name="submit" />
       </footer>
     </form>

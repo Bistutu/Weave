@@ -5,6 +5,7 @@ import type { DraftSlot } from './draftSlot.ts'
 import type { Outline } from './outline.ts'
 import type { Change, Placement, Task, TaskBatch } from './model.ts'
 import type { TaskWrite } from './taskUndo.ts'
+import { t } from './locale.ts'
 import type { InlineCommand } from './inlineWrites.ts'
 
 let writeInlineEdit: typeof import('./inlineWrites.ts').writeInlineEdit | undefined
@@ -56,10 +57,7 @@ export function createInlineEditor(
   async function begin(draft: InlineEdit, label: string, current: () => boolean) {
     if (!slot) {
       const opened = await openFreshWorkspaceDraft<InlineDraft>(draftPrefix + scope.value)
-      if (!current()) {
-        opened.release()
-        return
-      }
+      if (!current()) return opened.release()
       slot = opened
     }
     error.value = ''
@@ -70,54 +68,27 @@ export function createInlineEditor(
   const stopCheckpoint = watch([edit, title], () => {
     const draft = edit.value
     if (!draft || !slot) return
-    const label = title.value
-    const trimmed = label.trim()
+    const label = title.value, trimmed = label.trim()
     if (!trimmed || trimmed === draft.task?.title) return slot.clear()
-    slot.checkpoint(draft.task ? { title: label, taskId: draft.task.id, version: draft.task.version }
-      : { title: label, placement: draft.placement, requestId: draft.requestId })
+    slot.checkpoint({ title: label, ...(draft.task ? { taskId: draft.task.id, version: draft.task.version } : { placement: draft.placement, requestId: draft.requestId }) })
   }, { flush: 'sync' })
 
-  function reset() {
-    edit.value = undefined
-    error.value = ''
-    conflict.value = false
-    composing.value = false
-  }
-
-  function leave() {
-    if (!slot) return
-    slot.release()
-    slot = undefined
-    reset()
-  }
-
-  function discard() {
-    slot?.clear()
-    reset()
-  }
-
-  function cancel(focus = true) {
-    if (busy.value) return
-    discard()
-    if (focus) context.revealSelection()
-  }
+  const reset = () => { edit.value = undefined; error.value = ''; conflict.value = composing.value = false }
+  const leave = () => { if (slot) { slot.release(); slot = undefined; reset() } }
+  const discard = () => { slot?.clear(); reset() }
+  const cancel = (focus = true) => { if (!busy.value) { discard(); if (focus) context.revealSelection() } }
 
   function write(draft: InlineEdit, command: InlineCommand) {
-    busy.value = true
-    error.value = ''
-    const saving = slot
-    const diagram = scope.value
+    busy.value = true; error.value = ''
+    const saving = slot, diagram = scope.value
     const current = () => slot === saving && scope.value === diagram
-    const run = (write: NonNullable<typeof writeInlineEdit>) => write(context, draft, command, current, discard)
-    if (writeInlineEdit) return run(writeInlineEdit)
-    return loadWriter().then(module => run(writeInlineEdit = module.writeInlineEdit), () => {
-      busy.value = false
-      if (current()) {
-        error.value = '主题操作暂时不可用，请重试。'
-        void context.revealInput(draft.key)
-      }
-      return false
-    })
+    const run = (fn: NonNullable<typeof writeInlineEdit>) => fn(context, draft, command, current, discard)
+    return writeInlineEdit ? run(writeInlineEdit)
+      : loadWriter().then(m => run(writeInlineEdit = m.writeInlineEdit), () => {
+        busy.value = false
+        if (current()) { error.value = t('主题操作暂时不可用，请重试。'); void context.revealInput(draft.key) }
+        return false
+      })
   }
 
   function commit(focus = true) {

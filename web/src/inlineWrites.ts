@@ -1,5 +1,6 @@
 import { nextTick } from 'vue'
 import { ApiError, api, creationRejected, message } from './api.ts'
+import { tText as t } from './localeText.ts'
 import { projectKey, topicKey, wouldNestInItself } from './outline.ts'
 import { placement } from './topicPlacement.ts'
 import type { Outline } from './outline.ts'
@@ -29,7 +30,7 @@ async function saveInlineEdit(
   // Once a request is sent, keep its exact destination for the creation receipt.
   const destination = draft.placement && (draft.requestId ? draft.placement : currentPlacement(outline.value, draft.placement))
   if (!draft.task && !destination) {
-    error.value = '原分支当前不可用，草稿已保留。'
+    error.value = t('原分支当前不可用，草稿已保留。')
     return false
   }
   const requestId = draft.task ? undefined : draft.requestId ?? crypto.randomUUID()
@@ -44,11 +45,11 @@ async function saveInlineEdit(
     if (edit.value) finish()
     const task = change.tasks?.[0]
     if (task) {
-      if (!draft.task) notice.value = change.replayed ? '已回到原主题' : '主题已创建'
+      if (!draft.task) notice.value = t(change.replayed ? '已回到原主题' : '主题已创建')
       await nextTick()
       if (current()) focusTask(task.id, focus)
     }
-    if (change.replayed && !task) notice.value = '已核对提交记录，原主题已移除'
+    if (change.replayed && !task) notice.value = t('已核对提交记录，原主题已移除')
     return true
   } catch (e) {
     if (!current()) return false

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, nextTick, ref, shallowRef, watch } from 'vue'
 import Icon from './Icon.vue'
+import { t } from './locale'
 import { defaultPreferences } from './preferences'
 import { canResetPreferences, settingsSections } from './settingsSections'
 import type { SettingsSection } from './settingsSections'
@@ -20,14 +21,9 @@ const current = shallowRef<SettingsSection>(sections[0])
 const tabList = ref<HTMLElement>()
 const sample = ref(0)
 const visitedData = ref(false)
-const dict = shallowRef<Record<string, string>>()
-const t = (text: string) => dict.value?.[text] ?? text
 const pick = <K extends 'theme' | 'locale' | 'startupView'>(key: K, event: Event) =>
   emit('change', { [key]: (event.target as HTMLSelectElement).value as Preferences[K] })
 
-watch(() => props.preferences.locale, async locale => {
-  dict.value = locale === 'en' ? (await import('./localeEn')).enMessages : undefined
-}, { immediate: true })
 watch(current, section => { if (section.id === 'data') visitedData.value = true })
 
 function moveTab(event: KeyboardEvent) {

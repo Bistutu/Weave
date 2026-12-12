@@ -2,6 +2,7 @@
 import { defineAsyncComponent, nextTick, ref } from 'vue'
 import Icon from './Icon.vue'
 import { taskAttachments, uploadTaskImages } from './taskAttachments'
+import { t } from './locale'
 import type { ApplyImages } from './taskAttachments'
 import type { TaskImage } from './model'
 
@@ -41,20 +42,20 @@ defineExpose({ add })
 </script>
 
 <template>
-  <section ref="gallery" class="inspector-section task-images" aria-label="任务图片">
+  <section ref="gallery" class="inspector-section task-images" :aria-label="t('任务图片')">
     <div class="image-section-heading">
-      <h3 v-if="images.length">图片</h3>
-      <input ref="picker" type="file" aria-label="选择任务图片" accept="image/png,image/jpeg,image/webp,image/gif"
+      <h3 v-if="images.length">{{ t('图片') }}</h3>
+      <input ref="picker" type="file" :aria-label="t('选择任务图片')" accept="image/png,image/jpeg,image/webp,image/gif"
         multiple hidden @change="picked">
       <button ref="addButton" type="button" class="text-button image-add" :disabled="uploading"
-        title="选择、拖入或粘贴图片" @click="picker?.click()">
-        <Icon name="image" :size="15" />{{ uploading ? '正在添加…' : '添加图片' }}
+        :title="t('选择、拖入或粘贴图片')" @click="picker?.click()">
+        <Icon name="image" :size="15" />{{ t(uploading ? '正在添加…' : '添加图片') }}
       </button>
     </div>
     <p v-if="uploadError" class="form-error image-error" role="alert">{{ uploadError }}</p>
     <TransitionGroup v-if="images.length" tag="div" class="image-gallery" name="image-tile" appear>
       <button v-for="item in images" :key="item.id" class="image-tile" type="button" :title="item.name"
-        :data-image-id="item.id" :aria-label="'查看图片 ' + item.name" @click="previewId = item.id">
+        :data-image-id="item.id" :aria-label="t('查看图片') + ' ' + item.name" @click="previewId = item.id">
         <img :src="taskAttachments.url(taskId, item.id, 'preview')" alt="" loading="lazy" decoding="async">
         <span>{{ item.name }}</span>
       </button>

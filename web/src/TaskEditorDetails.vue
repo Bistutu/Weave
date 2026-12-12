@@ -2,6 +2,7 @@
 import { computed, nextTick, reactive, ref, watchEffect, watchPostEffect } from 'vue'
 import Icon from './Icon.vue'
 import TaskDependencyField from './TaskDependencyField.vue'
+import { t } from './locale'
 import type { Project, Task } from './model'
 import type { TaskFormValues } from './taskDraft'
 
@@ -42,10 +43,10 @@ function showField(detail: Detail) {
     <TransitionGroup name="task-detail" tag="div" class="task-detail-fields">
       <div v-if="fields.has('marks')" key="marks"><slot /></div>
       <label v-if="fields.has('notes')" key="notes" class="field task-editor-note" data-detail="notes">
-        <span>备注</span><textarea :value="form.notes" rows="2" maxlength="4000" @input="form.notes = val($event)"></textarea>
+        <span>{{ t('备注') }}</span><textarea :value="form.notes" rows="2" maxlength="4000" @input="form.notes = val($event)"></textarea>
       </label>
       <label v-if="fields.has('link')" key="link" class="field" data-detail="link">
-        <span>来源链接</span><input :value="form.link" type="url" maxlength="2048" @input="form.link = val($event)">
+        <span>{{ t('来源链接') }}</span><input :value="form.link" type="url" maxlength="2048" @input="form.link = val($event)">
       </label>
       <TaskDependencyField v-if="fields.has('dependencies')" key="dependencies" :form
         data-detail="dependencies" :task-id :tasks :projects />
@@ -53,11 +54,11 @@ function showField(detail: Detail) {
     <div v-if="available.length" class="task-detail-actions">
       <button class="text-button task-add-detail" type="button" :aria-expanded="picker"
         :aria-controls="picker ? 'task-detail-options' : undefined" @click="picker = !picker">
-        <Icon name="plus" :size="15" />添加内容
+        <Icon name="plus" :size="15" />{{ t('添加内容') }}
       </button>
       <Transition name="task-detail" appear @before-leave="el => el.setAttribute('inert', '')">
-        <div v-if="picker" id="task-detail-options" class="task-detail-options" role="group" aria-label="可添加内容">
-          <button v-for="c in available" :key="c.key" type="button" class="button quiet" @click="showField(c.key)">{{ c.label }}</button>
+        <div v-if="picker" id="task-detail-options" class="task-detail-options" role="group" :aria-label="t('可添加内容')">
+          <button v-for="c in available" :key="c.key" type="button" class="button quiet" @click="showField(c.key)">{{ t(c.label) }}</button>
         </div>
       </Transition>
     </div>

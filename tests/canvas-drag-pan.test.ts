@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  adaptiveBranchDrop, beginCardResize, cardBranchDrop, createDragPan, createMindDragController, createMindDragFromRefs, createPromoteTracker, dragCardAt,
-  hideNativeDragImage, paintDragPreview, resolveBranchPlacement, resolveDragMove,
-  rootPromoteZone, startCardResize, visibleBranchDrop,
+  adaptiveBranchDrop, beginCardResize, canvasPointAt, cardBranchDrop, createDragPan, createMindDragController, createMindDragFromRefs, createPromoteTracker, dragCardAt, dragTargetCard,
+  hideNativeDragImage, paintDragAt, paintDragPreview, resetDragPan, resolveBranchPlacement, resolveDragMove,
+  rootPromoteZone, startCardResize, stepDragPan, visibleBranchDrop,
 } from '../web/src/canvasDrop.ts'
-import { dragTargetCard } from '../web/src/canvasLinks.ts'
 import { layoutOutline, outline } from '../web/src/outline.ts'
 import type { MindScene } from '../web/src/outline.ts'
 
@@ -487,4 +486,14 @@ test('createMindDragController orchestrates dragover, folded auto-expand, leave,
   assert.equal(openedRef.value, undefined)
   assert.equal(promoteRef.value, undefined)
   refCtrl.dispose()
+
+  const vp = viewport() as unknown as HTMLElement
+  assert.equal(canvasPointAt(undefined, { x: 0, y: 0 }, 1, 10, 10), undefined)
+  assert.equal(canvasPointAt(vp, { x: 0, y: 0 }, 1, -5, 10), undefined)
+  assert.deepEqual(canvasPointAt(vp, { x: 20, y: 10 }, 2, 140, 70), { x: 10, y: 10 })
+  resetDragPan()
+  stepDragPan(vp, { x: 110, y: 50 }, 0)
+  resetDragPan()
+  const noopCtx = new Proxy({}, { get: () => () => {} }) as unknown as CanvasRenderingContext2D
+  paintDragAt(noopCtx, vp, { x: 0, y: 0 }, 1, scene, 't2', { point: { x: 150, y: 80 } }, n => ({ x: n.x, y: n.y }), false)
 })

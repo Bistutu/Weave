@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
+import { t } from './locale'
 import type { HistoryCommand } from './taskUndo'
 
 const props = defineProps<{
@@ -32,7 +33,7 @@ onBeforeUnmount(() => clearTimeout(timer))
       <div v-if="feedback" class="toast-body">
         <span role="status">{{ feedback.text }}</span>
         <button v-if="feedback.step" type="button" class="toast-undo" :disabled="changing"
-          @click="emit('replay', feedback.step.command)">{{ feedback.step.command === 'undo' ? '撤销' : '重做' }}</button>
+          @click="emit('replay', feedback.step.command)">{{ t(feedback.step.command === 'undo' ? '撤销' : '重做') }}</button>
       </div>
     </Transition>
   </div>

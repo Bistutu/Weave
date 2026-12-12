@@ -8,7 +8,7 @@ import { draftKey, layoutOutline, moveInOutline, outline, outlineCompletion, pro
   topicsInScope, visibleTopics, wouldNestInItself, workspaceKey } from '../web/src/outline.ts'
 import { taskAfterDeletion } from '../web/src/workspaceActions.ts'
 import { placement } from '../web/src/topicPlacement.ts'
-import { dependencyLayout, filterOutline, withOutlineDraft } from '../web/src/outlineProjections.ts'
+import { dependencyLayout, filterOutline, moveInMap, withOutlineDraft } from '../web/src/outlineProjections.ts'
 import type { Project, Task } from '../web/src/model.ts'
 import { inSelectedBranch, selectedBranches } from '../web/src/branchSelection.ts'
 import { branchFoldsInView } from '../web/src/branchFolds.ts'
@@ -507,7 +507,7 @@ test('keeps scoped topics ordered and lets a hidden branch root navigate to its 
   const scene = layoutOutline(filtered, new Set(), { layout: 'map', dependencies: dependencyLayout, index: indexTasks(small) })
   assert.equal(scene.root.width, 0)
   assert.deepEqual(scene.columns[0].nodes.map(node => node.topic.key), ['t4'])
-  assert.equal(moveInOutline(scene, filtered.root, 'ArrowRight'), 't4')
+  assert.equal(moveInMap(scene, filtered.root, 'ArrowRight'), 't4')
 })
 
 test('advances across matching topics in outline order and skips context ancestors', () => {
@@ -843,14 +843,16 @@ test('keeps the first child beside its parent across adjacent multi-row branches
 
 test('keeps project headings in the viewport and lets the keyboard enter or leave a project lane', () => {
   const graph = outline(projects, small)
-  const scene = layoutOutline(graph, new Set(), { layout: 'map' })
+  const scene = layoutOutline(graph, new Set(), { layout: 'map', dependencies: dependencyLayout })
   const first = scene.nodes.get('p1')!
   assert.ok(visibleTopics(scene, { x: first.x, y: first.y, width: 120, height: first.height }).includes(first))
-  assert.equal(moveInOutline(scene, 'p1', 'ArrowLeft'), undefined)
-  assert.equal(moveInOutline(scene, 'p1', 'ArrowRight'), 't1')
-  assert.equal(moveInOutline(scene, 't1', 'ArrowUp'), 'p1')
-  assert.equal(moveInOutline(scene, 'p1', 'ArrowDown'), 'p2')
-  assert.equal(moveInOutline(scene, 't900', 'ArrowDown'), undefined)
+  assert.equal(moveInMap(scene, 'p1', 'ArrowLeft'), undefined)
+  assert.equal(moveInMap(scene, 'p1', 'ArrowRight'), 't1')
+  assert.equal(moveInMap(scene, 't1', 'ArrowUp'), 'p1')
+  assert.equal(moveInMap(scene, 'p1', 'ArrowDown'), 'p2')
+  assert.equal(moveInMap(scene, 't900', 'ArrowDown'), undefined)
+  assert.equal(moveInMap(scene, 'p1', 'Home'), 'p1')
+  assert.equal(moveInMap(scene, 'p1', 'End'), 'p3')
 })
 
 test('aligns default card sizes in both graph layouts and wraps long titles', () => {
