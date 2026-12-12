@@ -84,31 +84,6 @@ export function orderChildren(children: string[], topics: ReadonlyMap<string, To
   })
 }
 
-export function taskAfterDeletion(graph: Outline, removed: Task, results: readonly Task[], before: readonly Task[]) {
-  const parentOf = (task: Task) => graph.topics.get(task.parentId ? topicKey(task.parentId) : projectKey(task.projectId))
-  let parent = parentOf(removed)
-  if (!parent && removed.parentId) {
-    // A peer may have deleted the whole branch containing the selected task.
-    const oldTasks = new Map(before.map(task => [task.id, task]))
-    while (!parent && removed.parentId) {
-      const ancestor = oldTasks.get(removed.parentId)
-      if (ancestor?.projectId !== removed.projectId) return null
-      removed = ancestor
-      parent = parentOf(removed)
-    }
-  }
-  if (!parent) return null
-  const visible = new Set(results.map(task => task.id))
-  let previous: number | undefined
-  for (const key of parent.children) {
-    const task = graph.topics.get(key)?.task
-    if (!task || !visible.has(task.id)) continue
-    if (task.position > removed.position || (task.position === removed.position && task.id > removed.id)) return task.id
-    previous = task.id
-  }
-  return previous ?? (visible.has(removed.parentId) ? removed.parentId : null)
-}
-
 export function scopedOutline(projects: Project[], tasks: Task[], options: OutlineOptions, previous?: Outline): Outline {
   const branch = options.branch ? tasks.find(task => task.id === options.branch) : undefined
   const projectId = branch?.projectId ?? options.projectId

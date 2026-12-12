@@ -14,12 +14,12 @@ import type { MindFoldHost } from '../web/src/foldViewport.ts'
 import { handleProjectDrop } from '../web/src/projectOrder.ts'
 import { runResumeInline } from '../web/src/inlineDraftRecord.ts'
 import {
-  runAcceptImages, runAttachDroppedImages, runChangeMarks, runCloseInspector,
+  runAcceptImages, runAttachDroppedImages, runChangeMarks, runCheckPeerFilter, runCloseInspector,
   runFinishStatusChange, runFocusTaskResult, runLazyImageDrop, runLocateInDiagram, runNavigateScope,
   runOpenHelp, runPastePlan, runReplayTaskChange,
   runResetFilters, runRestore, runReturnToMap,
   runSavedProject, runSavedTask, runScopeFilterChanged, runSearchConfirm, runSelectHiddenTask,
-  runShowSearch, runSwitchView, runToggleNavigation, runToggleOptions,
+  runShowSearch, runSwitchView, runTaskRemoved, runToggleNavigation, runToggleOptions,
 } from '../web/src/workspaceActions.ts'
 import type { AppActionHost } from '../web/src/workspaceActions.ts'
 
@@ -35,6 +35,7 @@ function createHost(overrides: Partial<AppActionHost> = {}) {
   const searchEl = { focused: false, selected: false, focus() { this.focused = true }, select() { this.selected = true } }
   const host: AppActionHost = {
     state,
+    graph: computed(() => outline([project], tasks.value)),
     scope: computed(() => tasks.value),
     visible: computed(() => tasks.value),
     detailsOpen: ref(false),
@@ -146,6 +147,12 @@ test('workspaceActions and status writes cover search, nav, status, scope, savin
   assert.equal(hiddenHost.host.state.task, 2)
   assert.equal(hiddenHost.host.state.branch, null)
   runSelectHiddenTask(hiddenHost.host, hiddenHost.host.scope.value, 999, false)
+  const removedHost = createHost()
+  removedHost.tasks.value = [removedHost.task2]
+  removedHost.host.state.task = 1
+  runTaskRemoved(removedHost.host, removedHost.task1, [removedHost.task1, removedHost.task2], true, false, null)
+  assert.equal(removedHost.host.state.task, 2)
+  runTaskRemoved(removedHost.host, removedHost.task1, [removedHost.task1, removedHost.task2], false, false, null)
   const boardOnly = createHost({ mind: computed(() => undefined), board: ref(undefined) })
   boardOnly.host.state.view = 'board'
   let deferredBoard: ((v: { focusTask: (id: number) => Promise<boolean> | boolean }) => void) | undefined
@@ -155,6 +162,12 @@ test('workspaceActions and status writes cover search, nav, status, scope, savin
 
   tasks.value = [tasks.value[1]]
   host.state.task = 1
+  const peerHost = createHost({ visible: computed(() => [tasks.value[0]]) })
+  peerHost.host.state.task = 1
+  const fakeCard = { closest: () => ({ getAttribute: () => '1' }) } as unknown as Element
+  runCheckPeerFilter(peerHost.host, 1, fakeCard, '?view=mind')
+  runCheckPeerFilter(peerHost.host, 2, fakeCard, '?view=mind')
+  runCheckPeerFilter(peerHost.host, 1, null, '?view=mind')
   await runFinishStatusChange(host, 1, '?view=mind', null)
   const boardHost = createHost({ mind: computed(() => undefined) })
   boardHost.host.state.view = 'board'

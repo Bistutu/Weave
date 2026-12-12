@@ -213,11 +213,15 @@ const motionCtx = {
   selectedKeys, revealedColumns, props, camera, groupForTask, choose, closeMenu, focusTopic,
   clearFilters: () => emit('clearFilters'), clearBranch: () => emit('branch', null), selectTask: (id: number) => emit('select', id),
 }
+const loadFold = () => import('./foldViewport')
+const loadMove = () => import('./topicMove')
+const loadDraft = () => import('./inlineDraftRecord')
+const loadMindAct = () => import('./mindActions')
 async function showCompleted(node: MindNode) {
-  if (node.completed) await (await import('./foldViewport')).runShowCompleted(motionCtx, node)
+  if (node.completed) await (await loadFold()).runShowCompleted(motionCtx, node)
 }
 async function foldCompleted(id = active.value) {
-  await (await import('./foldViewport')).runFoldCompleted(motionCtx, id)
+  await (await loadFold()).runFoldCompleted(motionCtx, id)
 }
 let localReveal: { task: number | null } | undefined
 function choose(key: string, focus = true, keepSelection = false, anchored = false) {
@@ -350,12 +354,12 @@ function closeHelp() {
 
 const canFold = (node: MindNode) => Boolean(node.topic.children.length && (!node.topic.task || node.topic.key !== scene.value.root.topic.key))
 async function toggle(key: string) {
-  await (await import('./foldViewport')).runMindToggle(motionCtx, key)
+  await (await loadFold()).runMindToggle(motionCtx, key)
 }
 
 async function start(action: 'before' | 'after' | 'child', key = active.value) {
   if (inline.value || openingInline.value || busy.value) return
-  const { resolveStartDraft } = await import('./inlineDraftRecord')
+  const { resolveStartDraft } = await loadDraft()
   const draft = resolveStartDraft(base.value, action, key, props.branch, Boolean(props.results),
     () => emit('createTask'), () => emit('branch', null), () => emit('clearFilters'))
   if (draft) await beginInline(draft, '')
@@ -409,7 +413,7 @@ async function resumeInline() {
   try { if (!Object.keys(localStorage).some(k => k === scope || k.startsWith(scope + '.'))) return } catch { return }
   const pending = inlineRequest = {}
   const current = () => inlineRequest === pending && diagram === diagramKey.value && !!viewport.value && canResumeInline()
-  const { runResumeInline } = await import('./inlineDraftRecord')
+  const { runResumeInline } = await loadDraft()
   await runResumeInline(scope, current, props.loadOutlineProjections, () => loadInlineEditor(current),
     () => base.value, text => { error.value = text }, () => { if (inlineRequest === pending) invalidateInlineOpening() })
 }
@@ -450,11 +454,11 @@ function focusNextResult(id: number, next: typeof nextVisibleTask) {
 }
 
 async function move(task: Task, target: Placement, branches = [task]) {
-  if (!busy.value && !inline.value) await (await import('./topicMove')).runTopicMove(motionCtx, task, target, branches)
+  if (!busy.value && !inline.value) await (await loadMove()).runTopicMove(motionCtx, task, target, branches)
 }
 
 function arrange(action: TopicAction, key = active.value) {
-  if (!busy.value && !inline.value) void import('./topicMove').then(m => m.runArrange(motionCtx, key, action))
+  if (!busy.value && !inline.value) void loadMove().then(m => m.runArrange(motionCtx, key, action))
 }
 
 function focusBranch() {
@@ -545,7 +549,7 @@ function beginResize(event: PointerEvent, node: MindNode, axis: 'x' | 'y') {
   if (event.button !== 0 || !node.topic.task || resizing.value) return
   const el = event.currentTarget as HTMLElement
   el.setPointerCapture(event.pointerId)
-  void import('./mindActions').then(m => m.runBeginResize(event, el, node, axis, props, zoom, resizing, camera, resizeCard))
+  void loadMindAct().then(m => m.runBeginResize(event, el, node, axis, props, zoom, resizing, camera, resizeCard))
 }
 
 function resizeCard(axis: 'x' | 'y', key: string, value: number | null) {
@@ -595,29 +599,17 @@ function stopDrag(placing = false) {
 }
 function refreshDrop(point: Point) { getDragCtrl()?.refresh(point) }
 function handleBranchDrag(event: DragEvent) {
-  const g = dragged.value
-  if (!g) return
+  if (!dragged.value) return
   const ctrl = getDragCtrl()
   if (ctrl) return ctrl.handle(event)
-  const key = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-mind-key]')?.dataset.mindKey : undefined
-  const topic = key ? base.value.topics.get(key) : undefined
-  const ok = Boolean(key && topic && !g.keys.has(key) && !g.branches.some(b => wouldNestInItself(base.value, topicKey(b.id), key)))
+  event.preventDefault()
   if (event.type === 'drop') {
-    event.preventDefault()
-    stopDrag(ok)
-    if (ok) void move(g.branches.find(b => topicKey(b.id) === g.source) ?? g.branches[0], { projectId: topic!.projectId, parentId: topic!.task?.id ?? 0 }, g.branches)
-    return
+    const { target, clientX, clientY } = event
+    void (camera.prepareDrop() ?? Promise.resolve()).then(() =>
+      getDragCtrl()?.handle({ type: 'drop', target, clientX, clientY, preventDefault() {} } as unknown as DragEvent))
   }
-  drop.value = ok ? { key: key!, intent: 'child' } : undefined
-  if (ok) event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = ok ? 'move' : 'none'
 }
-function leaveCanvasDrag(event: DragEvent) {
-  const ctrl = getDragCtrl()
-  if (ctrl) return ctrl.leave(event)
-  const card = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-mind-key]') : null
-  if (card && card.dataset.mindKey === drop.value?.key && !(event.relatedTarget instanceof Node && card.contains(event.relatedTarget))) drop.value = undefined
-}
+const leaveCanvasDrag = (event: DragEvent) => getDragCtrl()?.leave(event)
 
 const focusViewport = () => viewport.value?.focus({ preventScroll: true })
 const cardSelector = (key: string) => '[data-mind-key="' + key + '"]'
@@ -652,6 +644,14 @@ function boxStyle(node: MindNode): CSSProperties {
     opacity,
     pointerEvents: opacity === 0 ? 'none' : undefined,
   }
+}
+function menuEmit<E extends 'locateInDiagram' | 'dependencies' | 'reviewBranch' | 'editProject'>(event: E, id: number) {
+  closeMenu()
+  ;(emit as (e: E, id: number) => void)(event, id)
+}
+function menuMarks() {
+  const el = viewport.value?.querySelector(cardSelector(active.value))
+  if (el) void openMarks(active.value, el)
 }
 function showDetails() { if (activeTask.value) { closeMenu(); emit('details', activeTask.value.id) } }
 async function inspectCard(id: number) { if (!inline.value || await commitInline()) emit('details', id) }
@@ -690,7 +690,7 @@ function fit() { showZoom(); return camera.fit() }
 function copyBranch(format: PlanFormat) {
   if (!moveRoots.value.length) return
   closeMenu()
-  void import('./mindActions').then(m => m.runCopyBranch(base.value, moveRoots.value, format, t => { notice.value = t }, e => { error.value = e }))
+  void loadMindAct().then(m => m.runCopyBranch(base.value, moveRoots.value, format, t => { notice.value = t }, e => { error.value = e }))
 }
 function pasteBranch(event: Event) {
   if (event.defaultPrevented || inline.value || openingInline.value || reviewing.value || busy.value || props.changing ||
@@ -893,13 +893,13 @@ defineExpose({
           :can-show-dependencies="!!activeTask && (activeTask.dependsOn.length > 0 || index.dependents.has(activeTask.id))"
           :can-fold-completed="!!groupForTask(active)"
           :custom-width="cardWidth !== null"
-          @details="showDetails" @locate="(id: number) => { closeMenu(); emit('locateInDiagram', id) }"
-          @dependencies="(id: number) => { closeMenu(); emit('dependencies', id) }"
-          @review-branch="(id: number) => { closeMenu(); emit('reviewBranch', id) }"
+          @details="showDetails" @locate="menuEmit('locateInDiagram', $event)"
+          @dependencies="menuEmit('dependencies', $event)"
+          @review-branch="menuEmit('reviewBranch', $event)"
           @return-to-diagram="closeMenu(); emit('toggleTerminals')" @move="openMove" @status="setStatus"
-          @marks="viewport?.querySelector(cardSelector(active)) && openMarks(active, viewport.querySelector(cardSelector(active))!)"
+          @marks="menuMarks"
           @fold-completed="foldCompleted" @add="start" @rename="rename()" @focus-branch="focusBranch" @arrange="arrange" @copy="copyBranch"
-          @edit-project="(id: number) => { closeMenu(); emit('editProject', id) }"
+          @edit-project="menuEmit('editProject', $event)"
           @reset-width="resizeCard('x', active, null); closeActions()" @close="closeActions"
           @delete="(task: Task) => { pendingDeletion = task; error = ''; closeMenu() }" />
       </Transition>
