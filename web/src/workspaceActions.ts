@@ -3,12 +3,15 @@ import type { ComputedRef, Ref } from 'vue'
 import { ApiError, message } from './api.ts'
 import { parseView } from './model.ts'
 import type { Change, Filter, Project, Task, TaskIndex, TopicMoveGroup, ViewState } from './model.ts'
+import { projectKey, topicKey } from './outline.ts'
+import type { Outline } from './outline.ts'
 import type { MainWorkspaceView } from './workspaceViews.ts'
 import type { HistoryCommand, HistoryStep, TaskMarks, TaskUndo, TaskWrite } from './taskUndo.ts'
 import type { CommitTask, createTaskHistoryReplay } from './taskHistoryReplay.ts'
 
 export interface AppActionHost {
   state: ViewState
+  graph: ComputedRef<Outline>
   scope: ComputedRef<Task[]>
   visible: ComputedRef<Task[]>
   detailsOpen: Ref<boolean>
@@ -144,6 +147,14 @@ export async function runScopeFilterChanged(ctx: AppActionHost, event: Event, fi
   ctx.navigate({ [field]: value, task: null })
 }
 
+export function runCheckPeerFilter(ctx: AppActionHost, id: number, focused: Element | null, route: string) {
+  if (ctx.state.task !== id || ctx.changing.value) return
+  if (focused?.closest('[data-task]')?.getAttribute('data-task') !== String(id)) return
+  if (!ctx.visible.value.some(task => task.id === id) && ctx.scope.value.some(task => task.id === id)) {
+    void nextTick(() => runFinishStatusChange(ctx, id, route, focused))
+  }
+}
+
 export async function runFinishStatusChange(ctx: AppActionHost, id: number, route: string, focused: Element | null, replay = false) {
   await nextTick()
   if (route !== location.search || ctx.reviewingRelatedTask(id)) return
@@ -163,8 +174,7 @@ export async function runFinishStatusChange(ctx: AppActionHost, id: number, rout
   if (ctx.mind.value) {
     const navigation = await import('./taskResultNavigation.ts').catch(() => undefined)
     if (!follow()) return
-    if (navigation) ctx.mind.value?.focusNextResult(id, navigation.nextVisibleTask)
-    else ctx.focusWorkspace()
+    if (navigation) ctx.mind.value?.focusNextResult(id, navigation.nextVisibleTask); else ctx.focusWorkspace()
   } else {
     const next = ctx.visible.value.find(item => item.id > id) ?? ctx.visible.value.at(-1)
     if (next && ctx.state.view === 'board') await runFocusTaskResult(ctx, next.id, true)
@@ -255,7 +265,7 @@ export async function runReplayTaskChange(
 }
 
 export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView | 'leaves', terminalBranch?: number) {
-  if (ctx.state.view === view) { ctx.closeNavigation(); ctx.closeOptions(); return }
+  if (ctx.state.view === view) { ctx.closePopups(); return }
   if (!await ctx.leaveCanvas()) return
   if (view === 'leaves' && !ctx.hasTerminals()) {
     const canEnter = ctx.captureViewFocus()
@@ -280,8 +290,7 @@ export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView 
     ctx.navigate(ctx.reviewOrigin() ?? { view })
   }
   ctx.checkRoute()
-  ctx.closeOptions()
-  ctx.closeNavigation(!review)
+  ctx.closePopups()
   if (review) await nextTick(() => ctx.mind.value?.focusCanvas())
 }
 
@@ -358,6 +367,44 @@ export async function runOpenHelp(ctx: AppActionHost) {
   if (!diagram || !await diagram.beforeLeave()) return
   ctx.closePopups()
   diagram.openHelp()
+}
+
+export function taskAfterDeletion(graph: Outline, removed: Task, results: readonly Task[], before: readonly Task[]) {
+  const parentOf = (task: Task) => graph.topics.get(task.parentId ? topicKey(task.parentId) : projectKey(task.projectId))
+  let parent = parentOf(removed)
+  if (!parent && removed.parentId) {
+    // A peer may have deleted the whole branch containing the selected task.
+    const oldTasks = new Map(before.map(task => [task.id, task]))
+    while (!parent && removed.parentId) {
+      const ancestor = oldTasks.get(removed.parentId)
+      if (ancestor?.projectId !== removed.projectId) return null
+      removed = ancestor
+      parent = parentOf(removed)
+    }
+  }
+  if (!parent) return null
+  const visible = new Set(results.map(task => task.id))
+  let previous: number | undefined
+  for (const key of parent.children) {
+    const task = graph.topics.get(key)?.task
+    if (!task || !visible.has(task.id)) continue
+    if (task.position > removed.position || (task.position === removed.position && task.id > removed.id)) return task.id
+    previous = task.id
+  }
+  return previous ?? (visible.has(removed.parentId) ? removed.parentId : null)
+}
+
+export function runTaskRemoved(ctx: AppActionHost, removed: Task, beforeTasks: readonly Task[], shouldFocus: boolean, deleting: boolean, focused: Element | null) {
+  if (ctx.state.task !== removed.id || ctx.index.value.tasks.has(removed.id)) return
+  ctx.navigate({ task: taskAfterDeletion(ctx.graph.value, removed, ctx.visible.value, beforeTasks) }, true)
+  if (!shouldFocus) return
+  const follow = ctx.captureViewFocus()
+  void nextTick(() => {
+    const active = document.activeElement
+    if (ctx.canRestoreFocus(focused) && follow() || (deleting && (!active || active === document.body || active.matches('.mind-scroll,[data-sidebar-toggle]')))) {
+      ctx.focusWorkspaceSelection()
+    }
+  })
 }
 
 export function runSelectHiddenTask(ctx: AppActionHost, scope: readonly Task[], id: number, replace: boolean) {

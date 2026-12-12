@@ -316,7 +316,7 @@ test('keeps both maps in order when an inline save repositions existing siblings
   expect(reads).toEqual([0, 0])
   for (const view of views) {
     const order = await view.locator('.mind-node[data-task]').evaluateAll(cards => cards
-      .map(card => ({ title: card.getAttribute('title'), top: card.getBoundingClientRect().top }))
+      .map(card => ({ title: card.getAttribute('aria-label'), top: card.getBoundingClientRect().top }))
       .sort((a, b) => a.top - b.top).slice(0, 3).map(card => card.title))
     expect(order).toEqual([first.title, title, nearest.title])
   }

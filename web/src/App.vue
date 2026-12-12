@@ -21,7 +21,7 @@ import type { WorkspaceCommand } from './workspaceCommands'
 import { readTextPaste } from './clipboardInput'
 import { api, message, workspaceResourceURL } from './api'
 import { inheritsCompletion } from './completion'
-import { scopedOutline, taskAfterDeletion, topicsInScope } from './outline'
+import { scopedOutline, topicsInScope } from './outline'
 import type { Outline } from './outline'
 import { shortcutLabel } from './shortcuts'
 import { filterLabels, indexTasks, matches, matchesPriority, parseView, priorityLabels, taskQuery, viewQuery, workspaceCounts } from './model'
@@ -70,7 +70,8 @@ const { snapshot, loading, refresh, receive, accept: applyWorkspaceChange, adopt
 let undoHistory: ReturnType<TaskWriteModule['createTaskUndoHistory']> | undefined
 let historyCutBeforeLoad = -1
 let replayHistory: { fn?: ReturnType<typeof createTaskHistoryReplay> } = {}
-const loadTaskWrites = () => import('./taskWrites')
+let taskWritesMod: TaskWriteModule | undefined
+const loadTaskWrites = async () => taskWritesMod ??= await import('./taskWrites')
 type TaskCommands = ReturnType<TaskWriteModule['createTaskCommands']>
 let taskCommands: TaskCommands | undefined
 const canvasPositions = createCanvasPositions(localStorage)
@@ -118,7 +119,7 @@ type ProjectEditorRequest = { type: 'project'; project?: Project; remove?: boole
 type TaskEditorRequest = { type: 'task'; task?: Task; status: Status; projectId?: number }
 type EditorState = ProjectEditorRequest | (TaskEditorRequest & { destination?: TaskDestination; draft: TaskDraftSlot })
 const editor = shallowRef<EditorState>()
-const projectMenu = shallowRef<{ project: Project; e: MouseEvent }>()
+const projectMenu = shallowRef<{ project: Project; e: MouseEvent | KeyboardEvent }>()
 let openingEditor = false
 let disposed = false
 let dialogFocus: HTMLElement | 'navigation' | 'selection' | undefined
@@ -204,29 +205,22 @@ function navigate(fields: Partial<ViewState>, replace = false) {
 }
 const loadActions = () => import('./workspaceActions')
 type Actions = typeof import('./workspaceActions')
-const act = <A extends unknown[]>(pick: (m: Actions) => (ctx: AppActionHost, ...a: A) => unknown) =>
-  async (...args: A): Promise<void> => { await pick(await loadActions())(actionHost, ...args) }
-const navigateScope = act(m => m.runNavigateScope)
+type ActionKey = { [K in keyof Actions]: Actions[K] extends (ctx: AppActionHost, ...a: never[]) => unknown ? K : never }[keyof Actions]
+const act = <K extends ActionKey>(name: K) =>
+  async (...args: Parameters<Actions[K]> extends [AppActionHost, ...infer A] ? A : never): Promise<void> => {
+    await ((await loadActions())[name] as (ctx: AppActionHost, ...a: unknown[]) => unknown)(actionHost, ...args)
+  }
+const navigateScope = act('runNavigateScope')
 const editProject = (project?: Project, remove = false) => { void openEditor({ type: 'project', project, remove }) }
-function runProjectMenu(action: 'edit' | 'add' | 'up' | 'down' | 'remove') {
-  const p = projectMenu.value?.project
-  projectMenu.value = undefined
-  if (!p) return
-  void (action === 'add' ? openEditor({ type: 'task', status: 'todo', projectId: p.id })
-    : action === 'up' || action === 'down' ? moveProject(p.id, undefined, action === 'down')
-    : editProject(p, action === 'remove'))
-}
+const openProjectMenu = (project: Project, e: MouseEvent | KeyboardEvent) => { projectMenu.value = { project, e } }
 function startProjectDrag(event: DragEvent, id: number) {
   if (!event.dataTransfer) return
   event.dataTransfer.effectAllowed = 'move'
   event.dataTransfer.setData(projectDragType, String(id))
   void loadProjectTools().catch(() => undefined)
 }
-function projectDrop(event: DragEvent, target: number) {
-  if (!event.dataTransfer?.types.includes(projectDragType)) return
-  event.preventDefault()
-  projectTools?.handleProjectDrop(event, target, projectDragType, (id, dest, after) => { void moveProject(id, dest, after) })
-}
+const projectDrop = (e: DragEvent, target: number) =>
+  projectTools?.handleProjectDrop(e, target, projectDragType, (id, dest, after) => { void moveProject(id, dest, after) })
 const moveProject = (id: number, anchor: number | undefined, after: boolean) =>
   loadProjectTools().then(m => m.reorderProjects(projects, id, anchor, after, accept, refresh, notice), e => notice(message(e)))
 function restore() {
@@ -234,7 +228,7 @@ function restore() {
   inspector.value?.resetTrail()
   void loadActions().then(m => { reviewFrom = m.runRestore(actionHost, savedReview()) })
 }
-const showSearch = act(m => m.runShowSearch)
+const showSearch = act('runShowSearch')
 const focusEl = (el?: HTMLElement | null) => el?.focus({ preventScroll: true })
 const openDialog = () => document.querySelector('dialog[open]')
 const closePopups = () => { projectMenu.value = undefined; closeNavigation(false); closeOptions() }
@@ -248,15 +242,16 @@ function closeOptions(focus = false) {
   optionsOpen.value = false
   if (focus) void nextTick(() => focusEl(optionsButton.value))
 }
-const toggleOptions = () => act(m => m.runToggleOptions)(optionsOpen, () => focusEl(optionsButton.value))
+const toggleOptions = () => act('runToggleOptions')(optionsOpen, () => focusEl(optionsButton.value))
 function dismissOptions(event: PointerEvent) {
   if (optionsOpen.value && event.target instanceof Node && !workspaceActions.value?.contains(event.target)) closeOptions()
 }
-const toggleNavigation = act(m => m.runToggleNavigation)
+const toggleNavigation = act('runToggleNavigation')
 function closeNavigation(focus = true) {
   navOpen.value = false
   if (focus) void nextTick(() => focusEl(navButton.value))
 }
+const handleTaskRemoved = act('runTaskRemoved')
 function checkRoute(before?: Snapshot) {
   const branch = state.branch && index.value.tasks.get(state.branch)
   const expectedProject = (branch || (resumed.value && selected.value)) || undefined
@@ -268,22 +263,21 @@ function checkRoute(before?: Snapshot) {
     const removed = before?.tasks.find(task => task.id === state.task)
     if (!before || !removed) { navigate({ task: null }, true); return }
     detailsOpen.value = false
-    if (editor.value?.type === 'task' && editor.value.task && !index.value.tasks.has(editor.value.task.id)) dialogFocus = 'selection'
-    const focused = document.activeElement?.closest('[data-task]')?.getAttribute('data-task') === String(removed.id)
-    const closingCanvas = !visible.value.length && canvas.value?.deletionOpen()
-    navigate({ task: taskAfterDeletion(graph.value, removed, visible.value, before.tasks) }, true)
-    if (closingCanvas || (focused && !changing.value)) {
-      const follow = captureViewFocus()
-      void nextTick(() => { if (follow()) focusWorkspaceSelection() })
-    }
+    const editingRemoved = Boolean(editor.value?.type === 'task' && editor.value.task && !index.value.tasks.has(editor.value.task.id))
+    if (editingRemoved) dialogFocus = 'selection'
+    const activeEl = document.activeElement
+    const focused = activeEl?.closest('[data-task]')?.getAttribute('data-task') === String(removed.id)
+    const deleting = Boolean(canvas.value?.deletionOpen() || editingRemoved)
+    void handleTaskRemoved(removed, before.tasks, deleting || (focused && !changing.value), deleting, activeEl)
   }
 }
 watch(snapshot, (_, before) => checkRoute(before), { flush: 'sync' })
-const resetFilters = act(m => m.runResetFilters)
+const resetFilters = act('runResetFilters')
 const clearMindFilters = () => navigate({ filter: 'all', priority: '', query: '', owner: '' }, true)
+const runSwitch = act('runSwitchView')
 async function switchView(view: MainWorkspaceView | 'leaves', terminalBranch?: number) {
   if (state.view === view) return closePopups()
-  if (view === 'leaves' || state.view === 'leaves') return act(m => m.runSwitchView)(view, terminalBranch)
+  if (view === 'leaves' || state.view === 'leaves') return runSwitch(view, terminalBranch)
   if (!await leaveCanvas()) return
   const dest = previousView(view)
   detailsOpen.value = searchOpen.value = false
@@ -291,9 +285,9 @@ async function switchView(view: MainWorkspaceView | 'leaves', terminalBranch?: n
   resumed.value = view === 'mind' && !!dest
   checkRoute(); closePopups()
 }
-const toggleTerminalView = () => { void switchView(state.view === 'leaves' ? 'mind' : 'leaves') }
-const reviewBranchTerminals = (id: number) => { void switchView('leaves', id) }
-const locateInDiagram = act(m => m.runLocateInDiagram)
+const toggleTerminalView = () => { void runSwitch(state.view === 'leaves' ? 'mind' : 'leaves') }
+const reviewBranchTerminals = (id: number) => { void runSwitch('leaves', id) }
+const locateInDiagram = act('runLocateInDiagram')
 function pickMindTask(id: number | null) {
   if (!id) detailsOpen.value = false
   const task = id ? index.value.tasks.get(id) : undefined
@@ -305,9 +299,9 @@ function inspectMindTask(id: number, relations = false) {
   detailsOpen.value = true
   void nextTick(focusMindInspector)
 }
-const attachDroppedImages = act(m => m.runAttachDroppedImages)
+const attachDroppedImages = act('runAttachDroppedImages')
 let imageDropHandler: ((event: DragEvent) => void) | undefined
-const runLazyDrop = act(m => m.runLazyImageDrop)
+const runLazyDrop = act('runLazyImageDrop')
 function imageDrop(event: DragEvent) {
   if (imageDropHandler) return imageDropHandler(event)
   if (event.type === 'dragleave' || !event.dataTransfer?.types.includes('Files')) return
@@ -317,15 +311,15 @@ function imageDrop(event: DragEvent) {
 function focusMindInspector() {
   if (state.view !== 'board' && detailsOpen.value) inspector.value?.focusClose()
 }
-const closeInspector = () => { void act(m => m.runCloseInspector)(() => focusEl(navButton.value)) }
+const closeInspector = () => { void act('runCloseInspector')(() => focusEl(navButton.value)) }
 const focusMindBranch = (branch: number | null) => navigate({ branch })
-const returnToMap = act(m => m.runReturnToMap)
-const runSearchConfirm = act(m => m.runSearchConfirm)
+const returnToMap = act('runReturnToMap')
+const runSearchConfirm = act('runSearchConfirm')
 function searchConfirm(event: KeyboardEvent) {
   if (!event.isComposing && event.keyCode !== 229) void runSearchConfirm()
 }
-const scopeFilterChanged = act(m => m.runScopeFilterChanged)
-const selectHidden = act(m => m.runSelectHiddenTask)
+const scopeFilterChanged = act('runScopeFilterChanged')
+const selectHidden = act('runSelectHiddenTask')
 function selectTask(id: number | null, replace = false) {
   if (!id || visible.value.some(task => task.id === id)) navigate({ task: id }, replace)
   else void selectHidden(scope.value, id, replace)
@@ -380,7 +374,8 @@ function keyboard(event: KeyboardEvent) {
   }
   if ((key === '?' || key === 'F1') && mind.value && !editingTarget(event.target)) { event.preventDefault(); void openHelp() }
   else if (key === 'Escape') {
-    if (navOpen.value) closeNavigation()
+    if (projectMenu.value) projectMenu.value = undefined
+    else if (navOpen.value) closeNavigation()
     else if (optionsOpen.value) closeOptions(true)
     else if (searchHasFocus() || searchOpen.value) closeSearch()
     else if (showInspector.value) closeInspector()
@@ -407,8 +402,8 @@ async function openSettings() {
 const closeSettings = () => { settingsOpen.value = false; restoreDialogFocus() }
 const closeEditor = () => { editor.value = undefined; restoreDialogFocus() }
 const notice = (text: string, step?: HistoryStep) => { toast.value = { text, step } }
-const openHelp = act(m => m.runOpenHelp)
-const focusTaskResult = act(m => m.runFocusTaskResult)
+const openHelp = act('runOpenHelp')
+const focusTaskResult = act('runFocusTaskResult')
 function focusWorkspace() {
   if (mind.value) mind.value.focusCanvas()
   else focusEl(emptyAdd.value ?? navButton.value)
@@ -425,19 +420,12 @@ function captureViewFocus() {
   const focused = document.activeElement
   return () => !disposed && revision === routeRevision && canRestoreFocus(focused)
 }
-const finishStatusChange = act(m => m.runFinishStatusChange)
+const finishStatusChange = act('runFinishStatusChange')
+const checkPeerFilter = act('runCheckPeerFilter')
 watch(snapshot, () => {
-  // Peer changes arrive while the old focused card is still mounted.
-  const id = state.task
-  if (!id || changing.value || !filtering.value) return
-  const focused = document.activeElement
-  if (focused?.closest('[data-task]')?.getAttribute('data-task') !== String(id)) return
-  if (!visible.value.some(task => task.id === id) && scope.value.some(task => task.id === id)) {
-    const route = location.search
-    void nextTick(() => finishStatusChange(id, route, focused))
-  }
+  if (state.task && !changing.value && filtering.value) void checkPeerFilter(state.task, document.activeElement, location.search)
 })
-const runReplay = act(m => m.runReplayTaskChange)
+const runReplay = act('runReplayTaskChange')
 const replayTaskChange = (command: HistoryCommand) => { if (undoHistory && !changing.value) void runReplay(undoHistory, command, replayHistory) }
 
 function cutHistory(revision: number) {
@@ -460,7 +448,7 @@ async function accept(change: Change, action?: TaskUndo, text?: string, replay?:
   if (shouldPublish && !disposed) channel?.postMessage(announcement)
   if (text) notice(text, step && undoHistory?.get(step.command) === step ? step : undefined)
 }
-const runAcceptImages = act(m => m.runAcceptImages)
+const runAcceptImages = act('runAcceptImages')
 const acceptImages = (change: Change, writes?: readonly Change[]) => runAcceptImages(() => pendingTaskWrite.value, change, writes)
 async function runTaskAction(run: (commands: TaskCommands) => Promise<Change | undefined>) {
   if (changing.value) return
@@ -479,22 +467,19 @@ async function runTaskAction(run: (commands: TaskCommands) => Promise<Change | u
     release()
   }
 }
-const commitTask: CommitTask = (...args) => runTaskAction(commands => commands.commit(...args))
-function writeTask(task: Task, mutation: TaskWrite, replay?: HistoryStep) {
-  return runTaskAction(commands => commands.writeTask(task, mutation, replay))
-}
-function writeTopicGroups(moves: TopicMoveGroup[], id: number, replay?: HistoryStep) {
-  return runTaskAction(commands => commands.writeTopicGroups(moves, id, replay))
-}
+const commitTask: CommitTask = (...args) => runTaskAction(c => c.commit(...args))
+const writeTask = (task: Task, mutation: TaskWrite, replay?: HistoryStep) => runTaskAction(c => c.writeTask(task, mutation, replay))
+const writeTopicGroups = (moves: TopicMoveGroup[], id: number, replay?: HistoryStep) => runTaskAction(c => c.writeTopicGroups(moves, id, replay))
 async function changeStatus(task: Task, status: Status) {
   if (task.status === status || inheritsCompletion(task, index.value)) return
-  await (await loadTaskWrites()).runChangeStatus(() => writeTask(task, { kind: 'status', value: status }), async (route, focused) => {
+  const m = taskWritesMod ?? await loadTaskWrites()
+  await m.runChangeStatus(() => writeTask(task, { kind: 'status', value: status }), async (route, focused) => {
     await nextTick()
     if (!visible.value.some(item => item.id === task.id)) await finishStatusChange(task.id, route, focused)
     if (status === 'done') mind.value?.finishedTopic(task.id)
   }, refresh, text => { error.value = text })
 }
-const changeMarks = act(m => m.runChangeMarks)
+const changeMarks = act('runChangeMarks')
 
 async function openEditor(request: ProjectEditorRequest | TaskEditorRequest) {
   if (openingEditor || editor.value || settingsOpen.value) return
@@ -534,11 +519,9 @@ function restoreDialogFocus() {
   })
 }
 async function saveNewTasks(batch: TaskBatch, published?: () => void) {
-  const change = await runTaskAction(commands => commands.addTasks(batch, published))
-  if (change) return change
-  throw (await loadTaskWrites()).busyTaskError()
+  return await runTaskAction(c => c.addTasks(batch, published)) ?? Promise.reject((await loadTaskWrites()).busyTaskError())
 }
-const pastePlan = act(m => m.runPastePlan)
+const pastePlan = act('runPastePlan')
 function pasteOverview(event: Event) {
   const target = event.target
   if ((target !== document.body && !(target instanceof Element && target.closest('.empty-view'))) ||
@@ -551,11 +534,11 @@ function pasteOverview(event: Event) {
 function saveTaskDetails(task: Task, details: TaskDetails) {
   return writeTask(task, { kind: 'details', value: details })
 }
-const savedTask = (change: Change, feedback?: string) => act(m => m.runSavedTask)(change, feedback, undoHistory?.get('undo'))
-const savedProject = act(m => m.runSavedProject)
+const savedTask = (change: Change, feedback?: string) => act('runSavedTask')(change, feedback, undoHistory?.get('undo'))
+const savedProject = act('runSavedProject')
 
 const actionHost = {
-  state, scope, visible, detailsOpen, relationsOpen, searchOpen, navOpen, resumed, sidebarDocked, canDockSidebar,
+  state, graph, scope, visible, detailsOpen, relationsOpen, searchOpen, navOpen, resumed, sidebarDocked, canDockSidebar,
   error, changing, index, projectIndex, search, board, mind, inspector,
   isDisposed: () => disposed,
   leaveCanvas, captureViewFocus, canRestoreFocus,
@@ -629,9 +612,9 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             <button class="icon-button" aria-label="新建项目" title="新建项目" :disabled="!snapshot" @click="editProject()"><Icon name="plus" :size="17" /></button>
           </div>
           <button v-for="p in projects" :key="p.id" class="nav-item project-item" type="button" draggable="true"
-            aria-keyshortcuts="F2 Alt+ArrowUp Alt+ArrowDown" :title="p.name + ' · 拖动排序，右键菜单'"
+            aria-keyshortcuts="F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown" :title="p.name + ' · 拖动排序，右键菜单'"
             :aria-current="project?.id === p.id ? 'page' : undefined" @click="navigateScope('all', p.id)"
-            @contextmenu.prevent="projectMenu = { project: p, e: $event }" @keydown.f2.stop.prevent="editProject(p)"
+            @contextmenu.prevent="openProjectMenu(p, $event)" @keydown.shift.f10.stop.prevent="openProjectMenu(p, $event)" @keydown.f2.stop.prevent="editProject(p)"
             @keydown.alt.up.exact.prevent="moveProject(p.id, undefined, false)"
             @keydown.alt.down.exact.prevent="moveProject(p.id, undefined, true)"
             @dragstart="startProjectDrag($event, p.id)" @dragover="projectDrop($event, p.id)"
@@ -765,6 +748,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
     <ProjectEditor v-else-if="editor?.type === 'project'" :project="editor.project" :start-deleting="editor.remove"
       :task-count="counts.projects.get(editor.project?.id ?? 0) ?? 0" :refresh :adopt-snapshot="adoptSnapshot"
       @saved="savedProject" @close="closeEditor" />
-    <ProjectMenu v-if="projectMenu" :menu="projectMenu" :projects @close="projectMenu = undefined" @action="runProjectMenu" />
+    <ProjectMenu v-if="projectMenu" :menu="projectMenu" :projects @close="projectMenu = undefined"
+      @edit="editProject" @add="projectId => openEditor({ type: 'task', status: 'todo', projectId })" @move="(id, down) => moveProject(id, undefined, down)" />
   </div>
 </template>

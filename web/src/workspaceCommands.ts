@@ -14,6 +14,10 @@ export const workspaceCommands = {
 
 export type WorkspaceCommand = keyof typeof workspaceCommands
 
+const directCommands: Record<string, WorkspaceCommand> = {
+  ',': 'settings', n: 'newTask', f: 'search', k: 'search', '0': 'fit', '1': 'zoomActual', z: 'undo',
+}
+
 export function shortcutCommand(event: Pick<KeyboardEvent,
   'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'isComposing' | 'keyCode'>, mac = isMac): WorkspaceCommand | undefined {
   if (event.isComposing || event.keyCode === 229 || !(event.metaKey || event.ctrlKey) || event.altKey) return
@@ -22,15 +26,7 @@ export function shortcutCommand(event: Pick<KeyboardEvent,
   if (key === workspaceCommands.zoomOut && !event.shiftKey) return 'zoomOut'
   if (event.shiftKey) return key === workspaceCommands.undo ? 'redo' : undefined
   if (!mac && !event.metaKey && key === workspaceCommands.redo) return 'redo'
-  switch (key) {
-    case workspaceCommands.settings: return 'settings'
-    case workspaceCommands.newTask: return 'newTask'
-    case workspaceCommands.search:
-    case 'k': return 'search'
-    case workspaceCommands.fit: return 'fit'
-    case workspaceCommands.zoomActual: return 'zoomActual'
-    case workspaceCommands.undo: return 'undo'
-  }
+  return Object.hasOwn(directCommands, key) ? directCommands[key] : undefined
 }
 
 export function isWorkspaceCommand(value: unknown): value is WorkspaceCommand {

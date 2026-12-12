@@ -18,7 +18,7 @@ const emit = defineEmits<{
 const scroller = ref<HTMLElement>()
 const top = ref(0)
 const viewportHeight = ref(0)
-const width = ref(174)
+const width = ref(232)
 const canDrop = ref(false)
 const focused = ref<number | null>(null)
 const layout = computed(() => {
@@ -66,6 +66,8 @@ function startDrag(event: DragEvent, task: Task) {
 }
 function over(event: DragEvent) {
   if (props.dragging === null || props.busy) return
+  const task = props.index.tasks.get(props.dragging)
+  if (!task || task.status === props.status) return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
   canDrop.value = true
@@ -160,14 +162,16 @@ onMounted(() => {
   if (!scroller.value) return
   const el = scroller.value
   function measure() {
+    const prevWidth = width.value
     viewportHeight.value = el.clientHeight
-    width.value = el.clientWidth
+    if (el.clientWidth > 0) width.value = el.clientWidth
     trackScroll()
+    if (el.clientWidth > 0 && el.clientWidth !== prevWidth && selectedIndex.value >= 0) void nextTick(revealSelected)
   }
   resize = new ResizeObserver(measure)
   resize.observe(el)
   measure()
-  revealSelected()
+  void nextTick(revealSelected)
 })
 onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() })
 </script>

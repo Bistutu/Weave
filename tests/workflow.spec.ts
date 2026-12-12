@@ -832,12 +832,13 @@ test('keeps the active board drag source mounted until dropping in another colum
     await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
     await page.mouse.down()
     await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2 + 18, { steps: 4 })
-    await expect(todo).toHaveClass(/drop-target/)
+    await expect(todo).not.toHaveClass(/drop-target/)
+    await page.mouse.move(destination.x + destination.width / 2, destination.y + destination.height / 2, { steps: 4 })
+    await expect(doing).toHaveClass(/drop-target/)
     await todo.locator('.board-col-scroll').evaluate(element => { element.scrollTop = element.scrollHeight })
     await expect(todo.locator(card(tasks.at(-1)!.id))).toBeInViewport()
     await expect(source).toHaveCount(1)
     await expect(source).not.toBeInViewport()
-    await page.mouse.move(destination.x + destination.width / 2, destination.y + destination.height / 2, { steps: 4 })
   } finally {
     await page.mouse.up()
   }

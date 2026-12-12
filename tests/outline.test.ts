@@ -5,7 +5,8 @@ import { canvasTopInset, intersects } from '../web/src/layout.ts'
 import { fitDiagram, fitViewport, restoreFitFocus } from '../web/src/canvasFit.ts'
 import { denseLinkInk } from '../web/src/canvasDenseInk.ts'
 import { draftKey, layoutOutline, moveInOutline, outline, outlineCompletion, projectKey, routeLink, scopedOutline, topicKey,
-  taskAfterDeletion, topicsInScope, visibleTopics, wouldNestInItself, workspaceKey } from '../web/src/outline.ts'
+  topicsInScope, visibleTopics, wouldNestInItself, workspaceKey } from '../web/src/outline.ts'
+import { taskAfterDeletion } from '../web/src/workspaceActions.ts'
 import { placement } from '../web/src/topicPlacement.ts'
 import { dependencyLayout, filterOutline, withOutlineDraft } from '../web/src/outlineProjections.ts'
 import type { Project, Task } from '../web/src/model.ts'
@@ -469,6 +470,10 @@ test('reveals only the paths needed by the selection, editor and drag preview', 
   assert.deepEqual([...saved], ['p1', 't2', 't3', 'p2'])
   const filtered = filterOutline(graph, new Set([7]), 1)
   assert.equal(branchFoldsInView(filtered, saved, 't7'), saved)
+  const prevEmpty = new Set<string>()
+  assert.equal(branchFoldsInView(graph, new Set(), 't1', undefined, undefined, prevEmpty), prevEmpty)
+  const prevSaved = new Set(['p1', 't2', 't3', 'p2'])
+  assert.equal(branchFoldsInView(graph, saved, 'p1', undefined, undefined, prevSaved), prevSaved)
 })
 
 test('fold choices merge edits from another window and stay local if their write fails', () => {

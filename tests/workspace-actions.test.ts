@@ -14,12 +14,12 @@ import type { MindFoldHost } from '../web/src/foldViewport.ts'
 import { handleProjectDrop } from '../web/src/projectOrder.ts'
 import { runResumeInline } from '../web/src/inlineDraftRecord.ts'
 import {
-  runAcceptImages, runAttachDroppedImages, runChangeMarks, runCloseInspector,
-  runFinishStatusChange, runFocusTaskResult, runLocateInDiagram, runNavigateScope,
+  runAcceptImages, runAttachDroppedImages, runChangeMarks, runCheckPeerFilter, runCloseInspector,
+  runFinishStatusChange, runFocusTaskResult, runLazyImageDrop, runLocateInDiagram, runNavigateScope,
   runOpenHelp, runPastePlan, runReplayTaskChange,
   runResetFilters, runRestore, runReturnToMap,
-  runSavedProject, runSavedTask, runScopeFilterChanged, runSearchConfirm,
-  runShowSearch, runSwitchView, runToggleNavigation, runToggleOptions,
+  runSavedProject, runSavedTask, runScopeFilterChanged, runSearchConfirm, runSelectHiddenTask,
+  runShowSearch, runSwitchView, runTaskRemoved, runToggleNavigation, runToggleOptions,
 } from '../web/src/workspaceActions.ts'
 import type { AppActionHost } from '../web/src/workspaceActions.ts'
 
@@ -35,6 +35,7 @@ function createHost(overrides: Partial<AppActionHost> = {}) {
   const searchEl = { focused: false, selected: false, focus() { this.focused = true }, select() { this.selected = true } }
   const host: AppActionHost = {
     state,
+    graph: computed(() => outline([project], tasks.value)),
     scope: computed(() => tasks.value),
     visible: computed(() => tasks.value),
     detailsOpen: ref(false),
@@ -55,6 +56,7 @@ function createHost(overrides: Partial<AppActionHost> = {}) {
       focusNextResult: () => {},
       focusCanvas: () => { focusedWs++ },
       focusTopic: (id: number) => { focusedTopicId = id; return id === 1 },
+      firstResult: () => tasks.value[0]?.id,
       openHelp: () => {},
     })),
     inspector: ref({ taskId: 1, destinationInDiagram: () => ({ view: 'mind' as const, branch: null }) }),
@@ -139,6 +141,18 @@ test('workspaceActions and status writes cover search, nav, status, scope, savin
   await runFocusTaskResult(host, 1)
   assert.equal(stats().focusedTopicId, 1)
   await runFocusTaskResult(host, 2)
+  const hiddenHost = createHost({ scope: computed(() => [task1]), visible: computed(() => [task1]) })
+  hiddenHost.host.state.branch = 99
+  await runFocusTaskResult(hiddenHost.host, 2)
+  assert.equal(hiddenHost.host.state.task, 2)
+  assert.equal(hiddenHost.host.state.branch, null)
+  runSelectHiddenTask(hiddenHost.host, hiddenHost.host.scope.value, 999, false)
+  const removedHost = createHost()
+  removedHost.tasks.value = [removedHost.task2]
+  removedHost.host.state.task = 1
+  runTaskRemoved(removedHost.host, removedHost.task1, [removedHost.task1, removedHost.task2], true, false, null)
+  assert.equal(removedHost.host.state.task, 2)
+  runTaskRemoved(removedHost.host, removedHost.task1, [removedHost.task1, removedHost.task2], false, false, null)
   const boardOnly = createHost({ mind: computed(() => undefined), board: ref(undefined) })
   boardOnly.host.state.view = 'board'
   let deferredBoard: ((v: { focusTask: (id: number) => Promise<boolean> | boolean }) => void) | undefined
@@ -147,6 +161,13 @@ test('workspaceActions and status writes cover search, nav, status, scope, savin
   deferredBoard?.({ focusTask: () => true })
 
   tasks.value = [tasks.value[1]]
+  host.state.task = 1
+  const peerHost = createHost({ visible: computed(() => [tasks.value[0]]) })
+  peerHost.host.state.task = 1
+  const fakeCard = { closest: () => ({ getAttribute: () => '1' }) } as unknown as Element
+  runCheckPeerFilter(peerHost.host, 1, fakeCard, '?view=mind')
+  runCheckPeerFilter(peerHost.host, 2, fakeCard, '?view=mind')
+  runCheckPeerFilter(peerHost.host, 1, null, '?view=mind')
   await runFinishStatusChange(host, 1, '?view=mind', null)
   const boardHost = createHost({ mind: computed(() => undefined) })
   boardHost.host.state.view = 'board'
@@ -189,15 +210,21 @@ test('workspaceActions and status writes cover search, nav, status, scope, savin
   assert.equal(notices.at(-1), '已创建')
 
   await runPastePlan(host, '- 新项', 1, 0)
-  host.inspector.value = { taskId: 2, destinationInDiagram: () => undefined }
+  host.inspector.value = { taskId: 1, destinationInDiagram: () => undefined }
   host.state.view = 'board'
-  await runAttachDroppedImages(host, 1, [])
+  await runAttachDroppedImages(host, 2, [])
   host.state.view = 'mind'
-  await runAttachDroppedImages(host, 1, [])
+  await runAttachDroppedImages(host, 2, [])
 
   const realCached: { fn?: ReturnType<typeof import('../web/src/taskHistoryReplay.ts').createTaskHistoryReplay> } = {}
   const fakeStep = { command: 'undo' as const, label: '撤销', revision: 2, action: { kind: 'status' as const, id: 1, before: 'todo' as const, after: 'done' as const } }
   await runReplayTaskChange(host, { get: () => undefined } as never, 'undo', realCached)
+  let replayThrowCalls = 0
+  const errHost = createHost({
+    captureViewFocus: () => () => { if (++replayThrowCalls === 1) throw new ApiError(500, 'boom'); return true },
+  })
+  await runReplayTaskChange(errHost.host, { get: () => fakeStep } as never, 'undo', {})
+  assert.equal(errHost.host.error.value, 'boom')
   await runReplayTaskChange(host, { get: () => fakeStep, complete: () => {}, cut: () => {} } as never, 'undo', realCached)
   assert.ok(realCached.fn)
 })
@@ -290,10 +317,13 @@ test('mindActions covers topic moves, branch fold toggle, and completed-group co
 })
 
 test('covers extracted workspace, project, resize, and marks actions', async () => {
-  const ctx = createHost()
+  let popupsClosed = 0
+  const ctx = createHost({ closePopups: () => { popupsClosed++ } })
   await runSwitchView(ctx.host, 'mind')
+  assert.equal(popupsClosed, 1)
   await runSwitchView(ctx.host, 'board')
   assert.equal(ctx.host.state.view, 'board')
+  assert.equal(popupsClosed, 2)
   await runSwitchView(ctx.host, 'mind')
   assert.equal(ctx.host.state.view, 'mind')
   await runSwitchView(ctx.host, 'leaves', 1)
@@ -301,13 +331,24 @@ test('covers extracted workspace, project, resize, and marks actions', async () 
   await runSwitchView(ctx.host, 'map')
   assert.equal(ctx.host.state.view, 'map')
 
+  const lazyTerm = createHost({ hasTerminals: () => false, loadTerminals: async () => {} })
+  await runSwitchView(lazyTerm.host, 'leaves')
+  assert.equal(lazyTerm.host.state.view, 'leaves')
+  const failTerm = createHost({ hasTerminals: () => false, loadTerminals: async () => { throw new Error('offline') } })
+  await runSwitchView(failTerm.host, 'leaves')
+  assert.equal(failTerm.notices.at(-1), '暂时无法打开末端任务，请重试。')
+
   const g = globalThis as Record<string, unknown>
-  const prevWin = g.window, prevLoc = g.location, prevDoc = g.document, prevNode = g.Node
+  const prevWin = g.window, prevLoc = g.location, prevDoc = g.document, prevNode = g.Node, prevEl = g.Element
   g.window = {}
   g.location = { search: '?view=board&priority=urgent' }
   g.document = { activeElement: null, body: {} }
   g.Node = class {}
+  g.Element = class {}
   try {
+    let dropHandler: ((event: DragEvent) => void) | undefined
+    await runLazyImageDrop(ctx.host, 'dragover', null, [], h => { dropHandler = h })
+    assert.equal(typeof dropHandler, 'function')
     let marked: unknown
     ctx.host.commitTask = async req => {
       await req({ mutateTask: async (_t, m) => { marked = m; return { revision: 3, tasks: [ctx.task1] } } } as never)
@@ -334,7 +375,7 @@ test('covers extracted workspace, project, resize, and marks actions', async () 
     await runToggleOptions(ctx.host, opts, () => {})
     await runOpenHelp(ctx.host)
   } finally {
-    g.window = prevWin; g.location = prevLoc; g.document = prevDoc; g.Node = prevNode
+    g.window = prevWin; g.location = prevLoc; g.document = prevDoc; g.Node = prevNode; g.Element = prevEl
   }
 
   let dropped: unknown
