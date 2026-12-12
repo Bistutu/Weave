@@ -1,13 +1,19 @@
 (() => {
   const preview = document.querySelector('#preview')
+  if (!preview) return
   const graph = preview.querySelector('.demo-graph')
   const canvas = graph.querySelector('canvas')
   const context = canvas.getContext('2d')
   const root = graph.querySelector('.demo-root')
+  const rootText = root.querySelector('[data-demo-root-text]') || root
+  const compactTitle = preview.querySelector('[data-demo-compact-title]')
   const branches = [...graph.querySelectorAll('[data-demo-branch]')]
   const lists = new Map([...graph.querySelectorAll('[data-demo-list]')].map(list => [list.dataset.demoList, list]))
   const tasks = [...graph.querySelectorAll('[data-demo-task]')]
   const detail = preview.querySelector('.demo-detail')
+  const detailHeading = detail.querySelector('[data-demo-detail-heading]')
+  const closeButton = detail.querySelector('[data-demo-close]')
+  const branchLabel = detail.querySelector('[data-demo-branch-label]')
   const title = detail.querySelector('[data-demo-title]')
   const note = detail.querySelector('[data-demo-note]')
   const destination = detail.querySelector('[data-demo-destination]')
@@ -17,13 +23,135 @@
   const message = preview.querySelector('[data-demo-message]')
   const undoButton = preview.querySelector('[data-demo-undo]')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-  const labels = { todo: '待开始', doing: '进行中', review: '待确认', done: '已完成' }
+
+  const LOCALE = {
+    zh: {
+      previewAria: '可操作的任务画布演示',
+      progressAria: '示例任务进度',
+      rootTitle: '周末出游',
+      compactTitle: ' · 周末出游',
+      branches: { itinerary: '行程安排', departure: '出发准备' },
+      branchGroups: { itinerary: '行程安排分支', departure: '出发准备分支' },
+      tasks: {
+        route: { title: '规划两天路线', note: '周六走湖边步道，周日留半天看展，晚上返程。' },
+        meeting: { title: '确认集合时间', note: '暂定周六早上八点半在车站碰面，等大家确认。' },
+        stay: { title: '订好住宿', note: '已确认入住时间，订单和地址留在这张卡片里。' },
+        packing: { title: '整理随身用品', note: '带上充电线、雨具和洗漱用品，出门前核对一次。' },
+      },
+      labels: { todo: '待开始', doing: '进行中', review: '待确认', done: '已完成' },
+      detailAria: '演示任务详情',
+      detailHeading: '任务详情',
+      closeAria: '关闭演示详情',
+      branchLabel: '所属分支',
+      complete: '标记完成',
+      reopen: '重新打开',
+      undo: '撤销',
+      progress: (done, total) => `${done} / ${total} 完成`,
+      pointerHint: '拖动卡片到另一条分支，或点击卡片查看详情',
+      touchHint: '横向拖卡片换分支，轻点查看详情',
+      moved: name => `已移动到「${name}」`,
+      reopened: '任务已重新打开',
+      completed: '任务已完成',
+      undone: '已撤销上一步',
+    },
+    en: {
+      previewAria: 'Interactive task canvas demo',
+      progressAria: 'Sample task progress',
+      rootTitle: 'Weekend Trip',
+      compactTitle: ' · Weekend Trip',
+      branches: { itinerary: 'Itinerary', departure: 'Packing & Prep' },
+      branchGroups: { itinerary: 'Itinerary branch', departure: 'Packing & Prep branch' },
+      tasks: {
+        route: { title: 'Plan 2-day route', note: 'Lakeside trail on Saturday, gallery visit Sunday morning, train back by evening.' },
+        meeting: { title: 'Confirm meetup time', note: 'Tentatively 8:30 AM at the station entrance — waiting for everyone to confirm.' },
+        stay: { title: 'Book hotel stay', note: 'Check-in confirmed; reservation code and address live right on this card.' },
+        packing: { title: 'Pack essentials', note: 'Charger, umbrella, and toiletries — do a final pass before leaving.' },
+      },
+      labels: { todo: 'To do', doing: 'In progress', review: 'In review', done: 'Done' },
+      detailAria: 'Demo task details',
+      detailHeading: 'Task Details',
+      closeAria: 'Close demo details',
+      branchLabel: 'Branch',
+      complete: 'Mark done',
+      reopen: 'Reopen',
+      undo: 'Undo',
+      progress: (done, total) => `${done} / ${total} done`,
+      pointerHint: 'Drag a card to another branch, or click to inspect details',
+      touchHint: 'Swipe card horizontally to move branch, tap for details',
+      moved: name => `Moved to "${name}"`,
+      reopened: 'Task reopened',
+      completed: 'Task completed',
+      undone: 'Undid last action',
+    },
+  }
+
+  let lang = document.documentElement.dataset.lang === 'en' ? 'en' : 'zh'
   let selected
   let drag
   let suppressClick
   let undo
   let frame = 0
   let animationEnd = 0
+  let hasCustomNotice = false
+
+  function dict() { return LOCALE[lang] || LOCALE.zh }
+
+  function renderHints() {
+    if (hasCustomNotice) return
+    const t = dict()
+    message.textContent = ''
+    const pointer = document.createElement('span')
+    pointer.className = 'demo-pointer-hint'
+    pointer.textContent = t.pointerHint
+    const touch = document.createElement('span')
+    touch.className = 'demo-touch-hint'
+    touch.textContent = t.touchHint
+    message.append(pointer, touch)
+  }
+
+  function updateProgress() {
+    const done = tasks.filter(card => card.dataset.state === 'done').length
+    progress.value = done
+    progressLabel.textContent = dict().progress(done, tasks.length)
+  }
+
+  function applyDemoLang(nextLang) {
+    lang = nextLang === 'en' ? 'en' : 'zh'
+    const t = dict()
+    preview.setAttribute('aria-label', t.previewAria)
+    progress.setAttribute('aria-label', t.progressAria)
+    rootText.textContent = t.rootTitle
+    if (compactTitle) compactTitle.textContent = t.compactTitle
+    for (const branch of branches) {
+      const key = branch.dataset.demoBranch
+      const label = branch.querySelector('span')
+      if (label && t.branches[key]) label.textContent = t.branches[key]
+      const list = lists.get(key)
+      if (list && t.branchGroups[key]) list.setAttribute('aria-label', t.branchGroups[key])
+    }
+    for (const option of destination.options) {
+      if (t.branches[option.value]) option.textContent = t.branches[option.value]
+    }
+    for (const task of tasks) {
+      const id = task.dataset.demoTask
+      const copy = t.tasks[id]
+      if (copy) {
+        task.querySelector('strong').textContent = copy.title
+        task.dataset.note = copy.note
+      }
+      const state = task.dataset.state
+      if (t.labels[state]) task.querySelector('.demo-state').textContent = t.labels[state]
+    }
+    detail.setAttribute('aria-label', t.detailAria)
+    if (detailHeading) detailHeading.textContent = t.detailHeading
+    if (closeButton) closeButton.setAttribute('aria-label', t.closeAria)
+    if (branchLabel) branchLabel.textContent = t.branchLabel
+    undoButton.textContent = t.undo
+    updateProgress()
+    renderHints()
+    renderDetail()
+    scheduleDraw()
+  }
 
   function draw() {
     frame = 0
@@ -91,10 +219,11 @@
     detail.hidden = !selected
     for (const task of tasks) task.setAttribute('aria-pressed', String(task === selected))
     if (selected) {
+      const t = dict()
       title.textContent = selected.querySelector('strong').textContent
       note.textContent = selected.dataset.note
       destination.value = selected.parentElement.dataset.demoList
-      complete.textContent = selected.dataset.state === 'done' ? '重新打开' : '标记完成'
+      complete.textContent = selected.dataset.state === 'done' ? t.reopen : t.complete
     }
     scheduleDraw()
   }
@@ -107,6 +236,7 @@
   }
 
   function setNotice(text, reverse) {
+    hasCustomNotice = true
     message.textContent = text
     undo = reverse
     undoButton.hidden = !undo
@@ -128,7 +258,7 @@
     const before = task.nextElementSibling
     place(task, list)
     const name = branches.find(branch => branch.dataset.demoBranch === key).textContent.trim()
-    setNotice('已移动到「' + name + '」', () => {
+    setNotice(dict().moved(name), () => {
       place(task, original, before)
       task.focus({ preventScroll: true })
     })
@@ -136,10 +266,8 @@
 
   function setState(task, state) {
     task.dataset.state = state
-    task.querySelector('.demo-state').textContent = labels[state]
-    const done = tasks.filter(card => card.dataset.state === 'done').length
-    progress.value = done
-    progressLabel.textContent = done + ' / ' + tasks.length + ' 完成'
+    task.querySelector('.demo-state').textContent = dict().labels[state]
+    updateProgress()
     renderDetail()
   }
 
@@ -153,7 +281,7 @@
     selected = selected === task ? undefined : task
     renderDetail()
   })
-  detail.querySelector('[data-demo-close]').addEventListener('click', closeDetail)
+  closeButton.addEventListener('click', closeDetail)
   destination.addEventListener('change', () => { if (selected) move(selected, destination.value) })
   complete.addEventListener('click', () => {
     const task = selected
@@ -161,14 +289,15 @@
     const previous = task.dataset.state
     const reopen = previous === 'done'
     setState(task, reopen ? 'todo' : 'done')
-    setNotice(reopen ? '任务已重新打开' : '任务已完成', () => {
+    const t = dict()
+    setNotice(reopen ? t.reopened : t.completed, () => {
       setState(task, previous)
       task.focus({ preventScroll: true })
     })
   })
   undoButton.addEventListener('click', () => {
     undo?.()
-    setNotice('已撤销上一步')
+    setNotice(dict().undone)
   })
 
   graph.addEventListener('pointerdown', event => {
@@ -226,6 +355,11 @@
     else if (selected) closeDetail()
   })
   window.addEventListener('weave:theme-change', scheduleDraw)
+  window.addEventListener('weave:lang-change', event => {
+    hasCustomNotice = false
+    applyDemoLang(event.detail?.lang || 'zh')
+  })
   new ResizeObserver(scheduleDraw).observe(graph)
-  renderDetail()
+  if (lang === 'en') applyDemoLang('en')
+  else renderDetail()
 })()

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#324e78">
+  <title>Weave 文档</title>
+  <meta name="description" content="Weave 使用指南：安装与视图、快捷键与图片、连接 AI Agent（MCP），以及备份隐私与常见问题。">
+  <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
+  <script>
+    (() => {
+      try {
+        const theme = localStorage.getItem('weave.site.theme')
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+        const params = new URLSearchParams(location.search)
+        const queryLang = params.get('lang')
+        if (queryLang === 'en' || queryLang === 'zh') localStorage.setItem('weave.site.lang', queryLang)
+        const savedLang = queryLang === 'en' || queryLang === 'zh' ? queryLang : localStorage.getItem('weave.site.lang')
+        if (savedLang === 'en') {
+          document.documentElement.dataset.lang = 'en'
+          document.documentElement.lang = 'en'
+        } else {
+          document.documentElement.dataset.lang = 'zh'
+        }
+      } catch {}
+    })()
+  </script>
+  <link rel="stylesheet" href="assets/ui-tokens.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="docs.js" defer></script>
+</head>
+<body class="docs-page">
+  <header class="top">
+    <div class="measure top-inner">
+      <div class="top-controls">
+        <button type="button" class="util-btn icon-btn docs-menu-btn" data-docs-menu aria-label="打开文档目录" aria-expanded="false" aria-controls="docs-sidebar">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>
+          </svg>
+        </button>
+        <a class="wordmark" href="./index.html" aria-label="返回 Weave 首页" data-docs-i18n-attr="aria-label:homeAria">
+          <img width="30" height="30" src="assets/brand.svg" alt="">
+          <strong>Weave</strong>
+          <span data-docs-i18n="brandBadge">文档</span>
+        </a>
+      </div>
+      <nav aria-label="文档顶部导航" data-docs-i18n-attr="aria-label:topNavAria">
+        <a href="./index.html" data-docs-i18n="navHome">官网</a>
+        <a class="nav-features" href="https://github.com/Bistutu/weave/releases" target="_blank" rel="noopener">Releases</a>
+      </nav>
+      <div class="top-controls">
+        <button type="button" class="docs-search-trigger" data-docs-search-btn aria-label="搜索文档" data-docs-i18n-attr="aria-label:searchAria">
+          <span data-docs-i18n="searchShort">搜索</span>
+          <kbd>/</kbd>
+        </button>
+        <a class="util-btn icon-btn nav-github" href="https://github.com/Bistutu/weave" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="GitHub">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+        </a>
+        <button type="button" class="util-btn" data-lang-toggle aria-label="Switch to English" title="EN / 中文">EN</button>
+        <button type="button" class="theme-toggle util-btn" data-theme-toggle aria-label="切换深色主题" title="切换深浅主题">深色</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-backdrop" data-docs-backdrop hidden></div>
+
+  <div class="docs-shell">
+    <aside id="docs-sidebar" class="docs-sidebar" data-docs-sidebar aria-label="文档侧边栏" data-docs-i18n-attr="aria-label:sidebarAria">
+      <div class="docs-search-box">
+        <input type="search" class="docs-search-input" data-docs-search placeholder="搜索文档..." aria-label="搜索文档" autocomplete="off">
+        <kbd class="docs-search-kbd">/</kbd>
+      </div>
+      <div class="docs-search-results" data-docs-search-results hidden></div>
+      <nav data-docs-nav aria-label="文档章节" data-docs-i18n-attr="aria-label:chaptersAria"></nav>
+    </aside>
+
+    <main>
+      <article class="docs-article" data-docs-article></article>
+    </main>
+
+    <aside class="docs-toc" data-docs-toc aria-label="本页目录" data-docs-i18n-attr="aria-label:tocAria"></aside>
+  </div>
+
+  <footer class="measure footer">
+    <strong>Weave</strong>
+    <div class="footer-actions">
+      <a href="./index.html" data-docs-i18n="navHome">官网</a>
+      <a href="https://github.com/Bistutu/weave" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/Bistutu/weave/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/Bistutu/weave/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a>
+    </div>
+  </footer>
+</body>
+</html>
