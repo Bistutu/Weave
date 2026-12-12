@@ -13,25 +13,17 @@ function mergeById<T extends { id: number }>(items: T[], updates?: T[], removed?
   if (!updates?.length && !removed) return items
   const edits = new Map<number, T | undefined>()
   for (const item of updates ?? []) edits.set(item.id, item)
-  if (typeof removed === 'number') edits.set(removed, undefined)
-  else for (const id of removed ?? []) edits.set(id, undefined)
+  for (const id of typeof removed === 'number' ? [removed] : removed ?? []) edits.set(id, undefined)
 
   const ids = [...edits.keys()].sort((a, b) => a - b)
   const result: T[] = []
-  let next = 0
-  let previous = -Infinity
-  function appendEdit() {
-    const replacement = edits.get(ids[next++])
-    if (replacement) result.push(replacement)
-  }
+  let next = 0, previous = -Infinity
+  const appendEdit = () => { const r = edits.get(ids[next++]); if (r) result.push(r) }
   // Workspace snapshots arrive sorted by ID. Sort only the edited IDs and copy everything else.
   for (const item of items) {
     if (item.id <= previous) {
       const unordered = new Map(items.map(row => [row.id, row]))
-      for (const [id, replacement] of edits) {
-        if (replacement) unordered.set(id, replacement)
-        else unordered.delete(id)
-      }
+      for (const [id, r] of edits) r ? unordered.set(id, r) : unordered.delete(id)
       return [...unordered.values()].sort((a, b) => a.id - b.id)
     }
     previous = item.id

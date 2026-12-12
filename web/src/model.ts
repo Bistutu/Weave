@@ -108,26 +108,18 @@ export interface TaskIndex {
 }
 
 export function indexTasks(tasks: Task[]): TaskIndex {
-  const byId = new Map<number, Task>()
-  const completed = new Map<number, number>()
+  const byId = new Map<number, Task>(), completed = new Map<number, number>()
+  const push = <T>(m: Map<number, T[]>, k: number, v: T) => { const a = m.get(k); a ? a.push(v) : m.set(k, [v]) }
   for (const task of tasks) {
     byId.set(task.id, task)
     if (task.status === 'done') completed.set(task.id, task.id)
   }
   if (completed.size) {
     const branches = new Map<number, number[]>()
-    for (const task of tasks) {
-      if (!task.parentId || task.status === 'done') continue
-      const children = branches.get(task.parentId)
-      if (children) children.push(task.id)
-      else branches.set(task.parentId, [task.id])
-    }
-    for (const [id, owner] of completed) {
-      for (const child of branches.get(id) ?? []) completed.set(child, owner)
-    }
+    for (const task of tasks) if (task.parentId && task.status !== 'done') push(branches, task.parentId, task.id)
+    for (const [id, owner] of completed) for (const child of branches.get(id) ?? []) completed.set(child, owner)
   }
-  const dependents = new Map<number, Task[]>()
-  const pending = new Map<number, Task[]>()
+  const dependents = new Map<number, Task[]>(), pending = new Map<number, Task[]>()
   for (const task of tasks) {
     const complete = completed.has(task.id)
     let unfinished: Task[] | undefined
@@ -135,9 +127,7 @@ export function indexTasks(tasks: Task[]): TaskIndex {
       const dep = byId.get(id)
       if (!dep) continue
       if (!complete && !completed.has(dep.id)) (unfinished ??= []).push(dep)
-      const children = dependents.get(id)
-      if (children) children.push(task)
-      else dependents.set(id, [task])
+      push(dependents, id, task)
     }
     if (unfinished) pending.set(task.id, unfinished)
   }
@@ -161,7 +151,7 @@ export function taskQuery(query: string): (task: Task) => boolean {
   }
   return task => task.title.toLowerCase().includes(query) || task.owner.toLowerCase().includes(query) ||
     Boolean(task.markers?.some(m => m.toLowerCase().includes(query))) ||
-    Boolean(task.priority && priorityLabels[task.priority].includes(query))
+    Boolean(task.priority && (priorityLabels[task.priority].includes(query) || task.priority.includes(query)))
 }
 
 export function matchesPriority(task: Task, priority: PriorityFilter) {

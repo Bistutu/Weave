@@ -3,6 +3,7 @@ import { computed, onMounted, ref, shallowRef } from 'vue'
 import EditorDialog from './EditorDialog.vue'
 import { ApiError, message, send, writeReplyUncertain } from './api'
 import { priorityLabels, statusLabels } from './model'
+import { t } from './locale'
 import type { Project, Task } from './model'
 
 interface TaskRevision {
@@ -26,7 +27,7 @@ const preview = computed(() => versions.value.find(item => item.task.version ===
 let attempt: { target: number; version: number; contentOnly: boolean; requestId: string } | undefined
 
 function taskName(id: number) {
-  return props.tasks.get(id)?.title ?? '已移除的任务'
+  return props.tasks.get(id)?.title ?? t('已移除的任务')
 }
 
 async function load(before = 0) {
@@ -70,7 +71,7 @@ async function restore(contentOnly = false) {
     attempt = undefined
     currentVersion.value = undefined
     selected.value = undefined
-    notice.value = '已恢复版本 ' + target + (contentOnly ? ' 的内容' : '')
+    notice.value = contentOnly ? t('已恢复版本 {version} 的内容', { version: target }) : t('已恢复版本 {version}', { version: target })
     await load()
   } catch (error) {
     if (!writeReplyUncertain(error)) attempt = undefined
@@ -78,63 +79,63 @@ async function restore(contentOnly = false) {
     if (error instanceof ApiError) {
       if (error.status === 422 && !contentOnly) {
         relationsUnavailable.value = true
-        failure.value = '原位置或前置关系已变更。仅恢复内容会保留当前位置和前置任务。'
+        failure.value = t('原位置或前置关系已变更。仅恢复内容会保留当前位置和前置任务。')
       } else if (error.status === 409 || error.status === 404) {
         currentVersion.value = undefined
         selected.value = undefined
         await load()
-        if (currentVersion.value && !failure.value) failure.value = '任务已更新，历史版本已刷新。请重新选择要恢复的版本。'
+        if (currentVersion.value && !failure.value) failure.value = t('任务已更新，历史版本已刷新。请重新选择要恢复的版本。')
       }
     }
   } finally { busy.value = false }
 }
 
 function operationLabel(operation: string) {
-  if (operation === 'patch') return 'Agent 修改前'
-  if (operation === 'restore-version') return '恢复前'
-  if (operation === 'marks') return '修改标记前'
-  return '编辑前'
+  if (operation === 'patch') return t('Agent 修改前')
+  if (operation === 'restore-version') return t('恢复前')
+  if (operation === 'marks') return t('修改标记前')
+  return t('编辑前')
 }
 
 onMounted(() => { void load() })
 </script>
 
 <template>
-  <EditorDialog title="版本历史" :busy close-only cancel-label="完成" @close="emit('close')" @submit="restore()">
-    <p v-if="loading && !versions.length" class="version-note" role="status">正在读取版本…</p>
-    <p v-else-if="currentVersion === 0" class="version-note">任务已移出当前工作区</p>
-    <p v-else-if="!versions.length && !failure" class="version-note">这项任务还没有历史版本</p>
-    <div v-if="versions.length" class="version-list" role="group" aria-label="历史版本">
+  <EditorDialog :title="t('版本历史')" :busy close-only :cancel-label="t('完成')" @close="emit('close')" @submit="restore()">
+    <p v-if="loading && !versions.length" class="version-note" role="status">{{ t('正在读取版本…') }}</p>
+    <p v-else-if="currentVersion === 0" class="version-note">{{ t('任务已移出当前工作区') }}</p>
+    <p v-else-if="!versions.length && !failure" class="version-note">{{ t('这项任务还没有历史版本') }}</p>
+    <div v-if="versions.length" class="version-list" role="group" :aria-label="t('历史版本')">
       <button v-for="entry in versions" :key="entry.task.version" type="button" class="version-item"
         :aria-pressed="selected === entry.task.version" :disabled="busy" @click="select(entry.task.version)">
-        <span>版本 {{ entry.task.version }} · {{ operationLabel(entry.operation) }}</span>
+        <span>{{ t('版本 {version}', { version: entry.task.version }) }} · {{ operationLabel(entry.operation) }}</span>
         <small>{{ new Date(entry.savedOn * 1000).toLocaleString() }}</small>
       </button>
     </div>
     <button v-if="nextBefore" type="button" class="text-button" :disabled="loading || busy"
-      @click="load(nextBefore)">加载更早版本</button>
-    <section v-if="preview" class="version-preview" aria-label="版本详情">
+      @click="load(nextBefore)">{{ t('加载更早版本') }}</button>
+    <section v-if="preview" class="version-preview" :aria-label="t('版本详情')">
       <h3>{{ preview.task.title }}</h3>
-      <p>{{ statusLabels[preview.task.status] }}<template v-if="preview.task.priority"> · {{ priorityLabels[preview.task.priority] }}</template><template v-if="preview.task.owner"> · {{ preview.task.owner }}</template></p>
-      <p v-if="preview.task.markers?.length">表情标记 · {{ preview.task.markers.join(' ') }}</p>
+      <p>{{ t(statusLabels[preview.task.status]) }}<template v-if="preview.task.priority"> · {{ t(priorityLabels[preview.task.priority]) }}</template><template v-if="preview.task.owner"> · {{ preview.task.owner }}</template></p>
+      <p v-if="preview.task.markers?.length">{{ t('表情标记') }} · {{ preview.task.markers.join(' ') }}</p>
       <p v-if="preview.task.projectId !== task.projectId || preview.task.parentId !== task.parentId">
-        {{ projects.get(preview.task.projectId)?.name ?? '已移除的项目' }} ·
-        {{ preview.task.parentId ? taskName(preview.task.parentId) : '主主题' }}
+        {{ projects.get(preview.task.projectId)?.name ?? t('已移除的项目') }} ·
+        {{ preview.task.parentId ? taskName(preview.task.parentId) : t('主主题') }}
       </p>
-      <p v-if="preview.task.dependsOn.length">前置任务 · {{ preview.task.dependsOn.map(taskName).join('、') }}</p>
+      <p v-if="preview.task.dependsOn.length">{{ t('前置任务') }} · {{ preview.task.dependsOn.map(taskName).join(t('、')) }}</p>
       <p v-if="preview.task.notes" class="version-notes">{{ preview.task.notes }}</p>
       <p v-if="preview.task.link">{{ preview.task.link }}</p>
     </section>
     <p v-if="failure" class="form-error" role="alert">{{ failure }}
-      <button v-if="currentVersion === undefined" type="button" class="text-button" :disabled="loading || busy" @click="load()">重试</button>
+      <button v-if="currentVersion === undefined" type="button" class="text-button" :disabled="loading || busy" @click="load()">{{ t('重试') }}</button>
     </p>
     <p v-if="notice" class="version-note" role="status">{{ notice }}</p>
     <template v-if="preview && currentVersion" #submit>
       <button class="button" :class="relationsUnavailable ? 'ghost' : 'primary'" type="submit" :disabled="loading || busy">
-        {{ relationsUnavailable ? '重试完整恢复' : '恢复此版本' }}
+        {{ t(relationsUnavailable ? '重试完整恢复' : '恢复此版本') }}
       </button>
       <button v-if="relationsUnavailable" class="button primary" type="button" :disabled="loading || busy"
-        @click="restore(true)">仅恢复内容</button>
+        @click="restore(true)">{{ t('仅恢复内容') }}</button>
     </template>
   </EditorDialog>
 </template>

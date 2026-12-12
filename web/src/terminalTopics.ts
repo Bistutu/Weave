@@ -1,3 +1,4 @@
+import type { CanvasPosition } from './canvasPositions.ts'
 import { firstAtOrAfter } from './layout.ts'
 import { cardMarkersHeight, cardTitleHeight, hasCardMarkers } from './cardWidths.ts'
 import type { TaskIndex } from './model.ts'
@@ -119,4 +120,38 @@ export function moveInTerminals(scene: MindScene, key: string, direction: string
   const nodes = scene.columns[current.rank + offset]?.nodes ?? []
   const position = firstAtOrAfter(nodes, current.y, node => node.y)
   if (nodes[position]?.y === current.y) return nodes[position].topic.key
+}
+
+export function syncLeavesPosition(
+  layout: string, previous: string, root: string, wasFiltered: boolean, isFiltered: boolean, diagramKey: string,
+  saved: { key: string; position: CanvasPosition } | undefined,
+  camera: { capturePosition: () => CanvasPosition | undefined; restorePosition: (p: CanvasPosition) => void },
+) {
+  if (layout === 'leaves') {
+    const position = wasFiltered && camera.capturePosition()
+    return position ? { key: previous + ':' + root, position } : undefined
+  }
+  if (previous === 'leaves' && isFiltered && saved?.key === diagramKey) camera.restorePosition(saved.position)
+  return saved
+}
+
+export async function syncLeavesRoute(
+  cur: readonly [number | null, number | null, number | undefined, string],
+  prev: readonly [number | null, number | null, number | undefined, string],
+  rememberedPos: boolean, isFiltered: boolean, diagramKey: string,
+  saved: { key: string; position: CanvasPosition } | undefined,
+  clearSaved: () => void,
+  alreadyRevealing: boolean,
+  sweepRoute: (reveal: boolean) => void,
+  camera: { setZoom: (v: number) => Promise<unknown>; reveal: (key: string, sel?: string, center?: boolean) => Promise<unknown> },
+  layout: () => string, active: () => string,
+) {
+  const enter = cur[3] === 'leaves' && prev[3] !== 'leaves', leave = cur[3] !== 'leaves' && prev[3] === 'leaves'
+  const remembered = (enter || leave) && (rememberedPos || leave && isFiltered && saved?.key === diagramKey)
+  if (leave) clearSaved()
+  sweepRoute(!remembered && !alreadyRevealing)
+  if (enter && !remembered) {
+    await camera.setZoom(1)
+    if (layout() === cur[3]) await camera.reveal(active(), undefined, true)
+  }
 }

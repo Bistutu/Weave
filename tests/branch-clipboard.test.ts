@@ -3,9 +3,8 @@ import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { ApiError } from '../web/src/api.ts'
 import { copyPlan, prepareClipboardPlan, readPlan } from '../web/src/branchClipboard.ts'
-import { commitClipboardPlan, submitClipboardPlan } from '../web/src/clipboardSubmission.ts'
+import { commitClipboardPlan, submitClipboardPlan, undoForPlanCreation } from '../web/src/clipboardSubmission.ts'
 import { outline } from '../web/src/outline.ts'
-import { undoForPlanCreation } from '../web/src/taskUndoActions.ts'
 import type { Task } from '../web/src/model.ts'
 
 const root: Task = {
@@ -144,7 +143,7 @@ test('commits a clipboard plan through the task command pipeline with feedback a
   let finished = 0
   const commit = async (request: () => Promise<any>, inverse: any, describe: any, _replay: any, published?: () => void) => {
     const saved = await request()
-    inverse(saved, { undoForPlanCreation })
+    inverse(saved, {} as never)
     feedback.push(describe(undefined, saved))
     published?.()
     finished++

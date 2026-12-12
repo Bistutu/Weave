@@ -1,4 +1,5 @@
 import type { Change, Task, TaskBatch, TopicMoveGroup } from './model.ts'
+import { tText as t } from './localeText.ts'
 import type { CommitTask, TaskWriteModule } from './taskHistoryReplay.ts'
 import type { HistoryStep, TaskUndo, TaskWrite } from './taskUndo.ts'
 
@@ -26,7 +27,7 @@ export function createTaskCommands(actions: TaskWriteModule, accept: ReceiveTask
     },
     writeTopicGroups(moves: TopicMoveGroup[], id: number, replay?: HistoryStep) {
       const count = moves.reduce((total, move) => total + move.tasks.length, 0)
-      const text = replay?.command === 'undo' ? '已恢复原位置' : replay ? '已重做移动' : '已移动 ' + count + ' 个分支'
+      const text = replay ? t(replay.command === 'undo' ? '已恢复原位置' : '已重做移动') : t('已移动 {count} 个分支', { count })
       return commit(writes => writes.moveTopicGroups(moves), change => actions.undoForGroupPlacement(id, change), text, replay)
     },
     addTasks(batch: TaskBatch, published?: () => void) {

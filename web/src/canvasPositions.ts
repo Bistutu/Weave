@@ -14,14 +14,11 @@ function readPositions(storage?: PositionStorage) {
   const positions = new Map<string, CanvasPosition>()
   try {
     const entries = JSON.parse(storage?.getItem(canvasPositionsKey) ?? 'null')
-    if (Array.isArray(entries)) {
-      for (const entry of entries.slice(-limit)) {
-        if (!Array.isArray(entry)) continue
-        const [scope, position] = entry
-        if (typeof scope === 'string' && position && Number.isFinite(position.left) && position.left >= 0 &&
-            Number.isFinite(position.top) && position.top >= 0 && position.zoom >= minimumCanvasZoom && position.zoom <= maximumCanvasZoom &&
-            typeof position.zoom === 'number') positions.set(scope, position)
-      }
+    if (Array.isArray(entries)) for (const entry of entries.slice(-limit)) {
+      if (!Array.isArray(entry)) continue
+      const [scope, p] = entry
+      if (typeof scope === 'string' && p && Number.isFinite(p.left) && p.left >= 0 && Number.isFinite(p.top) && p.top >= 0 &&
+          typeof p.zoom === 'number' && p.zoom >= minimumCanvasZoom && p.zoom <= maximumCanvasZoom) positions.set(scope, p)
     }
   } catch { /* Corrupt or unavailable storage leaves an empty cache. */ }
   return positions

@@ -1,4 +1,5 @@
 import { ApiError, writeReplyUncertain, message, readJSON, request, send } from './api.ts'
+import { tText as t } from './localeText.ts'
 
 export interface BackupImport {
   revision: number
@@ -16,7 +17,7 @@ interface Checkpoint {
 
 const prefix = 'parallel.backupImport.'
 const operationID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const retryResult = { retry: true, error: '导入结果尚未确认。点「重试导入」继续这次操作。' }
+const retryResult = () => ({ retry: true, error: t('导入结果尚未确认。点「重试导入」继续这次操作。') })
 const importPath = (id: string) => 'backup/import/' + id
 type Outcome = { receipt: BackupImport } | { retry: boolean; error: string }
 type CheckpointStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'setItem' | 'removeItem'>
@@ -85,7 +86,7 @@ export function createBackupImporter(storage?: CheckpointStorage, onReceipt?: (r
         if (receipt) return { receipt: reported(id, receipt) }
       } catch (error) {
         if (signal.aborted) throw error
-        return retryResult
+        return retryResult()
       }
     }
     try {
@@ -96,7 +97,7 @@ export function createBackupImporter(storage?: CheckpointStorage, onReceipt?: (r
       if (writeReplyUncertain(error) || error instanceof ApiError && error.status === 409 && !error.code) {
         const receipt = await check(id, signal).catch(() => undefined)
         if (receipt) return { receipt: reported(id, receipt) }
-        return retryResult
+        return retryResult()
       }
       if (!existing || error instanceof ApiError && error.code === 'backup_import_conflict') forget(id)
       return { retry: false, error: message(error) }

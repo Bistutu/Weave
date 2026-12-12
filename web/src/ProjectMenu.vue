@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import type { Project } from './model'
 import { shortcutLabel, shortcutName } from './shortcuts'
+import { t } from './locale'
 
 export type ProjectMenuAction = 'edit' | 'add' | 'up' | 'down' | 'remove'
 
@@ -94,26 +95,26 @@ watch(() => props.menu, placeMenu, { flush: 'post' })
 </script>
 
 <template>
-  <div ref="panel" class="project-menu" role="menu" :aria-label="'项目操作 ' + menu.project.name"
+  <div ref="panel" class="project-menu" role="menu" :aria-label="t('项目操作') + ' ' + menu.project.name"
     @keydown="chooseWithKey" @contextmenu.prevent>
     <button type="button" role="menuitem" @click="run('edit')">
-      <Icon name="edit" :size="15" /><span>编辑项目</span><kbd>F2</kbd>
+      <Icon name="edit" :size="15" /><span>{{ t('编辑项目') }}</span><kbd>F2</kbd>
     </button>
     <button type="button" role="menuitem" @click="run('add')">
-      <Icon name="plus" :size="15" /><span>新建任务</span>
+      <Icon name="plus" :size="15" /><span>{{ t('新建任务') }}</span>
     </button>
     <template v-if="canUp || canDown">
       <div class="menu-rule" role="separator"></div>
       <button v-if="canUp" type="button" role="menuitem" @click="run('up')">
-        <span>上移</span><kbd :title="shortcutName('Alt', '↑')">{{ shortcutLabel('Alt', '↑') }}</kbd>
+        <span>{{ t('上移') }}</span><kbd :title="shortcutName('Alt', '↑')">{{ shortcutLabel('Alt', '↑') }}</kbd>
       </button>
       <button v-if="canDown" type="button" role="menuitem" @click="run('down')">
-        <span>下移</span><kbd :title="shortcutName('Alt', '↓')">{{ shortcutLabel('Alt', '↓') }}</kbd>
+        <span>{{ t('下移') }}</span><kbd :title="shortcutName('Alt', '↓')">{{ shortcutLabel('Alt', '↓') }}</kbd>
       </button>
     </template>
     <div class="menu-rule" role="separator"></div>
     <button type="button" role="menuitem" class="danger-text" @click="run('remove')">
-      <Icon name="trash" :size="15" /><span>删除项目…</span>
+      <Icon name="trash" :size="15" /><span>{{ t('删除项目…') }}</span>
     </button>
   </div>
 </template>

@@ -5,6 +5,7 @@ import type { ProjectColor } from './model'
 import type { MindScene } from './outline'
 import type { CameraFrame } from './useMindCamera'
 import { overviewDragTop, overviewMarkAt, overviewSize as diagram, projectOverview } from './overviewGeometry'
+import { t } from './locale'
 
 const props = defineProps<{ scene: MindScene; frame: CameraFrame; origin: Point; zoom: number; extent: { width: number; height: number }; theme?: 'light' | 'dark' }>()
 const emit = defineEmits<{ pan: [left: number, top: number]; close: [] }>()
@@ -158,9 +159,9 @@ onBeforeUnmount(() => cancelAnimationFrame(scheduled))
 </script>
 
 <template>
-  <section class="canvas-overview" aria-label="小地图" @keydown.esc.stop.prevent="emit('close')"
+  <section class="canvas-overview" :aria-label="t('小地图')" @keydown.esc.stop.prevent="emit('close')"
     @keydown.m.exact.stop.prevent="!$event.isComposing && !$event.repeat && emit('close')">
-    <div ref="surface" class="overview-surface" :class="{ dragging }" tabindex="0" role="group" aria-label="小地图导航"
+    <div ref="surface" class="overview-surface" :class="{ dragging }" tabindex="0" role="group" :aria-label="t('小地图导航')"
       @keydown="useArrows" @pointerdown="begin" @pointermove="move" @pointerup="finish"
       @pointercancel="finish" @lostpointercapture="finish">
       <canvas ref="canvas" aria-hidden="true"></canvas>

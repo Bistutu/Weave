@@ -1,4 +1,5 @@
 import { api, message, send, workspaceResourceURL, writeReplyUncertain } from './api.ts'
+import { tText as t } from './localeText.ts'
 import type { Change, ImageChange, Task } from './model.ts'
 import type { ImageUndo } from './taskUndo.ts'
 import { confirmedWrite } from './taskWriteReceipt.ts'
@@ -58,8 +59,9 @@ export function undoForImages(change: Change): ImageUndo | undefined {
 }
 
 export function imageFeedback(change: ImageChange, replay = false) {
-  const verb = change.attached ? replay ? '已恢复' : '已添加' : '已移除'
-  return verb + (change.imageIds.length > 1 ? ' ' + change.imageIds.length + ' 张图片' : '图片')
+  const count = change.imageIds.length
+  if (count > 1) return t(change.attached ? (replay ? '已恢复 {count} 张图片' : '已添加 {count} 张图片') : '已移除 {count} 张图片', { count })
+  return t(change.attached ? (replay ? '已恢复图片' : '已添加图片') : '已移除图片')
 }
 
 const imageUploads = new Set<number>()
@@ -85,8 +87,8 @@ export type ApplyImages = (change: Change, writes?: readonly Change[]) => Promis
 export async function uploadTaskImages(id: number, files: File[], apply: ApplyImages, knownCount?: number) {
   let added = 0
   if (!files.length) return { added }
-  if (isUploadingImages(id)) return { added, error: '这项任务正在添加图片。' }
-  if (files.some(file => file.size > maxBytes)) return { added, error: '每张图片不能超过 10 MB。' }
+  if (isUploadingImages(id)) return { added, error: t('这项任务正在添加图片。') }
+  if (files.some(file => file.size > maxBytes)) return { added, error: t('每张图片不能超过 10 MB。') }
   imageUploads.add(id)
   const imageIds: number[] = []
   let failure = ''
@@ -94,7 +96,7 @@ export async function uploadTaskImages(id: number, files: File[], apply: ApplyIm
   try {
     notifyImagesChanged(id)
     const count = knownCount ?? (await api.task(id)).images?.length ?? 0
-    if (count + files.length > maxImages) return { added, error: '每项任务最多添加 8 张图片。' }
+    if (count + files.length > maxImages) return { added, error: t('每项任务最多添加 8 张图片。') }
     try {
       for (const file of files) {
         const change = await taskAttachments.add(id, file)
@@ -116,6 +118,6 @@ export async function uploadTaskImages(id: number, files: File[], apply: ApplyIm
     imageUploads.delete(id)
     notifyImagesChanged(id)
   }
-  if (failure) return { added, error: added ? '已添加 ' + added + ' 张图片。' + failure : failure }
+  if (failure) return { added, error: added ? t('已添加 {count} 张图片。', { count: added }) + failure : failure }
   return { added }
 }

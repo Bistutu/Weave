@@ -1,3 +1,4 @@
+import { tText as t } from './localeText.ts'
 import type { InlineDraft, InlineEdit } from './inlineDraft.ts'
 import { openWorkspaceDraft } from './draftStorage.ts'
 import type { DraftSlot } from './draftSlot.ts'
@@ -78,7 +79,7 @@ export function restoreInlineDraft(graph: Outline, slot: DraftSlot<InlineDraft>)
   }
   const changed = edit.task && 'version' in saved && edit.task.version !== saved.version
   if (changed) edit.task = { ...edit.task!, version: saved.version }
-  const notice = changed ? '主题已在另一窗口更新。' : edit.requestId ? '提交待确认，按回车重试。' : ''
+  const notice = changed ? t('主题已在另一窗口更新。') : edit.requestId ? t('提交待确认，按回车重试。') : ''
   return { edit, title: saved.title, changed: Boolean(changed), notice }
 }
 
@@ -119,6 +120,6 @@ export async function runResumeInline(
   try {
     const [, editor] = await Promise.all([loadProjections(), loadEditor()])
     if (editor && current()) await resumeInlineDraft(scope, () => current() ? getGraph() : undefined, editor.restore)
-  } catch { if (current()) onError('暂时无法恢复主题草稿，请重试。') }
+  } catch { if (current()) onError(t('暂时无法恢复主题草稿，请重试。')) }
   finally { onFinally() }
 }

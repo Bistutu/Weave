@@ -23,6 +23,7 @@ import { changedTaskFields } from './taskDraft'
 import type { TaskFormValues } from './taskDraft'
 import type { TaskDraftSlot } from './taskDraftStorage'
 import { useTaskDraft } from './useTaskDraft'
+import { t } from './locale'
 
 const TaskEditorDetails = defineAsyncComponent(() => import('./TaskEditorDetails.vue'))
 const TaskEditorMarksField = defineAsyncComponent(() => import('./TaskEditorMarksField.vue'))
@@ -51,7 +52,7 @@ const submit = ref<HTMLButtonElement>()
 const confirmingDiscard = ref(false)
 let previousFocus: HTMLElement | undefined
 const conflict = ref(Boolean(task.value && baseVersion.value !== task.value.version))
-const error = ref(conflict.value ? '任务已更新。' : '')
+const error = ref(conflict.value ? t('任务已更新。') : '')
 const deleting = ref(false)
 const content = ref<'existing' | 'adding' | undefined>(
   hasContent(form) || hasContent(original.value) ? 'existing' : undefined,
@@ -73,23 +74,16 @@ onMounted(() => { if (attempt.value) submit.value?.focus() })
 
 function formValues(t?: Task): TaskFormValues {
   return {
-    title: t?.title ?? '',
-    location: t?.projectId ?? (defaultBranch ? -defaultBranch : props.destination?.projectId ?? 0),
-    owner: t?.owner ?? '',
-    status: t?.status ?? props.defaultStatus,
-    priority: t?.priority ?? '',
-    markers: [...(t?.markers ?? [])],
-    notes: t?.notes ?? '',
-    link: t?.link ?? '',
-    dependsOn: [...(t?.dependsOn ?? [])],
+    title: t?.title ?? '', location: t?.projectId ?? (defaultBranch ? -defaultBranch : props.destination?.projectId ?? 0),
+    owner: t?.owner ?? '', status: t?.status ?? props.defaultStatus, priority: t?.priority ?? '',
+    markers: [...(t?.markers ?? [])], notes: t?.notes ?? '', link: t?.link ?? '', dependsOn: [...(t?.dependsOn ?? [])],
   }
 }
-
-function hasContent(v: TaskFormValues) { return v.priority || v.markers.length || v.notes || v.link || v.dependsOn.length }
+function hasContent(v: TaskFormValues) { return Boolean(v.priority || v.markers.length || v.notes || v.link || v.dependsOn.length) }
 const close = () => { draft.finish(); emit('close') }
 const fieldValue = (event: Event) => (event.target as HTMLInputElement).value
-const focusControl = (selector: string, fallback?: HTMLElement) => {
-  void nextTick(() => (fallback?.isConnected ? fallback : dialog.value?.$el.querySelector(selector))?.focus({ preventScroll: true }))
+const focusControl = (sel: string, fallback?: HTMLElement) => {
+  void nextTick(() => (fallback?.isConnected ? fallback : dialog.value?.$el.querySelector(sel))?.focus({ preventScroll: true }))
 }
 
 function requestClose() {
@@ -110,8 +104,7 @@ async function save() {
   if (task.value && !dirty.value) return close()
   error.value = ''; pending.value = true
   try {
-    const { submitTaskForm } = await loadConfirmation()
-    await submitTaskForm({
+    await (await loadConfirmation()).submitTaskForm({
       where, form, titles: titles.value, existing: task.value, attempt: attempt.value,
       setAttempt: v => { attempt.value = v }, flushDraft: draft.flush, finishDraft: draft.finish,
       create: props.create, update: props.update, refresh: props.refresh,
@@ -124,76 +117,69 @@ async function save() {
 
 function applyReload(current: Task, keepChanges: boolean) {
   const keep = keepChanges ? changes.value : undefined
-  task.value = current
-  original.value = formValues(current)
-  baseVersion.value = current.version
-  Object.assign(form, original.value, keep)
+  task.value = current; baseVersion.value = current.version
+  Object.assign(form, original.value = formValues(current), keep)
   if (!content.value && hasContent(form)) content.value = 'existing'
-  recovered.value = false
-  error.value = ''
-  conflict.value = false
+  recovered.value = conflict.value = false; error.value = ''
 }
 </script>
 
 <template>
-  <EditorDialog ref="dialog" class="task-editor" :title="task ? '编辑任务' : '新建任务'" :busy="pending" :class="{ 'confirm-discard': confirmingDiscard }"
-    :cancel-label="confirmingDiscard ? '继续编辑' : undefined" :keyboard-save="!confirmingDiscard" @submit="save" @close="requestClose">
+  <EditorDialog ref="dialog" class="task-editor" :title="t(task ? '编辑任务' : '新建任务')" :busy="pending" :class="{ 'confirm-discard': confirmingDiscard }"
+    :cancel-label="confirmingDiscard ? t('继续编辑') : undefined" :keyboard-save="!confirmingDiscard" @submit="save" @close="requestClose">
     <div :inert="confirmingDiscard">
       <div v-if="error" class="form-error" role="alert">
         {{ error }}
         <TaskEditorConfirmation v-if="conflict" :busy="pending" :conflict-id="task?.id"
           @busy="pending = $event" @reloaded="applyReload" @failed="error = $event" />
       </div>
-      <p v-else-if="attempt" class="draft-restored" role="status">上次提交结果未收到</p>
-      <p v-else-if="recovered" class="draft-restored" role="status">已恢复草稿</p>
+      <p v-else-if="attempt || recovered" class="draft-restored" role="status">{{ t(attempt ? '上次提交结果未收到' : '已恢复草稿') }}</p>
       <fieldset :disabled="pending || !!attempt">
         <label class="field task-editor-title">
-          <span>{{ task ? '任务标题' : '任务标题（每行一项）' }}</span>
+          <span>{{ t(task ? '任务标题' : '任务标题（每行一项）') }}</span>
           <input v-if="task" :value="form.title" required maxlength="140" autofocus @input="form.title = fieldValue($event)">
           <textarea v-else :value="form.title" :rows="Math.min(titleLines.length, 5)"
-            :placeholder="selectedLocation === (inboxId ?? 0) ? '例如 买电池' : undefined" required maxlength="56800" autofocus
+            :placeholder="selectedLocation === (inboxId ?? 0) ? t('例如 买电池') : undefined" required maxlength="56800" autofocus
             @input="form.title = fieldValue($event)"></textarea>
         </label>
-        <small v-if="titles.length > 200" class="field-hint" role="alert">每批最多创建 200 项任务。</small>
+        <small v-if="titles.length > 200" class="field-hint" role="alert">{{ t('每批最多创建 200 项任务。') }}</small>
         <div class="task-editor-meta">
-          <label class="field task-editor-location"><span>{{ branchId ? '位置' : '项目' }}</span>
-            <select :value="selectedLocation" required @change="form.location = Number(fieldValue($event))">
-              <option v-if="branchId" :value="-branchId" :disabled="!branch">{{ branch ? (projects.find(p => p.id === branch?.projectId)?.name ?? '') + ' › ' + branch.title : '原分支已移除' }}</option>
-              <option v-if="!task && !inboxId" :value="0">{{ inboxProjectName }}</option>
+          <label class="field task-editor-location"><span>{{ t(branchId ? '位置' : '项目') }}</span>
+            <select :value="selectedLocation" required @change="form.location = +fieldValue($event)">
+              <option v-if="branchId" :value="-branchId" :disabled="!branch">{{ branch ? (projects.find(p => p.id === branch?.projectId)?.name ?? '') + ' › ' + branch.title : t('原分支已移除') }}</option>
+              <option v-if="!task && !inboxId" :value="0">{{ t(inboxProjectName) }}</option>
               <option v-for="project in projects" :key="project.id" :value="project.id">{{ project.name }}</option>
             </select>
           </label>
-          <label class="field"><span>状态</span>
+          <label class="field"><span>{{ t('状态') }}</span>
             <select :value="form.status" @change="form.status = fieldValue($event) as Status">
-              <option v-for="status in statuses" :key="status" :value="status">{{ statusLabels[status] }}</option>
+              <option v-for="status in statuses" :key="status" :value="status">{{ t(statusLabels[status]) }}</option>
             </select>
           </label>
-          <label class="field"><span>负责人</span>
+          <label class="field"><span>{{ t('负责人') }}</span>
             <input :value="form.owner" maxlength="40" @input="form.owner = fieldValue($event)">
           </label>
         </div>
-        <small v-if="!target" class="field-hint" role="status">请选择新任务的位置。</small>
+        <small v-if="!target" class="field-hint" role="status">{{ t('请选择新任务的位置。') }}</small>
         <TaskEditorDetails v-if="content" :form :initial="original" :pick-on-entry="content === 'adding'" :task-id="task?.id" :tasks :projects>
           <TaskEditorMarksField :form />
         </TaskEditorDetails>
         <button v-else class="text-button task-add-detail" type="button" aria-expanded="false" @click="content = 'adding'">
-          <Icon name="plus" :size="15" />添加内容
+          <Icon name="plus" :size="15" />{{ t('添加内容') }}
         </button>
       </fieldset>
       <TaskEditorConfirmation v-if="deleting" :task :tasks :busy="pending" :remove-task :refresh
         @busy="pending = $event" @deleted="close" @conflict="conflict = true" @failed="error = $event" @keep="deleting = false" />
     </div>
     <template #left>
-      <p v-if="confirmingDiscard" class="discard-title" role="status">{{ attempt ? '放弃此草稿？' : '放弃未保存的修改？' }}</p>
-      <button v-else-if="task && !deleting" type="button" class="text-button danger-text" :disabled="pending || conflict"
-        @click="deleting = true">删除任务</button>
-      <span v-else-if="!task && titles.length > 1" class="batch-count">{{ titles.length }} 项任务</span>
+      <p v-if="confirmingDiscard" class="discard-title" role="status">{{ t(attempt ? '放弃此草稿？' : '放弃未保存的修改？') }}</p>
+      <button v-else-if="task && !deleting" type="button" class="text-button danger-text" :disabled="pending || conflict" @click="deleting = true">{{ t('删除任务') }}</button>
+      <span v-else-if="!task && titles.length > 1" class="batch-count">{{ t('{count} 项任务', { count: titles.length }) }}</span>
     </template>
     <template #submit>
-      <button v-if="confirmingDiscard" type="button" class="button danger" @click="close">放弃修改</button>
-      <button v-else ref="submit" class="button primary editor-save" type="submit" :aria-keyshortcuts="isMac ? 'Meta+Enter' : 'Control+Enter'"
-        :disabled="!canSave">
-        {{ pending ? '正在保存…' : attempt ? '核对并重试' : task ? '保存修改' : titles.length > 1 ? '批量创建' : '创建任务' }}
+      <button v-if="confirmingDiscard" type="button" class="button danger" @click="close">{{ t('放弃修改') }}</button>
+      <button v-else ref="submit" class="button primary editor-save" type="submit" :aria-keyshortcuts="isMac ? 'Meta+Enter' : 'Control+Enter'" :disabled="!canSave">
+        {{ t(pending ? '正在保存…' : attempt ? '核对并重试' : task ? '保存修改' : titles.length > 1 ? '批量创建' : '创建任务') }}
         <kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'Enter')">{{ shortcutLabel('CmdOrCtrl', 'Enter') }}</kbd>
       </button>
     </template>

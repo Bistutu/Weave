@@ -249,8 +249,8 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
       y += headingHeight+7
     }
     const groups = [...lane.byRank].sort(([a], [b]) => a-b)
-    const span = layout === 'mind' ? new Map<string, number>() : undefined
-    if (span) {
+    if (layout === 'mind') {
+      const span = new Map<string, number>()
       // Reserve each subtree's pixel height so tall parents don't stretch gaps between short children.
       for (let i = groups.length-1; i >= 0; i--) {
         for (const node of groups[i][1]) {
@@ -259,42 +259,22 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
           span.set(node.topic.key, Math.max(node.height, total))
         }
       }
-    }
-    const nextY = new Map<string, number>()
-    const heights: number[] = []
-    let laneBottom = y
-    for (const [rank, items] of groups) {
-      const colIndex = columnByRank.get(rank)!
-      const col = columns[colIndex]
-      const group = dependencies && rank && items.length > 1 ? dependencies.align(items, nodes) : items
-      let row = 0
-      for (const node of group) {
-        node.x = col.left
-        node.rank = colIndex
-        if (span) {
-          const key = node.parentKey ?? ''
-          const parent = nodes.get(key)
+      const nextY = new Map<string, number>()
+      let laneBottom = y
+      for (const [rank, items] of groups) {
+        const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
+        for (const node of items) {
+          node.x = col.left; node.rank = colIndex
+          const key = node.parentKey ?? '', parent = nodes.get(key)
           node.y = nextY.get(key) ?? (parent && parent.rank >= 0 ? parent.y : y)
           const bottom = node.y + span.get(node.topic.key)! + rowGap
-          nextY.set(key, bottom)
-          laneBottom = Math.max(laneBottom, bottom)
-        } else {
-          node.row = row
-          heights[row] = Math.max(heights[row] ?? 0, node.height)
-          row++
+          nextY.set(key, bottom); laneBottom = Math.max(laneBottom, bottom)
+          col.nodes.push(node); nodes.set(node.topic.key, node)
         }
-        col.nodes.push(node)
-        nodes.set(node.topic.key, node)
       }
-    }
-    if (span) y = laneBottom
-    else {
-      const positions = heights.map(height => {
-        const top = y
-        y += height + rowGap
-        return top
-      })
-      for (const [, items] of groups) for (const node of items) node.y = positions[node.row]
+      y = laneBottom
+    } else if (dependencies) {
+      y = dependencies.place(groups, columnByRank, columns, nodes, y, rowGap)
     }
     y += 16
   }
@@ -305,19 +285,11 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
     x: margin, y: 66, width: 0, height: 0, rank: -1, row: 0,
   }
   nodes.set(root.topic.key, root)
-  const incoming = new Map<string, FlowLink[]>()
-  const outgoing = new Map<string, FlowLink[]>()
-  const links: FlowLink[] = []
-  function addToGroup<K>(map: Map<K, FlowLink[]>, key: K, link: FlowLink) {
-    const bucket = map.get(key)
-    if (bucket) bucket.push(link)
-    else map.set(key, [link])
-  }
+  const incoming = new Map<string, FlowLink[]>(), outgoing = new Map<string, FlowLink[]>(), links: FlowLink[] = []
+  const pushLink = (map: Map<string, FlowLink[]>, key: string, link: FlowLink) => { const b = map.get(key); b ? b.push(link) : map.set(key, [link]) }
   function addLink(from: MindNode, to: MindNode, style: LineStyle) {
     const link = { from, to, style, points: routeLink(from, to, to.rank-from.rank, gap, columns[from.rank].right) }
-    addToGroup(incoming, to.topic.key, link)
-    addToGroup(outgoing, from.topic.key, link)
-    links.push(link)
+    pushLink(incoming, to.topic.key, link); pushLink(outgoing, from.topic.key, link); links.push(link)
   }
   for (const to of nodes.values()) {
     if (to.rank < 0) continue
@@ -369,37 +341,18 @@ export function moveInOutline(scene: MindScene, key: string, direction: string):
   const shown = (id: string) => scene.foldedTasks?.get(id) ?? id
   const parent = current.parentKey ? scene.nodes.get(shown(current.parentKey)) : undefined
   if (direction === 'ArrowRight' || direction === 'ArrowLeft') {
-    if (direction === 'ArrowLeft' && current.rank < 0 && parent?.width) return parent.topic.key
-    if (current.rank < 0) {
-      if (direction === 'ArrowRight') return current.children.map(shown).find(child => scene.nodes.has(child))
-      return
-    }
-    if (scene.layout === 'mind') {
-      if (direction === 'ArrowLeft') return parent?.topic.key
-      if (current.completed) return scene.outgoing.get(key)?.[0]?.to.topic.key
-      return current.children[0] && shown(current.children[0])
-    }
-    const forward = direction === 'ArrowRight'
-    const links = forward ? scene.outgoing.get(key) : scene.incoming.get(key)
-    const linked = (links ?? []).map(link => forward ? link.to : link.from)
-    const adjacent = scene.columns[current.rank+(forward ? 1 : -1)]?.nodes ?? []
-    const candidates = linked.length ? linked : adjacent.filter(node => node.topic.projectId === current.topic.projectId)
-    const closest = candidates.reduce<MindNode | undefined>((best, node) =>
-      !best || Math.abs(node.y-current.y) < Math.abs(best.y-current.y) ? node : best, undefined)
-    return closest?.topic.key ?? (!forward && parent?.width ? parent.topic.key : undefined)
+    if (direction === 'ArrowLeft') return current.rank < 0 ? (parent?.width ? parent.topic.key : undefined) : parent?.topic.key
+    if (current.rank < 0) return current.children.map(shown).find(child => scene.nodes.has(child))
+    if (current.completed) return scene.outgoing.get(key)?.[0]?.to.topic.key
+    return current.children[0] && shown(current.children[0])
   }
-
   const candidates = current.width === 0 ? current.children
-    : scene.layout === 'map' && current.rank >= 0
-      ? scene.columns[current.rank].nodes.map(node => node.topic.key)
-      : current.rank < 0 && scene.headings.length > 1
-        ? scene.headings.map(node => node.topic.key)
-        : parent?.children ?? current.children
+    : current.rank < 0 && scene.headings.length > 1 ? scene.headings.map(node => node.topic.key)
+    : parent?.children ?? current.children
   const group = scene.foldedTasks ? [...new Set(candidates.map(shown))] : candidates
   if (direction === 'Home') return group[0]
   if (direction === 'End') return group.at(-1)
   const ordinal = group.indexOf(key)
   if (ordinal < 0) return direction === 'ArrowUp' ? group.at(-1) : group[0]
-  return group[ordinal+(direction === 'ArrowUp' ? -1 : 1)] ??
-    (scene.layout === 'map' && direction === 'ArrowUp' ? parent?.topic.key : undefined)
+  return group[ordinal + (direction === 'ArrowUp' ? -1 : 1)]
 }

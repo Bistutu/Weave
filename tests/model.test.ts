@@ -5,8 +5,8 @@ import type { Project, Snapshot, Task } from '../web/src/model.ts'
 import { applyChange } from '../web/src/workspaceChanges.ts'
 import { denseLinkInk } from '../web/src/canvasDenseInk.ts'
 import { intersects } from '../web/src/layout.ts'
-import { layoutOutline, moveInOutline, outline, visibleTopics } from '../web/src/outline.ts'
-import { dependencyLayout, dependencyRanks, filterOutline } from '../web/src/outlineProjections.ts'
+import { layoutOutline, outline, visibleTopics } from '../web/src/outline.ts'
+import { dependencyLayout, dependencyRanks, filterOutline, moveInMap } from '../web/src/outlineProjections.ts'
 
 const projects: Project[] = [
   { id: 1, name: '浏览器', color: 'violet', version: 1 },
@@ -73,8 +73,8 @@ test('places every node with positive gaps and routes hidden-rank spans around c
   const inner = layout.nodes.get('t2')!
   assert.ok(edge.points[2].y > inner.y+inner.height)
   assert.equal(edge.points.at(-1)?.x, layout.nodes.get('t3')!.x-2)
-  assert.equal(moveInOutline(layout, 't2', 'ArrowLeft'), 't1')
-  assert.equal(moveInOutline(layout, 't2', 'ArrowRight'), 't3')
+  assert.equal(moveInMap(layout, 't2', 'ArrowLeft'), 't1')
+  assert.equal(moveInMap(layout, 't2', 'ArrowRight'), 't3')
   assert.deepEqual(layoutOutline(graph, new Set(), options), layout)
 })
 

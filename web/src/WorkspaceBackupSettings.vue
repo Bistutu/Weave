@@ -22,7 +22,7 @@ watch(() => props.active, active => { if (active) void recoverImport() }, { imme
         <div><h3>{{ t('从备份导入') }}</h3><p>{{ t('在当前工作区创建项目副本。') }}</p></div>
         <button type="button" class="settings-data-button" :disabled="!!pending" @click="input?.click()">{{ t('选择文件…') }}</button>
       </div>
-      <input ref="input" type="file" accept=".parallel" aria-label="备份文件" hidden @change="chooseFile">
+      <input ref="input" type="file" accept=".parallel" :aria-label="t('备份文件')" hidden @change="chooseFile">
       <div v-if="selectedFile" class="settings-data-file">
         <span :title="selectedFile.name">{{ selectedFile.name }}</span>
         <button type="button" class="settings-data-button" :disabled="!!pending" @click="transferBackup('import')">

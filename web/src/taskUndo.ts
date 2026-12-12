@@ -31,8 +31,9 @@ export function createTaskUndoHistory(initialRevision = -1) {
 
   // Subtract only version advances acknowledged by our own reversible requests.
   // Any other write keeps its version increment and invalidates older entries for that task.
-  const versionStamp = (id: number, version: number) => version - (localWrites.get(id) ?? 0)
-  const advance = (id: number) => localWrites.set(id, (localWrites.get(id) ?? 0) + 1)
+  const writes = (id: number) => localWrites.get(id) ?? 0
+  const versionStamp = (id: number, version: number) => version - writes(id)
+  const advance = (id: number) => localWrites.set(id, writes(id) + 1)
   const stamp = ({ id, version }: TaskVersion, archived = false): TaskVersion =>
     (advance(id), { id, version: archived ? version : versionStamp(id, version) })
   function currentVersions(expected: TaskVersion[], tasks: ReadonlyMap<number, Task>): TaskVersion[] | undefined {
@@ -71,9 +72,7 @@ export function createTaskUndoHistory(initialRevision = -1) {
       if (entry.kind === 'remove-creation') return currentVersions(entry.tasks, tasks)
       if (entry.tasks.every(task => !tasks.has(task.id))) return entry.tasks
     },
-    replayDeletion(descendants: TaskVersion[], tasks: ReadonlyMap<number, Task>) {
-      return currentVersions(descendants, tasks)
-    },
+    replayDeletion: currentVersions,
     discard,
     record(change: Change, inverse: TaskUndo, replay?: HistoryStep): HistoryStep | undefined {
       // A multi-image upload may finish after a later task write has been acknowledged.
@@ -89,12 +88,12 @@ export function createTaskUndoHistory(initialRevision = -1) {
       } else if (inverse.kind === 'images' || inverse.kind.includes('-')) {
         action = inverse
       } else {
-        const single = inverse as SingleTaskUndo
-        const archived = single.kind === 'restore'
-        const root = stamp(single, archived)
-        action = 'descendants' in single && single.descendants?.length
-          ? { ...single, ...root, descendants: single.descendants.map(t => stamp(t, archived)) }
-          : { ...single, ...root }
+        const single = inverse as SingleTaskUndo, archived = single.kind === 'restore'
+        action = {
+          ...single, ...stamp(single, archived),
+          ...('descendants' in single && single.descendants?.length
+            ? { descendants: single.descendants.map(t => stamp(t, archived)) } : {}),
+        }
       }
       change.movedDescendants?.forEach(advance)
       const command = replay?.command === 'undo' ? 'redo' : 'undo'
@@ -106,8 +105,7 @@ export function createTaskUndoHistory(initialRevision = -1) {
       clearedThrough = Math.max(clearedThrough, revision)
       latestRevision = Math.max(latestRevision, revision)
       // A late response to an edit can cut older steps without discarding newer ones.
-      stacks.undo = stacks.undo.filter(entry => entry.revision > revision)
-      stacks.redo = stacks.redo.filter(entry => entry.revision > revision)
+      for (const k of ['undo', 'redo'] as const) stacks[k] = stacks[k].filter(entry => entry.revision > revision)
       if (!stacks.undo.length && !stacks.redo.length) localWrites.clear()
     },
   }

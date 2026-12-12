@@ -5,6 +5,7 @@ import { ApiError, message } from './api'
 import type { Change, Task } from './model'
 import type { TaskWrite } from './taskUndo'
 import { deletionDescendants } from './taskDeletion'
+import { t } from './locale'
 
 const props = defineProps<{
   task: Task
@@ -26,7 +27,7 @@ async function remove() {
     if (await props.writeTask(props.task, { kind: 'delete', descendants })) emit('deleted')
   } catch (e) {
     stale.value = e instanceof ApiError && [404, 409].includes(e.status)
-    error.value = stale.value ? '分支已更新，请关闭后重新确认。' : message(e)
+    error.value = stale.value ? t('分支已更新，请关闭后重新确认。') : message(e)
     if (stale.value) await props.refresh()
   }
   finally { busy.value = false }
@@ -34,9 +35,9 @@ async function remove() {
 </script>
 
 <template>
-  <EditorDialog :title="descendants.length ? '删除分支' : '删除主题'" :busy @close="emit('close')" @submit="remove">
-    <p style="overflow-wrap:anywhere;margin:0 0 10px">「{{ task.title }}」<template v-if="descendants.length">及其 {{ descendants.length }} 项子任务</template></p>
+  <EditorDialog :title="t(descendants.length ? '删除分支' : '删除主题')" :busy @close="emit('close')" @submit="remove">
+    <p style="overflow-wrap:anywhere;margin:0 0 10px">{{ descendants.length ? t('「{title}」及其 {count} 项子任务', { title: task.title, count: descendants.length }) : t('「{title}」', { title: task.title }) }}</p>
     <div v-if="error" class="form-error" role="alert">{{ error }}</div>
-    <template #submit><button class="button danger" type="submit" :disabled="busy || stale">确认删除</button></template>
+    <template #submit><button class="button danger" type="submit" :disabled="busy || stale">{{ t('确认删除') }}</button></template>
   </EditorDialog>
 </template>

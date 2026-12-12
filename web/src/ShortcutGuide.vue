@@ -2,8 +2,10 @@
 import { computed } from 'vue'
 import type { FlowLayout } from './outline'
 import { isMac, shortcutLabel, shortcutName } from './shortcuts'
+import { t } from './locale'
 
 const props = withDefaults(defineProps<{ layout?: FlowLayout }>(), { layout: 'mind' })
+const localizeKeys = (keys: string[]) => keys.map(key => t(key))
 
 const outlineRows = [
   { label: '添加下方同级', keys: ['Enter'] }, { label: '添加上方同级', keys: ['Shift', 'Enter'] },
@@ -33,21 +35,21 @@ const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[
 </script>
 
 <template>
-  <div class="shortcut-map" role="group" aria-label="导图方向键">
-    <span class="shortcut-north"><kbd>↑</kbd>{{ layout === 'leaves' ? '往上一行' : layout === 'mind' ? '上一个同级' : '上一张卡片' }}</span>
-    <span class="shortcut-west"><kbd>←</kbd>{{ layout === 'leaves' ? '左侧卡片' : layout === 'mind' ? '上一级' : '前置方向' }}</span>
-    <strong>当前任务</strong>
-    <span class="shortcut-east"><kbd>→</kbd>{{ layout === 'leaves' ? '右侧卡片' : layout === 'mind' ? '下一级' : '后续方向' }}</span>
-    <span class="shortcut-south"><kbd>↓</kbd>{{ layout === 'leaves' ? '往下一行' : layout === 'mind' ? '下一个同级' : '下一张卡片' }}</span>
+  <div class="shortcut-map" role="group" :aria-label="t('导图方向键')">
+    <span class="shortcut-north"><kbd>↑</kbd>{{ t(layout === 'leaves' ? '往上一行' : layout === 'mind' ? '上一个同级' : '上一张卡片') }}</span>
+    <span class="shortcut-west"><kbd>←</kbd>{{ t(layout === 'leaves' ? '左侧卡片' : layout === 'mind' ? '上一级' : '前置方向') }}</span>
+    <strong>{{ t('当前任务') }}</strong>
+    <span class="shortcut-east"><kbd>→</kbd>{{ t(layout === 'leaves' ? '右侧卡片' : layout === 'mind' ? '下一级' : '后续方向') }}</span>
+    <span class="shortcut-south"><kbd>↓</kbd>{{ t(layout === 'leaves' ? '往下一行' : layout === 'mind' ? '下一个同级' : '下一张卡片') }}</span>
   </div>
   <dl class="shortcut-list">
     <div v-for="{ label, keys, alternative } in rows" :key="label">
-      <dt>{{ label }}</dt>
+      <dt>{{ t(label) }}</dt>
       <dd>
-        <kbd :title="shortcutName(...keys)" :aria-label="shortcutName(...keys)">{{ shortcutLabel(...keys) }}</kbd>
+        <kbd :title="shortcutName(...localizeKeys(keys))" :aria-label="shortcutName(...localizeKeys(keys))">{{ shortcutLabel(...localizeKeys(keys)) }}</kbd>
         <template v-if="alternative">
-          <span class="shortcut-or">或</span>
-          <kbd :title="shortcutName(...alternative)" :aria-label="shortcutName(...alternative)">{{ shortcutLabel(...alternative) }}</kbd>
+          <span class="shortcut-or">{{ t('或') }}</span>
+          <kbd :title="shortcutName(...localizeKeys(alternative))" :aria-label="shortcutName(...localizeKeys(alternative))">{{ shortcutLabel(...localizeKeys(alternative)) }}</kbd>
         </template>
       </dd>
     </div>

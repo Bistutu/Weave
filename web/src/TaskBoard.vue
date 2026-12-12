@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import BoardColumn from './BoardColumn.vue'
 import { statuses } from './model'
+import { t } from './locale'
 import type { Project, Status, Task, TaskIndex } from './model'
 
 const props = defineProps<{
@@ -37,7 +38,7 @@ defineExpose({ focusTask })
 </script>
 
 <template>
-  <div class="board-shell" role="region" aria-label="任务看板">
+  <div class="board-shell" role="region" :aria-label="t('任务看板')">
     <BoardColumn v-for="status in statuses" :key="status" ref="columns" :status="status" :tasks="groups[status]"
       :index="index" :projects="projects" :project-id="projectId" :selected="selected" :dragging="dragging" :busy="busy" :card-font-size="cardFontSize"
       @start="dragging = $event" @select="emit('select', $event)" @move="(task, next) => emit('move', task, next)"

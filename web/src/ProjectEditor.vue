@@ -5,6 +5,7 @@ import Icon from './Icon.vue'
 import { api, ApiError, message } from './api'
 import { projectWrites } from './projectWrites'
 import { colors } from './projectColors'
+import { t } from './locale'
 import type { Change, Project, Snapshot } from './model'
 import type { ProjectUndo } from './taskUndo'
 
@@ -29,7 +30,7 @@ const focusEditor = () => void nextTick(() => (conflict.value ? keep.value : nam
 function markMissing() {
   missing.value = true
   conflict.value = false
-  error.value = '该项目已删除。'
+  error.value = t('该项目已删除。')
 }
 
 async function save() {
@@ -37,7 +38,7 @@ async function save() {
   pending.value = true
   error.value = ''
   try {
-    emit('saved', await projectWrites.save(draft.value), props.project ? '项目已更新' : '项目已创建')
+    emit('saved', await projectWrites.save(draft.value), t(props.project ? '项目已更新' : '项目已创建'))
   } catch (e) {
     const status = e instanceof ApiError ? e.status : 0
     if (draft.value.id && status === 404) {
@@ -45,7 +46,7 @@ async function save() {
       await props.refresh()
     } else {
       conflict.value = status === 409
-      error.value = conflict.value ? '项目已在另一窗口更新。' : message(e)
+      error.value = conflict.value ? t('项目已在另一窗口更新。') : message(e)
     }
   } finally {
     pending.value = false
@@ -101,22 +102,22 @@ async function reload(keepChanges: boolean) {
 <template>
   <ProjectDeleteStep v-if="deleting && original" :project="original" :task-count="confirmedTaskCount" :refresh
     @back="cancelRemoval" @close="emit('close')" @deleted="(c, f, u) => emit('saved', c, f, u)" @failed="deleteFailed" />
-  <EditorDialog v-else :title="project ? '编辑项目' : '新建项目'" :busy="pending" :cancel-label="missing ? '关闭' : undefined"
+  <EditorDialog v-else :title="t(project ? '编辑项目' : '新建项目')" :busy="pending" :cancel-label="missing ? t('关闭') : undefined"
     keyboard-save @submit="save" @close="emit('close')">
     <div v-if="error" class="form-error" role="alert">{{ error }}
       <div v-if="conflict" class="form-error-actions">
-        <button ref="keep" class="text-button" type="button" :disabled="pending" @click="reload(true)">保留我的修改</button>
-        <button class="text-button" type="button" :disabled="pending" @click="reload(false)">使用最新版本</button>
+        <button ref="keep" class="text-button" type="button" :disabled="pending" @click="reload(true)">{{ t('保留我的修改') }}</button>
+        <button class="text-button" type="button" :disabled="pending" @click="reload(false)">{{ t('使用最新版本') }}</button>
       </div>
     </div>
     <fieldset :disabled="pending">
-      <label class="field"><span>项目名称</span><input ref="name" :value="draft.name" maxlength="60" autofocus required @input="draft.name = ($event.target as HTMLInputElement).value"
-        :readonly="missing" :placeholder="project ? undefined : '例如 周末出游、发布计划'"></label>
-      <div class="color-field" role="group" aria-label="项目颜色">
-        <span>项目颜色</span>
+      <label class="field"><span>{{ t('项目名称') }}</span><input ref="name" :value="draft.name" maxlength="60" autofocus required @input="draft.name = ($event.target as HTMLInputElement).value"
+        :readonly="missing" :placeholder="project ? undefined : t('例如 周末出游、发布计划')"></label>
+      <div class="color-field" role="group" :aria-label="t('项目颜色')">
+        <span>{{ t('项目颜色') }}</span>
         <div class="swatches">
           <button v-for="color in colors" :key="color.key" type="button" class="project-glyph swatch" :data-color="color.key"
-            :aria-label="color.label" :aria-pressed="draft.color === color.key" :disabled="missing" @click="draft.color = color.key">
+            :aria-label="t(color.label)" :aria-pressed="draft.color === color.key" :disabled="missing" @click="draft.color = color.key">
             <Icon :name="draft.color === color.key ? 'done' : 'project'" :size="18" />
           </button>
         </div>
@@ -124,11 +125,11 @@ async function reload(keepChanges: boolean) {
     </fieldset>
     <template #left>
       <button v-if="project && !missing" type="button" class="text-button danger-text"
-        :disabled="pending || conflict" @click="startRemoval">删除项目</button>
+        :disabled="pending || conflict" @click="startRemoval">{{ t('删除项目') }}</button>
     </template>
     <template #submit>
       <button v-if="!missing" class="button primary" type="submit"
-        :disabled="pending || conflict || !draft.name.trim()">{{ project ? '保存项目' : '创建项目' }}</button>
+        :disabled="pending || conflict || !draft.name.trim()">{{ t(project ? '保存项目' : '创建项目') }}</button>
     </template>
   </EditorDialog>
 </template>

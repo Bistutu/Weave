@@ -4,6 +4,7 @@ import EditorDialog from './EditorDialog.vue'
 import Icon from './Icon.vue'
 import { ApiError, message, writeReplyUncertain } from './api'
 import { taskAttachments } from './taskAttachments'
+import { t } from './locale'
 import type { Change, TaskImage } from './model'
 
 const props = defineProps<{
@@ -110,31 +111,31 @@ async function remove() {
     <div v-if="error" class="form-error" role="alert">{{ error }}</div>
     <div ref="stage" class="image-frame">
       <div v-if="loading === 'failed'" class="image-load-error" role="alert">
-        <span>无法打开图片</span><button type="button" class="text-button" @click="retry">重试</button>
+        <span>{{ t('无法打开图片') }}</span><button type="button" class="text-button" @click="retry">{{ t('重试') }}</button>
       </div>
       <img v-else :key="activeId + ':' + attempt" class="image-original" :data-loaded="loading === 'ready'"
         :src="taskAttachments.url(taskId, activeId, undefined, attempt)" :alt="activeImage.name"
         decoding="async" @load="loading = 'ready'" @error="loading = 'failed'">
     </div>
-    <p v-if="confirming" class="image-remove-message">移除这张任务图片？</p>
+    <p v-if="confirming" class="image-remove-message">{{ t('移除这张任务图片？') }}</p>
     <template #left>
-      <div v-if="gallery && !confirming" class="image-navigation" role="group" aria-label="浏览图片">
-        <button type="button" class="icon-button" aria-label="上一张" aria-keyshortcuts="ArrowLeft" title="上一张"
+      <div v-if="gallery && !confirming" class="image-navigation" role="group" :aria-label="t('浏览图片')">
+        <button type="button" class="icon-button" :aria-label="t('上一张')" aria-keyshortcuts="ArrowLeft" :title="t('上一张')"
           :disabled="removing" @click="turn(-1)"><Icon name="chevron" :size="16" class="image-previous" /></button>
         <span class="image-position" role="status">{{ index + 1 }} / {{ images.length }}<span class="sr-only"> {{ activeImage.name }}</span></span>
-        <button type="button" class="icon-button" aria-label="下一张" aria-keyshortcuts="ArrowRight" title="下一张"
+        <button type="button" class="icon-button" :aria-label="t('下一张')" aria-keyshortcuts="ArrowRight" :title="t('下一张')"
           :disabled="removing" @click="turn(1)"><Icon name="chevron" :size="16" /></button>
       </div>
       <template v-if="!confirming">
         <a class="button quiet image-download" :href="taskAttachments.url(taskId, activeId, 'download')" :download="activeImage.name">
-          <Icon name="export" :size="16" />下载原图
+          <Icon name="export" :size="16" />{{ t('下载原图') }}
         </a>
-        <button ref="removeButton" type="button" class="text-button danger-text" :disabled="removing" @click="confirmRemoval">移除图片…</button>
+        <button ref="removeButton" type="button" class="text-button danger-text" :disabled="removing" @click="confirmRemoval">{{ t('移除图片…') }}</button>
       </template>
-      <button v-else ref="cancelButton" type="button" class="button ghost" :disabled="removing" @click="cancelRemoval">取消移除</button>
+      <button v-else ref="cancelButton" type="button" class="button ghost" :disabled="removing" @click="cancelRemoval">{{ t('取消移除') }}</button>
     </template>
     <template #submit>
-      <button v-if="confirming" type="submit" class="button danger" :disabled="removing">确认移除</button>
+      <button v-if="confirming" type="submit" class="button danger" :disabled="removing">{{ t('确认移除') }}</button>
     </template>
   </EditorDialog>
 </template>

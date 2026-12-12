@@ -1,4 +1,5 @@
 import { ApiError } from './api.ts'
+import { tText as t } from './localeText.ts'
 import type { Priority, Status, Task } from './model.ts'
 import { topicKey } from './outline.ts'
 import type { Outline } from './outline.ts'
@@ -23,12 +24,12 @@ export interface ClipboardPlan {
 }
 
 export function prepareClipboardPlan(text: string, projectId: number, parentId = 0): ClipboardPlan {
-  if (projectId < 0 || parentId < 0 || (!projectId && parentId)) throw new ApiError(422, '粘贴位置无效。')
+  if (projectId < 0 || parentId < 0 || (!projectId && parentId)) throw new ApiError(422, t('粘贴位置无效。'))
   return { projectId, parentId, items: readPlan(text) }
 }
 
 function bounded(items: CopiedTopic[]) {
-  if (!items.length || items.length > 200) throw new ApiError(422, '一次可复制或粘贴 1 到 200 项任务。')
+  if (!items.length || items.length > 200) throw new ApiError(422, t('一次可复制或粘贴 1 到 200 项任务。'))
   return items
 }
 
@@ -76,7 +77,7 @@ export function copyPlan(graph: Outline, roots: readonly Task[], format: PlanFor
 }
 
 export function readPlan(text: string) {
-  if (text.length > 256 * 1024) throw new ApiError(422, '剪贴板内容过大。')
+  if (text.length > 256 * 1024) throw new ApiError(422, t('剪贴板内容过大。'))
   if (text.trimStart().startsWith('{')) {
     try {
       const plan = JSON.parse(text)
@@ -85,7 +86,7 @@ export function readPlan(text: string) {
         return bounded(plan.items)
       }
     } catch (error) { if (error instanceof ApiError) throw error }
-    throw new ApiError(422, '请粘贴 Weave 任务 JSON 或缩进列表。')
+    throw new ApiError(422, t('请粘贴 Weave 任务 JSON 或缩进列表。'))
   }
   const items: CopiedTopic[] = []
   const parents: { indent: number; key: string }[] = []

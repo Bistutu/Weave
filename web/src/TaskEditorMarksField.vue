@@ -4,6 +4,7 @@ import { priorities, priorityLabels } from './model'
 import type { Priority } from './model'
 import type { TaskFormValues } from './taskDraft'
 import { maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
+import { t } from './locale'
 
 const props = defineProps<{ form: TaskFormValues }>()
 const customMarker = ref('')
@@ -26,14 +27,14 @@ function addCustomMarker() {
 <template>
   <div class="task-editor-marks-group" data-detail="marks">
     <label class="field">
-      <span>重要等级</span>
+      <span>{{ t('重要等级') }}</span>
       <select :value="form.priority" @change="form.priority = ($event.target as HTMLSelectElement).value as Priority">
-        <option value="">无</option>
-        <option v-for="level in priorities" :key="level" :value="level">{{ priorityLabels[level] }}</option>
+        <option value="">{{ t('无') }}</option>
+        <option v-for="level in priorities" :key="level" :value="level">{{ t(priorityLabels[level]) }}</option>
       </select>
     </label>
     <div class="field task-editor-markers">
-      <span>表情标记</span>
+      <span>{{ t('表情标记') }}</span>
       <div class="editor-marker-bar">
         <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="editor-marker-btn"
           :aria-pressed="form.markers.includes(emoji)"
@@ -45,11 +46,11 @@ function addCustomMarker() {
           type="button" class="editor-marker-btn" aria-pressed="true" @click="toggleFormMarker(emoji)">{{ emoji }}</button>
       </div>
       <div class="editor-marker-custom">
-        <input :value="customMarker" type="text" maxlength="16" placeholder="输入自定义表情后点击添加…"
+        <input :value="customMarker" type="text" maxlength="16" :placeholder="t('输入自定义表情后点击添加…')"
           @input="customMarker = ($event.target as HTMLInputElement).value"
           @keydown.enter.prevent="addCustomMarker">
         <button type="button" class="button quiet" :disabled="!normalizeMarker(customMarker) || (!form.markers.includes(normalizeMarker(customMarker)) && form.markers.length >= maxTaskMarkers)"
-          @click="addCustomMarker">添加</button>
+          @click="addCustomMarker">{{ t('添加') }}</button>
       </div>
     </div>
   </div>

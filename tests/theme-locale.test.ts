@@ -4,7 +4,8 @@ import { createRenderer, defineComponent, h, nextTick, ref } from 'vue'
 import { defaultPreferences, readPreferences } from '../web/src/preferences.ts'
 import type { Preferences } from '../web/src/preferences.ts'
 import { useThemePreference } from '../web/src/useThemePreference.ts'
-import { loadLocaleMessages, localeLabels, translate } from '../web/src/locale.ts'
+import { applyLocale, currentLocale, loadLocaleMessages, localeLabels, t, translate } from '../web/src/locale.ts'
+import { tText } from '../web/src/localeText.ts'
 
 function mountComposable<T>(setup: () => T) {
   let result!: T
@@ -81,4 +82,41 @@ test('locale dictionary provides complete Chinese and lazy-loaded English settin
   assert.equal(translate('通用', en), 'General')
   assert.equal(translate('深色', en), 'Dark')
   assert.equal(translate('未收录', en), '未收录')
+  assert.equal(translate('已创建 {count} 项任务', en, { count: 3 }), 'Created 3 tasks')
+  assert.equal(translate('已创建 {count} 项任务', undefined, { count: 3 }), '已创建 3 项任务')
+  assert.equal(translate('已创建 {count} 项任务', en, {}), 'Created  tasks')
+
+  // Every English dictionary entry must be non-empty, free of CJK characters, and preserve placeholders.
+  assert.ok(en && Object.keys(en).length > 200)
+  for (const [key, value] of Object.entries(en!)) {
+    assert.ok(value.trim().length > 0, `empty translation for ${key}`)
+    assert.ok(!/[\u4e00-\u9fff]/.test(value), `CJK leaked into English value for ${key}: ${value}`)
+    const expectedVars = [...key.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort()
+    const actualVars = [...value.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort()
+    assert.deepEqual(actualVars, expectedVars, `placeholder mismatch for ${key} -> ${value}`)
+  }
+})
+
+test('applyLocale updates reactive t() and imperative tText() and guards stale async switches', async () => {
+  try {
+    await applyLocale('en')
+    assert.equal(currentLocale.value, 'en')
+    assert.equal(t('工作总览'), 'Workspace')
+    assert.equal(t('已选 {count} 张卡片', { count: 2 }), '2 cards selected')
+    assert.equal(tText('已复制分支'), 'Branch copied')
+
+    await applyLocale('zh-CN')
+    assert.equal(currentLocale.value, 'zh-CN')
+    assert.equal(t('工作总览'), '工作总览')
+    assert.equal(tText('已复制分支'), '已复制分支')
+
+    // Start switching to 'en' then immediately revert to 'zh-CN' before the async import settles.
+    const slowEn = applyLocale('en')
+    const backZh = applyLocale('zh-CN')
+    await Promise.all([slowEn, backZh])
+    assert.equal(currentLocale.value, 'zh-CN')
+    assert.equal(t('工作总览'), '工作总览')
+  } finally {
+    await applyLocale('zh-CN')
+  }
 })

@@ -6,6 +6,7 @@ import type { Placement, Task } from './model'
 import { findMoveTargets, moveTargetPath } from './moveTargets'
 import { topicKey } from './outline'
 import { placement } from './topicPlacement'
+import { t } from './locale'
 import type { Outline, Topic } from './outline'
 
 const props = defineProps<{ roots: Task[]; graph: Outline; busy: boolean; error: string }>()
@@ -101,14 +102,14 @@ function confirm() {
 </script>
 
 <template>
-  <EditorDialog :title="roots.length > 1 ? '移动 ' + roots.length + ' 个分支' : '移动主题'"
+  <EditorDialog :title="roots.length > 1 ? t('移动 {count} 个分支', { count: roots.length }) : t('移动主题')"
     :busy @close="emit('close')" @submit="confirm">
-    <label class="field"><span>搜索目标</span>
+    <label class="field"><span>{{ t('搜索目标') }}</span>
       <input ref="input" v-model="search" autofocus type="search" maxlength="140" :readonly="busy"
-        placeholder="项目、分支或 #编号" @keydown="keys">
+        :placeholder="t('项目、分支或 #编号')" @keydown="keys">
     </label>
     <div v-if="error" class="form-error move-error" role="alert">{{ error }}</div>
-    <div v-if="rows.length" ref="list" class="move-targets" role="group" aria-label="移动目标" @keydown="keys">
+    <div v-if="rows.length" ref="list" class="move-targets" role="group" :aria-label="t('移动目标')" @keydown="keys">
       <button v-for="row in rows" :key="row.topic.key" type="button" :disabled="busy" :title="row.path.full || undefined"
         :data-color="row.topic.project?.color"
         :aria-label="row.topic.title" :aria-description="[row.path.full, row.idLabel].filter(Boolean).join(' · ') || undefined"
@@ -119,18 +120,18 @@ function confirm() {
         <small v-if="row.idLabel" class="move-target-id">{{ row.idLabel }}</small>
       </button>
     </div>
-    <div v-if="pages > 1" class="move-pages" aria-label="移动目标分页">
-      <button type="button" class="icon-button" aria-label="上一页目标" :disabled="busy || page === 0" @click="changePage(-1)">
+    <div v-if="pages > 1" class="move-pages" :aria-label="t('移动目标分页')">
+      <button type="button" class="icon-button" :aria-label="t('上一页目标')" :disabled="busy || page === 0" @click="changePage(-1)">
         <Icon name="back" :size="15" />
       </button>
       <span aria-live="polite">{{ offset + 1 }}–{{ offset + rows.length }} / {{ results.length }}</span>
-      <button type="button" class="icon-button" aria-label="下一页目标" :disabled="busy || page >= pages - 1" @click="changePage(1)">
+      <button type="button" class="icon-button" :aria-label="t('下一页目标')" :disabled="busy || page >= pages - 1" @click="changePage(1)">
         <Icon name="chevron" :size="15" />
       </button>
     </div>
-    <p v-if="!rows.length" class="dim move-empty">未找到可用的目标。</p>
+    <p v-if="!rows.length" class="dim move-empty">{{ t('未找到可用的目标。') }}</p>
     <template #submit><button ref="submit" class="button primary" type="submit" :disabled="busy || !chosen">
-      {{ chosen && !chosen.topic.task ? '移至项目顶层' : '移动为子主题' }}
+      {{ t(chosen && !chosen.topic.task ? '移至项目顶层' : '移动为子主题') }}
     </button></template>
   </EditorDialog>
 </template>

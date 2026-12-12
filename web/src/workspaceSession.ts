@@ -36,9 +36,7 @@ export function launchWorkspace(search: string, preferred: Preferences['startupV
 
 export function rememberWorkspace(storage: SessionStorage, query: string, view?: MainWorkspaceView) {
   try {
-    if (storage.getItem(workspaceSessionKey) !== query) storage.setItem(workspaceSessionKey, query)
-    if (view) {
-      const key = workspaceSessionKey + '.' + view
+    for (const key of view ? [workspaceSessionKey, workspaceSessionKey + '.' + view] : [workspaceSessionKey]) {
       if (storage.getItem(key) !== query) storage.setItem(key, query)
     }
   } catch { /* The current workspace stays open when storage is unavailable. */ }

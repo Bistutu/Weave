@@ -50,6 +50,7 @@ import { priorities, priorityLabels } from './model'
 import type { Priority, Task } from './model'
 import type { TaskMarks } from './taskUndo'
 import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
+import { t } from './locale'
 
 const props = defineProps<{
   anchor: { view: DOMRectReadOnly; bounds: DOMRectReadOnly }
@@ -114,47 +115,47 @@ function submitCustom() {
 </script>
 
 <template>
-  <div ref="panel" class="mark-popover" role="dialog" aria-label="重要等级与表情标记"
+  <div ref="panel" class="mark-popover" role="dialog" :aria-label="t('重要等级与表情标记')"
     @keydown.esc.stop.prevent="emit('close')">
-    <div class="mark-quick-bar" role="group" aria-label="快捷表情标记">
+    <div class="mark-quick-bar" role="group" :aria-label="t('快捷表情标记')">
       <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="mark-emoji-btn"
         :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
-        :title="markerSet.has(emoji) ? '移除 ' + emoji : '添加 ' + emoji"
+        :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
         @click="pickMarker(emoji)">{{ emoji }}</button>
       <button type="button" class="mark-expand-btn" :aria-expanded="expanded"
-        :title="expanded ? '收起更多表情' : '更多表情'" :aria-label="expanded ? '收起更多表情' : '更多表情'"
+        :title="t(expanded ? '收起更多表情' : '更多表情')" :aria-label="t(expanded ? '收起更多表情' : '更多表情')"
         @click="expanded = !expanded">
         <Icon name="down" :size="13" :class="{ rotated: expanded }" />
       </button>
     </div>
 
-    <div class="mark-priority-row" role="group" aria-label="重要等级">
-      <span class="mark-section-label">重要等级</span>
+    <div class="mark-priority-row" role="group" :aria-label="t('重要等级')">
+      <span class="mark-section-label">{{ t('重要等级') }}</span>
       <div class="mark-priority-pills">
         <button type="button" class="mark-prio-btn" data-priority="none"
-          :aria-pressed="!task.priority" :disabled="changing" @click="pickPriority('')">无</button>
+          :aria-pressed="!task.priority" :disabled="changing" @click="pickPriority('')">{{ t('无') }}</button>
         <button v-for="level in priorities" :key="level" type="button" class="mark-prio-btn"
           :data-priority="level" :aria-pressed="task.priority === level" :disabled="changing"
-          @click="pickPriority(level)">{{ priorityLabels[level] }}</button>
+          @click="pickPriority(level)">{{ t(priorityLabels[level]) }}</button>
       </div>
     </div>
 
     <div v-if="expanded" class="mark-catalog">
       <div v-for="group in markerGroups" :key="group.label" class="mark-group">
-        <span class="mark-group-label">{{ group.label }}</span>
+        <span class="mark-group-label">{{ t(group.label) }}</span>
         <div class="mark-grid">
           <button v-for="emoji in group.items" :key="emoji" type="button" class="mark-emoji-btn"
             :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
-            :title="markerSet.has(emoji) ? '移除 ' + emoji : '添加 ' + emoji"
+            :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
             @click="pickMarker(emoji)">{{ emoji }}</button>
         </div>
       </div>
       <form class="mark-custom-form" @submit.prevent="submitCustom">
-        <input v-model="customInput" type="text" maxlength="16" aria-label="自定义表情"
-          placeholder="输入或粘贴自定义表情…" :disabled="changing">
-        <button type="submit" class="button quiet" :disabled="!canAddCustom">添加</button>
+        <input v-model="customInput" type="text" maxlength="16" :aria-label="t('自定义表情')"
+          :placeholder="t('输入或粘贴自定义表情…')" :disabled="changing">
+        <button type="submit" class="button quiet" :disabled="!canAddCustom">{{ t('添加') }}</button>
       </form>
-      <p v-if="atLimit" class="mark-limit-hint" role="status">已达上限（{{ maxTaskMarkers }} 个），点击已选表情可移除</p>
+      <p v-if="atLimit" class="mark-limit-hint" role="status">{{ t('已达上限（{max} 个），点击已选表情可移除', { max: maxTaskMarkers }) }}</p>
     </div>
   </div>
 </template>

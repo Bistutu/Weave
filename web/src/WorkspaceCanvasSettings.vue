@@ -36,7 +36,7 @@ function setMotion(event: Event) {
         @change="emit('change', { cardSize: ($event.target as HTMLSelectElement).value === 'roomy' ? 'roomy' : 'compact', cardWidth: null })">
         <option value="compact">{{ t('紧凑') }}</option>
         <option value="roomy">{{ t('宽松') }}</option>
-        <option v-if="preferences.cardWidth !== null" :value="preferences.cardWidth" disabled>自定 · {{ preferences.cardWidth }} px</option>
+        <option v-if="preferences.cardWidth !== null" :value="preferences.cardWidth" disabled>{{ t('自定') }} · {{ preferences.cardWidth }} px</option>
       </select>
     </div>
     <div class="settings-field">
@@ -47,7 +47,7 @@ function setMotion(event: Event) {
         <option value="auto">{{ t('默认') }}</option>
         <option value="74">{{ t('宽松') }}</option>
         <option v-if="preferences.cardHeight !== null && preferences.cardHeight !== 56 && preferences.cardHeight !== 74"
-          :value="String(preferences.cardHeight)" disabled>自定 · {{ preferences.cardHeight }} px</option>
+          :value="String(preferences.cardHeight)" disabled>{{ t('自定') }} · {{ preferences.cardHeight }} px</option>
       </select>
     </div>
     <div class="settings-field">
@@ -67,7 +67,7 @@ function setMotion(event: Event) {
       <input type="checkbox" role="switch" :checked="preferences.showLevels"
         @change="emit('change', { showLevels: ($event.target as HTMLInputElement).checked })">
     </label>
-    <SettingsPreview :preferences />
+    <SettingsPreview :preferences :t />
   </template>
   <template v-else>
     <div class="settings-field">
@@ -79,7 +79,7 @@ function setMotion(event: Event) {
       </select>
     </div>
     <p v-if="systemReduced" class="settings-note">{{ t('当前跟随系统的「减少动态效果」。') }}</p>
-    <SettingsPreview :key="sample" :preferences :play="sample > 0" />
+    <SettingsPreview :key="sample" :preferences :play="sample > 0" :t />
     <button type="button" class="settings-play" @click="sample++">
       <Icon name="play" :size="14" />{{ t(motion === 'reduced' ? '查看示例结果' : '播放动效预览') }}
     </button>

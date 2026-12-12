@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { maximumCanvasZoom, minimumCanvasZoom } from './canvasZoom'
 import { shortcutLabel } from './shortcuts'
+import { t } from './locale'
 
 const props = defineProps<{ zoom: number; request: { focus?: () => boolean } }>()
 const emit = defineEmits<{ step: [number]; set: [number]; fit: []; dismiss: [] }>()
@@ -69,25 +70,25 @@ onBeforeUnmount(hold)
 
 <template>
   <Transition name="task-menu" @before-enter="el => el.removeAttribute('inert')" @before-leave="el => el.setAttribute('inert', '')">
-    <div v-if="visible" ref="panel" class="mind-zoom" role="group" aria-label="画布缩放"
+    <div v-if="visible" ref="panel" class="mind-zoom" role="group" :aria-label="t('画布缩放')"
       @pointerenter="hover" @pointerleave="hover" @focusin="hold" @focusout="schedule" @keydown.esc.stop.prevent="dismiss">
-      <button class="icon-button" type="button" aria-label="缩小导图" :title="'缩小 · ' + shortcutLabel('CmdOrCtrl', '-')"
+      <button class="icon-button" type="button" :aria-label="t('缩小导图')" :title="t('缩小') + ' · ' + shortcutLabel('CmdOrCtrl', '-')"
         :disabled="zoom <= minimumCanvasZoom" @click="emit('step', -.15)"><Icon name="minus" :size="15" /></button>
-      <button ref="picker" class="zoom-picker" type="button" aria-label="选择缩放比例" aria-describedby="canvas-zoom-percent"
+      <button ref="picker" class="zoom-picker" type="button" :aria-label="t('选择缩放比例')" aria-describedby="canvas-zoom-percent"
         :aria-expanded="choosing" :aria-controls="choosing ? 'canvas-zoom-presets' : undefined" @click="choosing = !choosing">
-        <output id="canvas-zoom-percent" aria-label="导图缩放比例" aria-live="off">{{ percent }}%</output><Icon name="down" :size="12" />
+        <output id="canvas-zoom-percent" :aria-label="t('导图缩放比例')" aria-live="off">{{ percent }}%</output><Icon name="down" :size="12" />
       </button>
       <Transition name="task-menu" @before-leave="el => el.setAttribute('inert', '')">
-        <div v-if="choosing" id="canvas-zoom-presets" class="zoom-presets" role="group" aria-label="常用缩放比例">
+        <div v-if="choosing" id="canvas-zoom-presets" class="zoom-presets" role="group" :aria-label="t('常用缩放比例')">
           <button v-for="value in presets" :key="value" type="button" :aria-pressed="percent === value" @click="selectPreset(value)">
             <span>{{ value }}%</span><kbd v-if="value === 100" aria-hidden="true">{{ shortcutLabel('CmdOrCtrl', '1') }}</kbd>
           </button>
-          <button type="button" class="zoom-fit" aria-label="适应画布" @click="fit">
-            <span>适应画布</span><kbd aria-hidden="true">{{ shortcutLabel('CmdOrCtrl', '0') }}</kbd>
+          <button type="button" class="zoom-fit" :aria-label="t('适应画布')" @click="fit">
+            <span>{{ t('适应画布') }}</span><kbd aria-hidden="true">{{ shortcutLabel('CmdOrCtrl', '0') }}</kbd>
           </button>
         </div>
       </Transition>
-      <button class="icon-button" type="button" aria-label="放大导图" :title="'放大 · ' + shortcutLabel('CmdOrCtrl', '+')"
+      <button class="icon-button" type="button" :aria-label="t('放大导图')" :title="t('放大') + ' · ' + shortcutLabel('CmdOrCtrl', '+')"
         :disabled="zoom >= maximumCanvasZoom" @click="emit('step', .15)"><Icon name="plus" :size="15" /></button>
     </div>
   </Transition>

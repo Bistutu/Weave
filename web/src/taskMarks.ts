@@ -1,5 +1,6 @@
 import type { Change, Task } from './model.ts'
 import type { HistoryCommand, SingleTaskUndo, TaskMarks } from './taskUndo.ts'
+import { tText as t } from './localeText.ts'
 
 export const maxTaskMarkers = 8
 
@@ -65,6 +66,6 @@ export function undoForMarks(before: Task, change: Change): SingleTaskUndo | und
 }
 
 export function marksFeedback(value: TaskMarks, replay?: HistoryCommand) {
-  if (replay) return (replay === 'undo' ? '已撤销' : '已重做') + '标记修改'
-  return value.markers !== undefined && value.priority === undefined ? '已更新表情标记' : '已更新重要等级'
+  if (replay) return t(replay === 'undo' ? '已撤销标记修改' : '已重做标记修改')
+  return t(value.markers !== undefined && value.priority === undefined ? '已更新表情标记' : '已更新重要等级')
 }

@@ -9,29 +9,10 @@ const columnKey = 'parallel.canvas.completedColumns'
 export function useCanvasFolds(storage: FoldStorage) {
   const branches = shallowRef<ReturnType<typeof createBranchFolds>>()
   const columns = shallowRef<ReturnType<typeof createColumnFolds>>()
-  async function loadBranches() {
-    if (!branches.value) {
-      const { createBranchFolds } = await import('./branchFolds.ts')
-      branches.value ??= createBranchFolds(storage, branchKey)
-    }
-    return branches.value
-  }
-  async function loadColumns() {
-    if (!columns.value) {
-      const { createColumnFolds } = await import('./columnFolds.ts')
-      columns.value ??= createColumnFolds(storage, columnKey)
-    }
-    return columns.value
-  }
-  function hasSaved(key: string) {
-    try {
-      const saved = storage.getItem(key)
-      return saved && saved !== '[]'
-    } catch { return false }
-  }
-  const pending = []
-  if (hasSaved(branchKey)) pending.push(loadBranches())
-  if (hasSaved(columnKey)) pending.push(loadColumns())
+  const loadBranches = async () => branches.value ??= (await import('./branchFolds.ts')).createBranchFolds(storage, branchKey)
+  const loadColumns = async () => columns.value ??= (await import('./columnFolds.ts')).createColumnFolds(storage, columnKey)
+  const hasSaved = (key: string) => { try { const s = storage.getItem(key); return Boolean(s && s !== '[]') } catch { return false } }
+  const pending = [...(hasSaved(branchKey) ? [loadBranches()] : []), ...(hasSaved(columnKey) ? [loadColumns()] : [])]
   function syncBranches(event: StorageEvent) {
     if (event.key && event.key !== branchKey) return
     if (branches.value) { branches.value.reload(); triggerRef(branches) }
@@ -39,17 +20,12 @@ export function useCanvasFolds(storage: FoldStorage) {
   }
   onMounted(() => window.addEventListener('storage', syncBranches))
   onBeforeUnmount(() => window.removeEventListener('storage', syncBranches))
+  const set = (target: typeof branches | typeof columns, key: string, folded: boolean) => { target.value?.set(key, folded); triggerRef(target) }
   return {
     branches, columns, loadBranches, loadColumns,
     restoring: pending.length ? Promise.allSettled(pending) : undefined,
-    setBranch(key: string, folded: boolean) {
-      branches.value?.set(key, folded)
-      triggerRef(branches)
-    },
-    setColumn(key: string, folded: boolean) {
-      columns.value?.set(key, folded)
-      triggerRef(columns)
-    },
+    setBranch: (key: string, folded: boolean) => set(branches, key, folded),
+    setColumn: (key: string, folded: boolean) => set(columns, key, folded),
   }
 }
 

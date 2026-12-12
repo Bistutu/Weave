@@ -35,6 +35,7 @@ interface FitCamera {
 }
 
 export async function fitViewport(el: HTMLElement, camera: FitCamera, focused?: string) {
+  if (!el.clientWidth || !el.clientHeight) return
   const { scene, selected, editor, zoom, setZoom, reveal, readCamera, scrolled } = camera
   const diagram = scene.value
   const sameDiagram = () => scene.value.root.topic.key === diagram.root.topic.key && scene.value.layout === diagram.layout

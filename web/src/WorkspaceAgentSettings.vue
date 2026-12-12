@@ -6,7 +6,7 @@ import type { AgentAccess, AgentConfigFormat, AgentSetup } from './agentConnecti
 import { message, send } from './api'
 import { shortcutLabel } from './shortcuts'
 
-defineProps<{ t: (text: string) => string }>()
+const props = defineProps<{ t: (text: string, vars?: Record<string, string | number>) => string }>()
 type CopyKind = 'prompt' | 'config'
 
 const connection = shallowRef<AgentSetup>()
@@ -24,7 +24,7 @@ const detailId = useId()
 const detailToggle = ref<HTMLButtonElement>()
 const detailField = ref<HTMLTextAreaElement>()
 const config = computed(() => connection.value ? formatAgentConfig(connection.value, format.value) : '')
-const prompt = computed(() => connection.value ? formatAgentPrompt(connection.value) : '')
+const prompt = computed(() => connection.value ? formatAgentPrompt(connection.value, props.t) : '')
 
 function selectProject(event: Event) {
   const id = Number((event.target as HTMLSelectElement).value)
@@ -103,13 +103,13 @@ async function copy(kind: CopyKind) {
   if (!source?.enabled || saving.value || copying.value) return
   copying.value = true
   notice.value = ''
-  const label = kind === 'prompt' ? '接入提示词' : '配置'
+  const label = props.t(kind === 'prompt' ? '接入提示词' : '配置')
   const text = kind === 'prompt' ? prompt.value : config.value
   try {
     await navigator.clipboard.writeText(text)
     if (connection.value !== source) return
     if (detail.value === 'prompt') detail.value = undefined
-    notice.value = '已复制' + label
+    notice.value = props.t('已复制{label}', { label })
   } catch {
     if (connection.value !== source) return
     detail.value = kind
@@ -118,7 +118,7 @@ async function copy(kind: CopyKind) {
     if (connection.value !== source || !field) return
     field.focus()
     field.select()
-    notice.value = `已选中${label}，按 ${shortcutLabel('CmdOrCtrl', 'C')} 复制`
+    notice.value = props.t('已选中{label}，按 {shortcut} 复制', { label, shortcut: shortcutLabel('CmdOrCtrl', 'C') })
   } finally {
     copying.value = false
   }
@@ -171,12 +171,12 @@ async function copy(kind: CopyKind) {
       <div v-if="detail" :id="detailId" class="agent-details" @keydown.esc.prevent.stop="closeDetails">
         <div v-if="detail === 'config'" class="agent-config-toolbar">
           <p class="settings-note agent-config-help">
-            {{ format === 'codex' ? '仅添加到本机 Codex 的 config.toml。' : '仅添加到本机客户端的 MCP 配置。' }}
+            {{ t(format === 'codex' ? '仅添加到本机 Codex 的 config.toml。' : '仅添加到本机客户端的 MCP 配置。') }}
           </p>
           <button type="button" class="settings-data-button" :aria-disabled="copying || undefined"
             @click="copy('config')">{{ t('复制配置') }}</button>
         </div>
-        <textarea ref="detailField" class="agent-config" :aria-label="detail === 'prompt' ? '接入提示词' : 'MCP 配置'"
+        <textarea ref="detailField" class="agent-config" :aria-label="t(detail === 'prompt' ? '接入提示词' : 'MCP 配置')"
           :rows="detail === 'config' && format === 'codex' ? 7 : 9"
           :value="detail === 'prompt' ? prompt : config" readonly spellcheck="false"></textarea>
       </div>

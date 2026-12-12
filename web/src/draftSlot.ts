@@ -28,7 +28,7 @@ export function createDraftSlot<T>(
 ): DraftSlot<T> {
   let savedKey = prior?.key ?? key, savedRaw = prior?.raw, payload = prior && JSON.stringify(prior.draft), released = false
   const bookmark = (k: string) => { try { bookmarks?.setItem(scope, k) } catch {} }
-  if (prior) bookmark(prior.key)
+  if (prior) bookmark(savedKey)
   return {
     restored: prior?.draft,
     checkpoint(draft) {
@@ -47,31 +47,28 @@ export function createDraftSlot<T>(
       removeIfCurrent(bookmarks, scope, savedKey)
       savedRaw = undefined
     },
-    release() {
-      if (released) return
-      released = true
-      unlock?.()
-    },
+    release() { if (!released) { released = true; unlock?.() } },
   }
 }
 
-const browserStorage = (name: 'localStorage' | 'sessionStorage') => { try { return window[name] } catch { return undefined } }
+const browserStorage = (name: 'localStorage' | 'sessionStorage') => { try { return window[name] } catch {} }
 
 export function workspaceDraftStorage(): DraftStorageOptions {
-  const manager = navigator.locks
-  const claim: Claim | undefined = manager && (key => new Promise((resolve, reject) => {
-    void manager.request(key, { ifAvailable: true }, lock => lock ? new Promise<void>(r => resolve(r)) : resolve(undefined)).catch(reject)
-  }))
-  return { storage: browserStorage('localStorage'), bookmarks: browserStorage('sessionStorage'), claim }
+  const m = navigator.locks
+  return {
+    storage: browserStorage('localStorage'), bookmarks: browserStorage('sessionStorage'),
+    claim: m && (k => new Promise((res, rej) => {
+      void m.request(k, { ifAvailable: true }, l => l ? new Promise<void>(r => res(r)) : res(undefined)).catch(rej)
+    })),
+  }
 }
 
 export async function openFreshWorkspaceDraft<T>(scope: string, options = workspaceDraftStorage()): Promise<DraftSlot<T>> {
   const fresh = () => scope + '.' + (options.newId?.() ?? crypto.randomUUID())
+  let key = fresh(), unlock: Release | undefined
   if (options.storage && options.claim) {
-    try {
-      const key = fresh(), unlock = await options.claim(key)
-      if (unlock) return createDraftSlot(scope, key, options, undefined, unlock)
-    } catch {}
+    try { unlock = await options.claim(key) } catch {}
+    if (!unlock) key = fresh()
   }
-  return createDraftSlot(scope, fresh(), options)
+  return createDraftSlot(scope, key, options, undefined, unlock)
 }

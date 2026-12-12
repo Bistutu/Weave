@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { defaultPreferences, preferencesKey, readPreferences, storePreferences } from '../web/src/preferences.ts'
 import { launchWorkspace, recallWorkspace, rememberWorkspace, workspaceSessionKey } from '../web/src/workspaceSession.ts'
 import { isWorkspaceCommand, shortcutCommand } from '../web/src/workspaceCommands.ts'
-import { isSaveShortcut, shortcutLabel, shortcutName, shortcutText } from '../web/src/shortcuts.ts'
+import { isEditingTarget, isSaveShortcut, shortcutLabel, shortcutName, shortcutText } from '../web/src/shortcuts.ts'
 import { openNativeSettings } from '../web/src/desktopHost.ts'
 import { parseView, viewQuery } from '../web/src/model.ts'
 import { workspaceViews } from '../web/src/workspaceViews.ts'
@@ -193,4 +193,16 @@ test('uses the submit shortcut without consuming newlines, composition or repeat
   }
   assert.deepEqual(shortcutText(['CmdOrCtrl', 'Enter'], true), { label: '⌘ ↩', name: 'Command + Return' })
   assert.deepEqual(shortcutText(['CmdOrCtrl', 'Enter'], false), { label: 'Ctrl + Enter', name: 'Ctrl + Enter' })
+  const prevEl = globalThis.Element
+  class FakeElement {
+    hit: boolean
+    constructor(hit: boolean) { this.hit = hit }
+    closest() { return this.hit ? this : null }
+  }
+  globalThis.Element = FakeElement as unknown as typeof Element
+  try {
+    assert.equal(isEditingTarget(null), false)
+    assert.equal(isEditingTarget(new FakeElement(false) as unknown as EventTarget), false)
+    assert.equal(isEditingTarget(new FakeElement(true) as unknown as EventTarget), true)
+  } finally { globalThis.Element = prevEl }
 })

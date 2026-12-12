@@ -12,6 +12,7 @@ import type { Priority, Project, Status, Task, TaskImage, TaskIndex } from './mo
 import type { TaskDetails, TaskMarks } from './taskUndo'
 import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
 import { isSaveShortcut } from './shortcuts'
+import { t } from './locale'
 
 const TaskVersionDialog = defineAsyncComponent(() => import('./TaskVersionDialog.vue'))
 
@@ -273,17 +274,17 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 
 <template>
   <aside ref="panel" class="inspector" :data-state="currentState" :data-attachment-task="relationsOnly ? undefined : taskId"
-    :aria-label="relationsOnly ? '任务依赖关系' : '任务详情'" tabindex="-1"
+    :aria-label="t(relationsOnly ? '任务依赖关系' : '任务详情')" tabindex="-1"
     @beforepaste="pasteImages" @paste="pasteImages">
     <div class="inspector-bar">
-      <button v-if="previousTask" type="button" class="icon-button" aria-label="返回上一项任务"
-        :title="'返回 ' + previousTask.title" @click="follow(previousTask.id)"><Icon name="chevron" class="inspector-back-icon" :size="16" /></button>
+      <button v-if="previousTask" type="button" class="icon-button" :aria-label="t('返回上一项任务')"
+        :title="t('返回') + ' ' + previousTask.title" @click="follow(previousTask.id)"><Icon name="chevron" class="inspector-back-icon" :size="16" /></button>
       <h2 ref="heading" tabindex="-1" :title="task.title">{{ task.title }}</h2>
       <div class="inspector-actions">
         <button v-if="locateInMap || previousTask" type="button" class="icon-button"
-          :aria-label="locateInMap ? '在导图中定位' : '定位任务'" :title="locateInMap ? '在导图中定位' : '定位任务'"
+          :aria-label="t(locateInMap ? '在导图中定位' : '定位任务')" :title="t(locateInMap ? '在导图中定位' : '定位任务')"
           @click="emit('locate', taskId)"><Icon name="fit" :size="16" /></button>
-        <button ref="closeButton" type="button" class="icon-button" aria-label="关闭任务详情" title="关闭任务详情" @click="emit('close')"><Icon name="close" :size="17" /></button>
+        <button ref="closeButton" type="button" class="icon-button" :aria-label="t('关闭任务详情')" :title="t('关闭任务详情')" @click="emit('close')"><Icon name="close" :size="17" /></button>
       </div>
     </div>
     <div ref="scroll" class="inspector-scroll">
@@ -291,60 +292,60 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
         <div v-if="project || task.owner" class="inspector-meta">
           <span v-if="project" class="inline-project" :title="project.name"><i :data-color="project.color"></i>{{ project.name }}</span>
           <span v-if="project && task.owner" aria-hidden="true">·</span>
-          <span v-if="task.owner" :title="task.owner"><span class="sr-only">负责人 </span>{{ task.owner }}</span>
+          <span v-if="task.owner" :title="task.owner"><span class="sr-only">{{ t('负责人') }} </span>{{ task.owner }}</span>
         </div>
         <div v-if="relationsOnly" class="inspector-controls">
-          <span class="task-state" :data-state="currentState"><Icon :name="currentState" :size="15" />{{ statusLabels[currentState] }}</span>
-          <button type="button" class="text-button" @click="emit('details'); focusClose()">打开任务详情</button>
+          <span class="task-state" :data-state="currentState"><Icon :name="currentState" :size="15" />{{ t(statusLabels[currentState]) }}</span>
+          <button type="button" class="text-button" @click="emit('details'); focusClose()">{{ t('打开任务详情') }}</button>
         </div>
         <div v-else class="inspector-controls">
           <label class="status-select" :data-state="currentState"
-            :title="completionSource && '随「' + completionSource.title + '」完成'">
+            :title="completionSource && t('随「{title}」完成', { title: completionSource.title })">
             <Icon :name="currentState" :size="15" />
-            <select :value="currentState" aria-label="更新状态" :disabled="busy || !!completionSource"
-              :aria-description="completionSource && '随上级任务完成'" @change="changeStatus">
-              <option v-if="currentState === 'blocked'" disabled value="blocked">{{ statusLabels.blocked }}</option>
-              <option v-for="status in statuses" :key="status" :value="status">{{ statusLabels[status] }}</option>
+            <select :value="currentState" :aria-label="t('更新状态')" :disabled="busy || !!completionSource"
+              :aria-description="completionSource && t('随上级任务完成')" @change="changeStatus">
+              <option v-if="currentState === 'blocked'" disabled value="blocked">{{ t(statusLabels.blocked) }}</option>
+              <option v-for="status in statuses" :key="status" :value="status">{{ t(statusLabels[status]) }}</option>
             </select>
             <Icon name="down" :size="12" />
           </label>
           <div class="inspector-actions">
-            <button ref="historyButton" type="button" class="text-button" aria-label="版本历史"
-              :disabled="busy" @click="versionsOpen = true">历史</button>
-            <button type="button" class="text-button inspector-edit" aria-label="编辑任务"
+            <button ref="historyButton" type="button" class="text-button" :aria-label="t('版本历史')"
+              :disabled="busy" @click="versionsOpen = true">{{ t('历史') }}</button>
+            <button type="button" class="text-button inspector-edit" :aria-label="t('编辑任务')"
               :disabled="!canEdit" @click="info && emit('edit', info)">
-              <Icon name="edit" :size="15" />编辑
+              <Icon name="edit" :size="15" />{{ t('编辑') }}
             </button>
           </div>
         </div>
-        <p v-if="waiting" class="inspector-blocker">{{ waiting }} 项前置任务未完成</p>
+        <p v-if="waiting" class="inspector-blocker">{{ t('{count} 项前置任务未完成', { count: waiting }) }}</p>
         <div v-if="!relationsOnly" class="inspector-marks" @keydown="markerPickerKeydown">
           <div class="inspector-marks-bar">
             <label class="priority-select" :data-priority="task.priority || 'none'">
-              <select :value="task.priority ?? ''" aria-label="重要等级" :disabled="busy" @change="changePriority">
-                <option value="">无等级</option>
-                <option v-for="level in priorities" :key="level" :value="level">{{ priorityLabels[level] }}</option>
+              <select :value="task.priority ?? ''" :aria-label="t('重要等级')" :disabled="busy" @change="changePriority">
+                <option value="">{{ t('无等级') }}</option>
+                <option v-for="level in priorities" :key="level" :value="level">{{ t(priorityLabels[level]) }}</option>
               </select>
               <Icon name="down" :size="11" />
             </label>
-            <div class="inspector-markers" role="group" aria-label="表情标记">
+            <div class="inspector-markers" role="group" :aria-label="t('表情标记')">
               <button v-for="emoji in taskMarkers" :key="emoji" type="button" class="inspector-marker-chip"
-                :disabled="busy" :title="'点击移除 ' + emoji" @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
+                :disabled="busy" :title="t('点击移除') + ' ' + emoji" @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
               <button ref="markerAddButton" type="button" class="inspector-marker-add" :aria-expanded="markerPickerOpen"
-                :disabled="busy" aria-label="添加表情标记" title="添加表情标记"
+                :disabled="busy" :aria-label="t('添加表情标记')" :title="t('添加表情标记')"
                 @click="markerPickerOpen = !markerPickerOpen">
-                <Icon name="smile" :size="13" /><span>{{ taskMarkers.length ? '+' : '加表情' }}</span>
+                <Icon name="smile" :size="13" /><span>{{ taskMarkers.length ? '+' : t('加表情') }}</span>
               </button>
             </div>
           </div>
-          <div v-if="markerPickerOpen" class="inspector-marker-picker" role="group" aria-label="选择表情标记">
+          <div v-if="markerPickerOpen" class="inspector-marker-picker" role="group" :aria-label="t('选择表情标记')">
             <div class="inspector-quick-emojis">
               <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="inspector-emoji-btn"
                 :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
                 @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
             </div>
             <div v-for="group in markerGroups" :key="group.label" class="inspector-emoji-group">
-              <small>{{ group.label }}</small>
+              <small>{{ t(group.label) }}</small>
               <div class="inspector-emoji-grid">
                 <button v-for="emoji in group.items" :key="emoji" type="button" class="inspector-emoji-btn"
                   :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
@@ -352,37 +353,37 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               </div>
             </div>
             <form class="inspector-emoji-custom" @submit.prevent="addInspectorCustomMarker">
-              <input v-model="customMarker" type="text" maxlength="16" aria-label="自定义表情"
-                placeholder="自定义表情…" :disabled="busy">
+              <input v-model="customMarker" type="text" maxlength="16" :aria-label="t('自定义表情')"
+                :placeholder="t('自定义表情…')" :disabled="busy">
               <button type="submit" class="button quiet"
-                :disabled="busy || !normalizeMarker(customMarker) || (!markerSet.has(normalizeMarker(customMarker)) && atMarkerLimit)">添加</button>
+                :disabled="busy || !normalizeMarker(customMarker) || (!markerSet.has(normalizeMarker(customMarker)) && atMarkerLimit)">{{ t('添加') }}</button>
             </form>
           </div>
         </div>
         <div v-if="!relationsOnly && (info || failed)" class="inspector-notes">
-          <p v-if="failed" class="dim" role="status">{{ failed }} <button class="text-button" @click="reload++">重试</button></p>
+          <p v-if="failed" class="dim" role="status">{{ failed }} <button class="text-button" @click="reload++">{{ t('重试') }}</button></p>
           <div v-if="editingNotes" class="inspector-note-editor">
-            <textarea ref="noteInput" v-model="noteDraft" aria-label="快速编辑备注" rows="4" maxlength="4000"
-              placeholder="输入详细说明、清单或要点…" :disabled="savingNotes"
+            <textarea ref="noteInput" v-model="noteDraft" :aria-label="t('快速编辑备注')" rows="4" maxlength="4000"
+              :placeholder="t('输入详细说明、清单或要点…')" :disabled="savingNotes"
               @keydown="noteKeydown"></textarea>
             <div class="inspector-note-actions">
-              <button type="button" class="button primary" :disabled="savingNotes" @click="commitNotesEdit">保存备注</button>
-              <button type="button" class="button ghost" :disabled="savingNotes" @click="cancelNotesEdit">取消</button>
+              <button type="button" class="button primary" :disabled="savingNotes" @click="commitNotesEdit">{{ t('保存备注') }}</button>
+              <button type="button" class="button ghost" :disabled="savingNotes" @click="cancelNotesEdit">{{ t('取消') }}</button>
             </div>
           </div>
           <template v-else>
             <p v-if="info?.notes" ref="notesTrigger" tabindex="-1" class="task-notes" :class="{ editable: canEdit && !!saveDetails }"
-              :title="canEdit && saveDetails ? '点击编辑备注' : undefined"
+              :title="canEdit && saveDetails ? t('点击编辑备注') : undefined"
               @click="startNotesEdit">{{ info.notes }}</p>
             <button v-else-if="info && canEdit && saveDetails" ref="notesTrigger" type="button" class="text-button inspector-add-note"
-              @click="startNotesEdit"><Icon name="plus" :size="14" />添加备注</button>
+              @click="startNotesEdit"><Icon name="plus" :size="14" />{{ t('添加备注') }}</button>
           </template>
-          <a v-if="info?.link" class="task-link" :href="info.link" target="_blank" rel="noopener noreferrer"><Icon name="external" :size="15" />打开任务来源</a>
+          <a v-if="info?.link" class="task-link" :href="info.link" target="_blank" rel="noopener noreferrer"><Icon name="external" :size="15" />{{ t('打开任务来源') }}</a>
         </div>
         <TaskImages v-if="info && !relationsOnly" ref="images" :task-id="taskId" :images="info.images ?? noImages" :uploading="uploadingImages" :apply
           @changed="refreshImages" />
         <section v-for="list in relationLists" :key="list.label" class="inspector-section">
-          <h3>{{ list.label }}</h3>
+          <h3>{{ t(list.label) }}</h3>
           <div class="relations">
             <button v-for="relation in list.items" :key="relation.task.id" type="button" class="relation-item"
               :data-related-task="relation.task.id" @click="follow(relation.task.id)">
@@ -391,12 +392,12 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               </span>
               <span class="relation-text">{{ relation.task.title }}<small v-if="relation.location"
                 class="relation-project">{{ relation.location }}</small></span>
-              <span v-if="relationsOnly" class="relation-status">{{ statusLabels[relation.state] }}</span>
+              <span v-if="relationsOnly" class="relation-status">{{ t(statusLabels[relation.state]) }}</span>
               <Icon name="chevron" :size="14" />
             </button>
           </div>
         </section>
-        <p v-if="relationsOnly && !relationLists.length" class="dim">暂无依赖关系</p>
+        <p v-if="relationsOnly && !relationLists.length" class="dim">{{ t('暂无依赖关系') }}</p>
       </div>
     </div>
     <TaskVersionDialog v-if="versionsOpen" :key="taskId" :task :tasks="index.tasks" :projects @close="closeVersions" />
