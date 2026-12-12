@@ -469,6 +469,10 @@ test('reveals only the paths needed by the selection, editor and drag preview', 
   assert.deepEqual([...saved], ['p1', 't2', 't3', 'p2'])
   const filtered = filterOutline(graph, new Set([7]), 1)
   assert.equal(branchFoldsInView(filtered, saved, 't7'), saved)
+  const prevEmpty = new Set<string>()
+  assert.equal(branchFoldsInView(graph, new Set(), 't1', undefined, undefined, prevEmpty), prevEmpty)
+  const prevSaved = new Set(['p1', 't2', 't3', 'p2'])
+  assert.equal(branchFoldsInView(graph, saved, 'p1', undefined, undefined, prevSaved), prevSaved)
 })
 
 test('fold choices merge edits from another window and stay local if their write fails', () => {

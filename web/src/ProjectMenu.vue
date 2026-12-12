@@ -7,18 +7,31 @@ import { shortcutLabel, shortcutName } from './shortcuts'
 export type ProjectMenuAction = 'edit' | 'add' | 'up' | 'down' | 'remove'
 
 const props = defineProps<{
-  menu: { project: Project; e: MouseEvent }
+  menu: { project: Project; e: MouseEvent | KeyboardEvent }
   projects: readonly Project[]
 }>()
 const emit = defineEmits<{
   close: []
-  action: [action: ProjectMenuAction]
+  edit: [project: Project, remove?: boolean]
+  add: [projectId: number]
+  move: [projectId: number, down: boolean]
 }>()
 
+const triggerButton = () => (props.menu.e.target as Element | null)?.closest<HTMLElement>('button')
+
 function dismiss(restore = false) {
-  const trigger = restore ? (props.menu.e.target as Element | null)?.closest<HTMLElement>('button') : undefined
+  const trigger = restore ? triggerButton() : undefined
   emit('close')
   trigger?.focus({ preventScroll: true })
+}
+
+function run(action: ProjectMenuAction) {
+  const p = props.menu.project
+  if (action === 'up' || action === 'down') triggerButton()?.focus({ preventScroll: true })
+  emit('close')
+  if (action === 'add') emit('add', p.id)
+  else if (action === 'up' || action === 'down') emit('move', p.id, action === 'down')
+  else emit('edit', p, action === 'remove')
 }
 
 const index = computed(() => props.projects.findIndex(item => item.id === props.menu.project.id))
@@ -34,7 +47,14 @@ function placeMenu() {
   const height = menu.offsetHeight
   const vw = window.innerWidth
   const vh = window.innerHeight
-  const { clientX: x, clientY: y } = props.menu.e
+  let x = 0, y = 0
+  if ('clientX' in props.menu.e && (props.menu.e.clientX || props.menu.e.clientY)) {
+    x = props.menu.e.clientX
+    y = props.menu.e.clientY
+  } else {
+    const rect = triggerButton()?.getBoundingClientRect()
+    if (rect) { x = rect.right - 12; y = rect.bottom + 2 }
+  }
   const left = x + 2 + width <= vw - 8 ? x + 2 : x - width - 2
   const top = y + 2 + height <= vh - 8 ? y + 2 : y - height - 2
   menu.style.left = Math.max(8, Math.min(left, vw - width - 8)) + 'px'
@@ -43,7 +63,7 @@ function placeMenu() {
 }
 
 function chooseWithKey(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' || event.key === 'Tab') {
     event.preventDefault()
     event.stopPropagation()
     dismiss(true)
@@ -76,23 +96,23 @@ watch(() => props.menu, placeMenu, { flush: 'post' })
 <template>
   <div ref="panel" class="project-menu" role="menu" :aria-label="'项目操作 ' + menu.project.name"
     @keydown="chooseWithKey" @contextmenu.prevent>
-    <button type="button" role="menuitem" @click="emit('action', 'edit')">
+    <button type="button" role="menuitem" @click="run('edit')">
       <Icon name="edit" :size="15" /><span>编辑项目</span><kbd>F2</kbd>
     </button>
-    <button type="button" role="menuitem" @click="emit('action', 'add')">
+    <button type="button" role="menuitem" @click="run('add')">
       <Icon name="plus" :size="15" /><span>新建任务</span>
     </button>
     <template v-if="canUp || canDown">
       <div class="menu-rule" role="separator"></div>
-      <button v-if="canUp" type="button" role="menuitem" @click="emit('action', 'up')">
+      <button v-if="canUp" type="button" role="menuitem" @click="run('up')">
         <span>上移</span><kbd :title="shortcutName('Alt', '↑')">{{ shortcutLabel('Alt', '↑') }}</kbd>
       </button>
-      <button v-if="canDown" type="button" role="menuitem" @click="emit('action', 'down')">
+      <button v-if="canDown" type="button" role="menuitem" @click="run('down')">
         <span>下移</span><kbd :title="shortcutName('Alt', '↓')">{{ shortcutLabel('Alt', '↓') }}</kbd>
       </button>
     </template>
     <div class="menu-rule" role="separator"></div>
-    <button type="button" role="menuitem" class="danger-text" @click="emit('action', 'remove')">
+    <button type="button" role="menuitem" class="danger-text" @click="run('remove')">
       <Icon name="trash" :size="15" /><span>删除项目…</span>
     </button>
   </div>

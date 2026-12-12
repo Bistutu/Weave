@@ -70,7 +70,8 @@ const { snapshot, loading, refresh, receive, accept: applyWorkspaceChange, adopt
 let undoHistory: ReturnType<TaskWriteModule['createTaskUndoHistory']> | undefined
 let historyCutBeforeLoad = -1
 let replayHistory: { fn?: ReturnType<typeof createTaskHistoryReplay> } = {}
-const loadTaskWrites = () => import('./taskWrites')
+let taskWritesMod: TaskWriteModule | undefined
+const loadTaskWrites = async () => taskWritesMod ??= await import('./taskWrites')
 type TaskCommands = ReturnType<TaskWriteModule['createTaskCommands']>
 let taskCommands: TaskCommands | undefined
 const canvasPositions = createCanvasPositions(localStorage)
@@ -118,7 +119,7 @@ type ProjectEditorRequest = { type: 'project'; project?: Project; remove?: boole
 type TaskEditorRequest = { type: 'task'; task?: Task; status: Status; projectId?: number }
 type EditorState = ProjectEditorRequest | (TaskEditorRequest & { destination?: TaskDestination; draft: TaskDraftSlot })
 const editor = shallowRef<EditorState>()
-const projectMenu = shallowRef<{ project: Project; e: MouseEvent }>()
+const projectMenu = shallowRef<{ project: Project; e: MouseEvent | KeyboardEvent }>()
 let openingEditor = false
 let disposed = false
 let dialogFocus: HTMLElement | 'navigation' | 'selection' | undefined
@@ -208,14 +209,7 @@ const act = <A extends unknown[]>(pick: (m: Actions) => (ctx: AppActionHost, ...
   async (...args: A): Promise<void> => { await pick(await loadActions())(actionHost, ...args) }
 const navigateScope = act(m => m.runNavigateScope)
 const editProject = (project?: Project, remove = false) => { void openEditor({ type: 'project', project, remove }) }
-function runProjectMenu(action: 'edit' | 'add' | 'up' | 'down' | 'remove') {
-  const p = projectMenu.value?.project
-  projectMenu.value = undefined
-  if (!p) return
-  void (action === 'add' ? openEditor({ type: 'task', status: 'todo', projectId: p.id })
-    : action === 'up' || action === 'down' ? moveProject(p.id, undefined, action === 'down')
-    : editProject(p, action === 'remove'))
-}
+const openProjectMenu = (project: Project, e: MouseEvent | KeyboardEvent) => { projectMenu.value = { project, e } }
 function startProjectDrag(event: DragEvent, id: number) {
   if (!event.dataTransfer) return
   event.dataTransfer.effectAllowed = 'move'
@@ -281,9 +275,10 @@ function checkRoute(before?: Snapshot) {
 watch(snapshot, (_, before) => checkRoute(before), { flush: 'sync' })
 const resetFilters = act(m => m.runResetFilters)
 const clearMindFilters = () => navigate({ filter: 'all', priority: '', query: '', owner: '' }, true)
+const runSwitch = act(m => m.runSwitchView)
 async function switchView(view: MainWorkspaceView | 'leaves', terminalBranch?: number) {
   if (state.view === view) return closePopups()
-  if (view === 'leaves' || state.view === 'leaves') return act(m => m.runSwitchView)(view, terminalBranch)
+  if (view === 'leaves' || state.view === 'leaves') return runSwitch(view, terminalBranch)
   if (!await leaveCanvas()) return
   const dest = previousView(view)
   detailsOpen.value = searchOpen.value = false
@@ -291,8 +286,8 @@ async function switchView(view: MainWorkspaceView | 'leaves', terminalBranch?: n
   resumed.value = view === 'mind' && !!dest
   checkRoute(); closePopups()
 }
-const toggleTerminalView = () => { void switchView(state.view === 'leaves' ? 'mind' : 'leaves') }
-const reviewBranchTerminals = (id: number) => { void switchView('leaves', id) }
+const toggleTerminalView = () => { void runSwitch(state.view === 'leaves' ? 'mind' : 'leaves') }
+const reviewBranchTerminals = (id: number) => { void runSwitch('leaves', id) }
 const locateInDiagram = act(m => m.runLocateInDiagram)
 function pickMindTask(id: number | null) {
   if (!id) detailsOpen.value = false
@@ -380,7 +375,8 @@ function keyboard(event: KeyboardEvent) {
   }
   if ((key === '?' || key === 'F1') && mind.value && !editingTarget(event.target)) { event.preventDefault(); void openHelp() }
   else if (key === 'Escape') {
-    if (navOpen.value) closeNavigation()
+    if (projectMenu.value) projectMenu.value = undefined
+    else if (navOpen.value) closeNavigation()
     else if (optionsOpen.value) closeOptions(true)
     else if (searchHasFocus() || searchOpen.value) closeSearch()
     else if (showInspector.value) closeInspector()
@@ -488,7 +484,8 @@ function writeTopicGroups(moves: TopicMoveGroup[], id: number, replay?: HistoryS
 }
 async function changeStatus(task: Task, status: Status) {
   if (task.status === status || inheritsCompletion(task, index.value)) return
-  await (await loadTaskWrites()).runChangeStatus(() => writeTask(task, { kind: 'status', value: status }), async (route, focused) => {
+  const m = taskWritesMod ?? await loadTaskWrites()
+  await m.runChangeStatus(() => writeTask(task, { kind: 'status', value: status }), async (route, focused) => {
     await nextTick()
     if (!visible.value.some(item => item.id === task.id)) await finishStatusChange(task.id, route, focused)
     if (status === 'done') mind.value?.finishedTopic(task.id)
@@ -629,9 +626,9 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             <button class="icon-button" aria-label="新建项目" title="新建项目" :disabled="!snapshot" @click="editProject()"><Icon name="plus" :size="17" /></button>
           </div>
           <button v-for="p in projects" :key="p.id" class="nav-item project-item" type="button" draggable="true"
-            aria-keyshortcuts="F2 Alt+ArrowUp Alt+ArrowDown" :title="p.name + ' · 拖动排序，右键菜单'"
+            aria-keyshortcuts="F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown" :title="p.name + ' · 拖动排序，右键菜单'"
             :aria-current="project?.id === p.id ? 'page' : undefined" @click="navigateScope('all', p.id)"
-            @contextmenu.prevent="projectMenu = { project: p, e: $event }" @keydown.f2.stop.prevent="editProject(p)"
+            @contextmenu.prevent="openProjectMenu(p, $event)" @keydown.shift.f10.stop.prevent="openProjectMenu(p, $event)" @keydown.f2.stop.prevent="editProject(p)"
             @keydown.alt.up.exact.prevent="moveProject(p.id, undefined, false)"
             @keydown.alt.down.exact.prevent="moveProject(p.id, undefined, true)"
             @dragstart="startProjectDrag($event, p.id)" @dragover="projectDrop($event, p.id)"
@@ -765,6 +762,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
     <ProjectEditor v-else-if="editor?.type === 'project'" :project="editor.project" :start-deleting="editor.remove"
       :task-count="counts.projects.get(editor.project?.id ?? 0) ?? 0" :refresh :adopt-snapshot="adoptSnapshot"
       @saved="savedProject" @close="closeEditor" />
-    <ProjectMenu v-if="projectMenu" :menu="projectMenu" :projects @close="projectMenu = undefined" @action="runProjectMenu" />
+    <ProjectMenu v-if="projectMenu" :menu="projectMenu" :projects @close="projectMenu = undefined"
+      @edit="editProject" @add="projectId => openEditor({ type: 'task', status: 'todo', projectId })" @move="(id, down) => moveProject(id, undefined, down)" />
   </div>
 </template>

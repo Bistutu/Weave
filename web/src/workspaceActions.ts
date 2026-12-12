@@ -163,8 +163,7 @@ export async function runFinishStatusChange(ctx: AppActionHost, id: number, rout
   if (ctx.mind.value) {
     const navigation = await import('./taskResultNavigation.ts').catch(() => undefined)
     if (!follow()) return
-    if (navigation) ctx.mind.value?.focusNextResult(id, navigation.nextVisibleTask)
-    else ctx.focusWorkspace()
+    if (navigation) ctx.mind.value?.focusNextResult(id, navigation.nextVisibleTask); else ctx.focusWorkspace()
   } else {
     const next = ctx.visible.value.find(item => item.id > id) ?? ctx.visible.value.at(-1)
     if (next && ctx.state.view === 'board') await runFocusTaskResult(ctx, next.id, true)
@@ -255,7 +254,7 @@ export async function runReplayTaskChange(
 }
 
 export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView | 'leaves', terminalBranch?: number) {
-  if (ctx.state.view === view) { ctx.closeNavigation(); ctx.closeOptions(); return }
+  if (ctx.state.view === view) { ctx.closePopups(); return }
   if (!await ctx.leaveCanvas()) return
   if (view === 'leaves' && !ctx.hasTerminals()) {
     const canEnter = ctx.captureViewFocus()
@@ -280,8 +279,7 @@ export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView 
     ctx.navigate(ctx.reviewOrigin() ?? { view })
   }
   ctx.checkRoute()
-  ctx.closeOptions()
-  ctx.closeNavigation(!review)
+  ctx.closePopups()
   if (review) await nextTick(() => ctx.mind.value?.focusCanvas())
 }
 

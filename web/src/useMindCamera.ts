@@ -359,7 +359,7 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     }
     if (preview && dropTools) {
       const pointer = pointAt(preview.point.x, preview.point.y)
-      if (pointer) dropTools.paintDragPreview(ctx, data, controls.dragSource(), pointer, preview.drop, coordinates, preview.promote)
+      if (pointer) dropTools.paintDragPreview(ctx, data, controls.dragSource(), pointer, preview.drop, coordinates, preview.promote, theme() === 'dark')
     }
     markReady(el)
   }

@@ -467,6 +467,13 @@ export function adaptiveBranchDrop(
   return accepts(asChild) ? asChild : undefined
 }
 
+function maxBottom(nodes: readonly MindNode[], position: (node: MindNode) => Point, fallback: number) {
+  if (!nodes.length) return fallback
+  let bottom = -Infinity
+  for (const node of nodes) bottom = Math.max(bottom, position(node).y + node.height)
+  return bottom
+}
+
 export function rootPromoteZone(
   scene: MindScene,
   point: Point,
@@ -485,9 +492,7 @@ export function rootPromoteZone(
     const hPos = position(heading)
     const roots = col0.nodes.filter(node => node.topic.projectId === heading.topic.projectId)
     const top = hPos.y - 24
-    const bottom = roots.length
-      ? Math.max(...roots.map(node => position(node).y + node.height)) + 120
-      : hPos.y + 120
+    const bottom = maxBottom(roots, position, hPos.y) + 120
     const gap = Math.max(top - point.y, 0, point.y - bottom)
     if (gap <= 90 && gap < bestLaneGap) {
       bestLaneGap = gap
@@ -595,11 +600,30 @@ function traceBox(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
   ctx.closePath?.()
 }
 
-function drawRoundedSlot(ctx: CanvasRenderingContext2D, box: Box, accent: string, solid: boolean, progress = 1) {
+function dragPalette(dark: boolean) {
+  return dark
+    ? {
+      accent: '#7aa2e3', muted: '#5d7294',
+      slotSolid: 'rgba(122, 162, 227, 0.18)', slotSoft: 'rgba(122, 162, 227, 0.1)',
+      badgeBg: 'rgba(29, 34, 45, 0.94)', badgeReadyBg: '#1f395e',
+      badgeStroke: '#6d95d4', badgeReadyStroke: '#7aa2e3',
+      badgeInk: '#e6ebf2', badgeReadyInk: '#93b6ec',
+    }
+    : {
+      accent: '#4e69b3', muted: '#778ba8',
+      slotSolid: 'rgba(78, 105, 179, 0.12)', slotSoft: 'rgba(78, 105, 179, 0.07)',
+      badgeBg: 'rgba(255, 255, 255, 0.94)', badgeReadyBg: '#e8effa',
+      badgeStroke: '#7796c9', badgeReadyStroke: '#324e78',
+      badgeInk: '#232a2e', badgeReadyInk: '#283f62',
+    }
+}
+
+function drawRoundedSlot(ctx: CanvasRenderingContext2D, box: Box, accent: string, solid: boolean, progress = 1, dark = false) {
+  const palette = dragPalette(dark)
   const radius = Math.min(8, box.height / 2)
   ctx.save()
   ctx.strokeStyle = accent
-  ctx.fillStyle = solid ? 'rgba(78, 105, 179, 0.12)' : 'rgba(78, 105, 179, 0.07)'
+  ctx.fillStyle = solid ? palette.slotSolid : palette.slotSoft
   ctx.lineWidth = solid ? 1.8 : 1.4
   ctx.setLineDash(solid ? [] : [5, 4])
   traceBox(ctx, box.x, box.y, box.width, box.height, radius)
@@ -614,7 +638,8 @@ function drawRoundedSlot(ctx: CanvasRenderingContext2D, box: Box, accent: string
   ctx.restore()
 }
 
-function drawDragBadge(ctx: CanvasRenderingContext2D, pointer: Point, title: string, promote?: DragPromoteState) {
+function drawDragBadge(ctx: CanvasRenderingContext2D, pointer: Point, title: string, promote?: DragPromoteState, dark = false) {
+  const palette = dragPalette(dark)
   const hint = promote ? (promote.ready ? ' · 松手独立为主主题' : ' · 按住独立为主主题') : ''
   const label = (title.length > 16 ? title.slice(0, 15) + '…' : title) + hint
   ctx.save()
@@ -623,13 +648,13 @@ function drawDragBadge(ctx: CanvasRenderingContext2D, pointer: Point, title: str
   const boxW = Math.min(240, textWidth + 18)
   const boxH = 26
   const x = pointer.x + 12, y = pointer.y + 12
-  ctx.fillStyle = promote?.ready ? '#e8effa' : 'rgba(255, 255, 255, 0.94)'
-  ctx.strokeStyle = promote?.ready ? '#324e78' : '#7796c9'
+  ctx.fillStyle = promote?.ready ? palette.badgeReadyBg : palette.badgeBg
+  ctx.strokeStyle = promote?.ready ? palette.badgeReadyStroke : palette.badgeStroke
   ctx.lineWidth = 1.2
   traceBox(ctx, x, y, boxW, boxH, 7)
   ctx.fill()
   ctx.stroke()
-  ctx.fillStyle = promote?.ready ? '#283f62' : '#232a2e'
+  ctx.fillStyle = promote?.ready ? palette.badgeReadyInk : palette.badgeInk
   ctx.textBaseline = 'middle'
   if (typeof ctx.fillText === 'function') ctx.fillText(label, x + 9, y + boxH / 2, boxW - 18)
   ctx.restore()
@@ -643,20 +668,22 @@ export function paintDragPreview(
   drop: BranchDrop | undefined,
   position: (node: MindNode) => Point,
   promote?: DragPromoteState,
+  dark = false,
 ) {
   const source = sourceKey && scene.nodes.get(sourceKey)
   if (!source) return
+  const palette = dragPalette(dark)
   if (promote) {
-    const accent = promote.ready ? '#4e69b3' : '#778ba8'
-    drawRoundedSlot(ctx, promote.slot, accent, promote.ready, promote.progress)
-    if (!promote.ready) drawDragPreview(ctx, { ...source, ...position(source) }, pointer, false)
-    drawDragBadge(ctx, pointer, source.topic.title, promote)
+    const accent = promote.ready ? palette.accent : palette.muted
+    drawRoundedSlot(ctx, promote.slot, accent, promote.ready, promote.progress, dark)
+    if (!promote.ready) drawDragPreview(ctx, { ...source, ...position(source) }, pointer, false, dark)
+    drawDragBadge(ctx, pointer, source.topic.title, promote, dark)
     return
   }
   const target = drop && scene.nodes.get(drop.key)
   if (target && drop) {
     const tPos = position(target)
-    const accent = '#4e69b3'
+    const accent = palette.accent
     ctx.save()
     ctx.strokeStyle = ctx.fillStyle = accent
     ctx.lineWidth = 1.7
@@ -665,11 +692,9 @@ export function paintDragPreview(
       const children = target.children
         .map(key => scene.nodes.get(key))
         .filter((child): child is MindNode => Boolean(child))
-      const slotY = children.length
-        ? Math.max(...children.map(child => position(child).y + child.height)) + 12
-        : tPos.y
+      const slotY = children.length ? maxBottom(children, position, tPos.y) + 12 : tPos.y
       const slot: Box = { x: slotX, y: slotY, width: source.width, height: Math.min(source.height, 60) }
-      drawRoundedSlot(ctx, slot, accent, false)
+      drawRoundedSlot(ctx, slot, accent, false, 1, dark)
       strokeAdaptiveCurve(ctx, { x: tPos.x + target.width + 2, y: tPos.y + target.height / 2 },
         { x: slot.x - 2, y: slot.y + slot.height / 2 }, true)
     } else if (drop.intent === 'before' || drop.intent === 'after') {
@@ -693,21 +718,22 @@ export function paintDragPreview(
       ctx.arc(pointer.x, pointer.y, 3.5, 0, 2 * Math.PI)
       ctx.fill()
     } else {
-      drawDragPreview(ctx, { ...source, ...position(source) }, pointer, true)
+      drawDragPreview(ctx, { ...source, ...position(source) }, pointer, true, dark)
     }
     ctx.restore()
     return
   }
-  drawDragPreview(ctx, { ...source, ...position(source) }, pointer, Boolean(drop))
+  drawDragPreview(ctx, { ...source, ...position(source) }, pointer, Boolean(drop), dark)
 }
 
-function drawDragPreview(ctx: CanvasRenderingContext2D, source: Box, pointer: Point, accepted: boolean) {
+function drawDragPreview(ctx: CanvasRenderingContext2D, source: Box, pointer: Point, accepted: boolean, dark = false) {
+  const palette = dragPalette(dark)
   const direction = pointer.x >= source.x + source.width / 2 ? 1 : -1
   const x = source.x + (direction === 1 ? source.width + 3 : -3)
   const y = source.y + source.height / 2
   const curve = Math.max(14, Math.min(92, Math.abs(pointer.x - x) / 2))
   ctx.save()
-  ctx.strokeStyle = ctx.fillStyle = accepted ? '#4e69b3' : '#778ba8'
+  ctx.strokeStyle = ctx.fillStyle = accepted ? palette.accent : palette.muted
   ctx.lineWidth = 1.6
   ctx.setLineDash([4, 5])
   ctx.beginPath()

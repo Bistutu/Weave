@@ -85,12 +85,15 @@ onMounted(placeMenu)
 watch(choosingStatus, placeMenu, { flush: 'post' })
 
 function chooseWithArrow(event: KeyboardEvent) {
-  if (!choosingStatus.value || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
   const choices = Array.from(panel.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
-  const at = choices.findIndex(choice => choice === event.target)
-  if (at < 0) return
+  if (!choices.length) return
   event.preventDefault()
-  choices[(at + choices.length + (event.key === 'ArrowDown' ? 1 : -1)) % choices.length].focus({ preventScroll: true })
+  const at = choices.findIndex(choice => choice === event.target)
+  const next = event.key === 'Home' ? 0
+    : event.key === 'End' ? choices.length - 1
+    : (at < 0 ? 0 : (at + choices.length + (event.key === 'ArrowDown' ? 1 : -1)) % choices.length)
+  choices[next].focus({ preventScroll: true })
 }
 </script>
 

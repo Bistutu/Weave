@@ -4,7 +4,8 @@ import type { FoldStorage } from './foldChoices.ts'
 
 export function branchFoldsInView(graph: Outline, saved: ReadonlySet<string>, selected: string, editing?: string,
   preview?: ReadonlySet<string>, previous?: ReadonlySet<string>): ReadonlySet<string> {
-  if (!saved.size || graph.filtered) return saved
+  if (!saved.size) return previous?.size === 0 ? previous : saved
+  if (graph.filtered) return saved
   let remaining: Set<string> | undefined
   function reveal(key: string) {
     if (saved.has(key)) (remaining ??= new Set(saved)).delete(key)
@@ -17,9 +18,10 @@ export function branchFoldsInView(graph: Outline, saved: ReadonlySet<string>, se
     }
   }
   if (preview) for (const key of preview) reveal(key)
-  // Reusing the set keeps keyboard navigation inside an open branch from rebuilding the layout.
-  if (remaining && previous?.size === remaining.size && [...remaining].every(key => previous.has(key))) return previous
-  return remaining ?? saved
+  // Reusing an equivalent set keeps navigation, reloads, and lazy fold initialization from rebuilding the layout.
+  const next = remaining ?? saved
+  if (previous?.size === next.size && [...next].every(key => previous.has(key))) return previous
+  return next
 }
 
 export function createBranchFolds(storage: FoldStorage, key: string) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  adaptiveBranchDrop, beginCardResize, cardBranchDrop, createDragPan, createMindDragController, createPromoteTracker, dragCardAt,
+  adaptiveBranchDrop, beginCardResize, cardBranchDrop, createDragPan, createMindDragController, createMindDragFromRefs, createPromoteTracker, dragCardAt,
   hideNativeDragImage, paintDragPreview, resolveBranchPlacement, resolveDragMove,
   rootPromoteZone, startCardResize, visibleBranchDrop,
 } from '../web/src/canvasDrop.ts'
@@ -246,6 +246,39 @@ test('supports adaptive dragging, root promote hold, card resize, and rich drag 
   assert.ok(ops.includes('roundRect'))
   assert.ok(ops.some(op => op.includes('松手独立为主主题')))
 
+  // Dark theme drag previews apply dark-mode palette colors across promote, child, before/after, and free paths.
+  const darkFills: string[] = []
+  const darkStrokes: string[] = []
+  const darkCtx = {
+    strokeStyle: '', fillStyle: '', lineWidth: 0, globalAlpha: 1, font: '', textBaseline: '',
+    save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    roundRect() {}, fillRect() {}, bezierCurveTo() {}, arc() {},
+    stroke() { darkStrokes.push(String(this.strokeStyle)) },
+    fill() { darkFills.push(String(this.fillStyle)) },
+    measureText: (s: string) => ({ width: s.length * 7 }),
+    fillText() {},
+  } as unknown as CanvasRenderingContext2D
+  paintDragPreview(darkCtx, scene, 't5', { x: 20, y: 80 }, undefined, coords, { ...zBefore!, progress: 0.4, ready: false }, true)
+  paintDragPreview(darkCtx, scene, 't5', { x: 20, y: 80 }, zBefore!.drop, coords, { ...zBefore!, progress: 1, ready: true }, true)
+  paintDragPreview(darkCtx, scene, 't5', { x: 300, y: 100 }, { key: 't1', intent: 'child' }, coords, undefined, true)
+  paintDragPreview(darkCtx, scene, 't5', { x: 300, y: 120 }, { key: 't4', intent: 'before' }, coords, undefined, true)
+  paintDragPreview(darkCtx, scene, 't5', { x: 100, y: 40 }, undefined, coords, undefined, true)
+  assert.ok(darkStrokes.includes('#7aa2e3'))
+  assert.ok(darkFills.includes('#1f395e'))
+  assert.ok(darkFills.includes('rgba(29, 34, 45, 0.94)'))
+
+  // Large sibling/root lists compute bottom bounds without Math.max(...spread) stack overflow.
+  const manyTasks = Array.from({ length: 1200 }, (_, i) => ({
+    id: i + 1, projectId: 1, parentId: 0, position: (i + 1) * 10, title: `根${i + 1}`,
+    status: 'todo' as const, owner: '', version: 1, dependsOn: [],
+  }))
+  const bigScene = layoutOutline(outline([project], manyTasks), new Set())
+  const bigCol0 = bigScene.columns[0]
+  const bigLast = bigScene.nodes.get('t1200')!
+  const bigZone = rootPromoteZone(bigScene, { x: bigCol0.left - 8, y: bigLast.y + bigLast.height + 20 }, new Set(['t1']), coords, () => true)
+  assert.equal(bigZone?.drop.key, 't1200')
+  assert.equal(bigZone?.drop.intent, 'after')
+
   // hideNativeDragImage creates a 1x1 canvas and swallows synthetic errors.
   const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document')
   Object.defineProperty(globalThis, 'document', { value: { createElement: () => ({ width: 0, height: 0 }) }, configurable: true })
@@ -424,4 +457,34 @@ test('createMindDragController orchestrates dragover, folded auto-expand, leave,
   assert.equal(moves.length, 2)
   assert.equal(schedules >= 0, true)
   ctrl.dispose()
+
+  // createMindDragFromRefs wires Vue-style refs cleanly into createMindDragController.
+  const draggedRef = { value: { source: 't2', branches: [t2], keys: new Set(['t2']) } as typeof dragged }
+  const dropRef = { value: undefined as typeof drop }
+  const pointRef = { value: undefined as typeof dragPoint }
+  const promoteRef = { value: undefined as typeof promote }
+  const openedRef = { value: undefined as Set<string> | undefined }
+  const refCtrl = createMindDragFromRefs(
+    { value: scene }, { value: graph }, { value: view as unknown as HTMLElement },
+    { value: [...scene.nodes.values()] }, { value: new Map([['t1', 1]]) }, { value: new Map() }, { value: 1 },
+    { pointAt: (x, y) => ({ x, y }), coordinates: n => ({ x: n.x, y: n.y }), movingLinks: l => l, schedule: () => { schedules++ } },
+    draggedRef, dropRef, pointRef, promoteRef, openedRef,
+    async (task, target, branches) => { moves.push({ task: task.id, target, count: branches.length }) },
+  )
+  refCtrl.handle({
+    type: 'dragover', clientX: nT1.x + nT1.width * 0.7, clientY: nT1.y + nT1.height / 2,
+    target: card, dataTransfer: { dropEffect: 'none' }, preventDefault() {},
+  } as unknown as DragEvent)
+  assert.deepEqual(dropRef.value, { key: 't1', intent: 'child' })
+  timers.at(-1)?.()
+  assert.ok(openedRef.value?.has('t1'))
+  refCtrl.handle({
+    type: 'drop', clientX: nT1.x + nT1.width * 0.7, clientY: nT1.y + nT1.height / 2,
+    target: card, dataTransfer: { dropEffect: 'none' }, preventDefault() {},
+  } as unknown as DragEvent)
+  await Promise.resolve()
+  assert.equal(draggedRef.value, undefined)
+  assert.equal(openedRef.value, undefined)
+  assert.equal(promoteRef.value, undefined)
+  refCtrl.dispose()
 })

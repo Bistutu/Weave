@@ -169,6 +169,15 @@ watch(() => [props.layout, base.value.root, Boolean(props.results)] as const, ([
     camera.restorePosition(filteredDiagram.position)
   }
 })
+function firstResultNode() {
+  for (const n of scene.value.nodes.values()) if (n.width && n.topic.task && !n.topic.context) return n
+}
+watch(() => props.results, results => {
+  const n = results?.length && !props.selected && frame.value.width ? firstResultNode() : undefined
+  if (n && (n.x < viewportX.value || n.x + n.width > viewportX.value + viewportWidth.value ||
+    n.y < viewportY.value || n.y + n.height > viewportY.value + frame.value.height / zoom.value))
+    requestAnimationFrame(() => { if (props.results === results && !props.selected && scene.value.nodes.has(n.topic.key)) void camera.reveal(n.topic.key) })
+}, { flush: 'post' })
 const showColumns = computed(() => props.showLevels && !reviewing.value && viewportY.value <= 70 &&
   (props.layout !== 'mind' || scene.value.columns.length >= 2))
 const columns = computed(() => {
@@ -299,9 +308,10 @@ watch([diagramKey, () => !!props.results], ([scope, filtered], [previousScope, w
   void resumeInline()
 })
 
+const eventAnchor = (t: Element | Event) => t instanceof Element ? t : t.currentTarget as Element | null
 async function openActions(key: string, target: Element | Event, statusOnly = false) {
-  const anchor = target instanceof Element ? target : target.currentTarget as Element
-  if (busy.value || inline.value) return
+  const anchor = eventAnchor(target)
+  if (!anchor || busy.value || inline.value) return
   invalidateInlineOpening()
   if (menuAnchor.value?.statusOnly === statusOnly && key === active.value) { closeActions(); return }
   const select = key !== active.value || selectedKeys.value && !selectedKeys.value.has(key)
@@ -317,10 +327,11 @@ async function openActions(key: string, target: Element | Event, statusOnly = fa
   } catch (e) { if (request === menuRequest) error.value = message(e) }
 }
 async function openMarks(key: string, target: Element | Event) {
-  if (busy.value || inline.value) return
+  const anchor = eventAnchor(target)
+  if (!anchor || busy.value || inline.value) return
   const mod = await import('./TaskMarkPopover.vue')
   markContent.value ??= mod.default
-  await mod.openMarkPopover(key, target, motionCtx, markAnchor, () => ++menuRequest, () => menuRequest, invalidateInlineOpening, closeActions)
+  await mod.openMarkPopover(key, anchor, motionCtx, markAnchor, () => ++menuRequest, () => menuRequest, invalidateInlineOpening, closeActions)
 }
 const locked = computed(() => busy.value || props.changing)
 function markTask(task: Task, marks: TaskMarks) {
@@ -508,7 +519,7 @@ function acceptKey(event: KeyboardEvent) {
         if (next) choose(next, true, Boolean(selectedKeys.value))
       }
     })
-  } else if (pressed === 'd' && plain && task) run(() => toggleDone(task))
+  } else if (letter === 'd' && unmodified && task) run(() => toggleDone(task))
   else if (letter === 'e' && unmodified && task && item) run(() => { void openMarks(key, item) })
   else if (unmodified && task && pressed >= '0' && pressed <= '4') run(() => {
     const p: Priority = pressed === '0' ? '' : priorities[+pressed - 1]
@@ -709,11 +720,7 @@ defineExpose({
   helpOpen: help, openHelp: () => { help.value = true }, closeHelp,
   focusCanvas: focusViewport,
   fit, showZoom,
-  firstResult: () => {
-    for (const node of scene.value.nodes.values()) {
-      if (node.width && node.topic.task && !node.topic.context) return node.topic.task.id
-    }
-  },
+  firstResult: () => firstResultNode()?.topic.task?.id,
   zoomBy, zoomTo, overviewOpen, toggleOverview, finishedTopic,
 })
 </script>

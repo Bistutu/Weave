@@ -11,6 +11,7 @@ import { diagramDestination, taskLocation } from './taskLocation'
 import type { Priority, Project, Status, Task, TaskImage, TaskIndex } from './model'
 import type { TaskDetails, TaskMarks } from './taskUndo'
 import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
+import { isSaveShortcut } from './shortcuts'
 
 const TaskVersionDialog = defineAsyncComponent(() => import('./TaskVersionDialog.vue'))
 
@@ -69,6 +70,8 @@ const noteDraft = ref('')
 const noteInput = ref<HTMLTextAreaElement>()
 const savingNotes = ref(false)
 const markerPickerOpen = ref(false)
+const markerAddButton = ref<HTMLButtonElement>()
+const notesTrigger = ref<HTMLElement>()
 const customMarker = ref('')
 const taskMarkers = computed(() => task.value.markers ?? [])
 const markerSet = computed(() => new Set(taskMarkers.value))
@@ -97,6 +100,28 @@ function addInspectorCustomMarker() {
   emit('marks', task.value, { markers: next })
 }
 
+function closeMarkerPicker() {
+  markerPickerOpen.value = false
+  void nextTick(() => markerAddButton.value?.focus({ preventScroll: true }))
+}
+
+function markerPickerKeydown(event: KeyboardEvent) {
+  if (!markerPickerOpen.value || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeMarkerPicker()
+}
+
+function restoreNotesFocus() {
+  void nextTick(() => (notesTrigger.value ?? heading.value)?.focus({ preventScroll: true }))
+}
+
+function noteKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelNotesEdit() }
+  else if (isSaveShortcut(event)) { event.preventDefault(); void commitNotesEdit() }
+}
+
 function startNotesEdit() {
   if (!info.value || !canEdit.value || !props.saveDetails) return
   noteDraft.value = info.value.notes ?? ''
@@ -113,6 +138,7 @@ async function commitNotesEdit() {
   const next = noteDraft.value.trim()
   if (!current || !props.saveDetails || next === (current.notes ?? '').trim()) {
     editingNotes.value = false
+    restoreNotesFocus()
     return
   }
   savingNotes.value = true
@@ -123,6 +149,7 @@ async function commitNotesEdit() {
       notes: next, link: current.link ?? '', dependsOn: current.dependsOn,
     })
     editingNotes.value = false
+    restoreNotesFocus()
   } finally {
     savingNotes.value = false
   }
@@ -130,6 +157,7 @@ async function commitNotesEdit() {
 
 function cancelNotesEdit() {
   editingNotes.value = false
+  restoreNotesFocus()
 }
 
 function closeVersions() {
@@ -290,7 +318,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           </div>
         </div>
         <p v-if="waiting" class="inspector-blocker">{{ waiting }} 项前置任务未完成</p>
-        <div v-if="!relationsOnly" class="inspector-marks">
+        <div v-if="!relationsOnly" class="inspector-marks" @keydown="markerPickerKeydown">
           <div class="inspector-marks-bar">
             <label class="priority-select" :data-priority="task.priority || 'none'">
               <select :value="task.priority ?? ''" aria-label="重要等级" :disabled="busy" @change="changePriority">
@@ -302,7 +330,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
             <div class="inspector-markers" role="group" aria-label="表情标记">
               <button v-for="emoji in taskMarkers" :key="emoji" type="button" class="inspector-marker-chip"
                 :disabled="busy" :title="'点击移除 ' + emoji" @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
-              <button type="button" class="inspector-marker-add" :aria-expanded="markerPickerOpen"
+              <button ref="markerAddButton" type="button" class="inspector-marker-add" :aria-expanded="markerPickerOpen"
                 :disabled="busy" aria-label="添加表情标记" title="添加表情标记"
                 @click="markerPickerOpen = !markerPickerOpen">
                 <Icon name="smile" :size="13" /><span>{{ taskMarkers.length ? '+' : '加表情' }}</span>
@@ -336,19 +364,17 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           <div v-if="editingNotes" class="inspector-note-editor">
             <textarea ref="noteInput" v-model="noteDraft" aria-label="快速编辑备注" rows="4" maxlength="4000"
               placeholder="输入详细说明、清单或要点…" :disabled="savingNotes"
-              @keydown.esc.stop.prevent="cancelNotesEdit"
-              @keydown.meta.enter.prevent="commitNotesEdit"
-              @keydown.ctrl.enter.prevent="commitNotesEdit"></textarea>
+              @keydown="noteKeydown"></textarea>
             <div class="inspector-note-actions">
               <button type="button" class="button primary" :disabled="savingNotes" @click="commitNotesEdit">保存备注</button>
               <button type="button" class="button ghost" :disabled="savingNotes" @click="cancelNotesEdit">取消</button>
             </div>
           </div>
           <template v-else>
-            <p v-if="info?.notes" class="task-notes" :class="{ editable: canEdit && !!saveDetails }"
+            <p v-if="info?.notes" ref="notesTrigger" tabindex="-1" class="task-notes" :class="{ editable: canEdit && !!saveDetails }"
               :title="canEdit && saveDetails ? '点击编辑备注' : undefined"
               @click="startNotesEdit">{{ info.notes }}</p>
-            <button v-else-if="info && canEdit && saveDetails" type="button" class="text-button inspector-add-note"
+            <button v-else-if="info && canEdit && saveDetails" ref="notesTrigger" type="button" class="text-button inspector-add-note"
               @click="startNotesEdit"><Icon name="plus" :size="14" />添加备注</button>
           </template>
           <a v-if="info?.link" class="task-link" :href="info.link" target="_blank" rel="noopener noreferrer"><Icon name="external" :size="15" />打开任务来源</a>
