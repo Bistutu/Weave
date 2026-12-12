@@ -1,0 +1,182 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import EditorDialog from './EditorDialog.vue'
+import Icon from './Icon.vue'
+import type { Placement, Task } from './model'
+import { findMoveTargets, moveTargetPath } from './moveTargets'
+import { topicKey } from './outline'
+import { placement } from './topicPlacement'
+import type { Outline, Topic } from './outline'
+
+const props = defineProps<{ roots: Task[]; graph: Outline; busy: boolean; error: string }>()
+const emit = defineEmits<{ move: [target: Placement]; close: [] }>()
+const pageSize = 24
+const search = ref('')
+const page = ref(0)
+const input = ref<HTMLInputElement>()
+const list = ref<HTMLElement>()
+const submit = ref<HTMLButtonElement>()
+const cursor = ref('')
+type Row = { topic: Topic; path: ReturnType<typeof moveTargetPath>; idLabel?: string }
+const picked = shallowRef<Row>()
+const excluded = computed(() => new Set(props.roots.map(task => topicKey(task.id))))
+const results = computed(() => findMoveTargets(props.graph, excluded.value, search.value))
+const pages = computed(() => Math.max(1, Math.ceil(results.value.length / pageSize)))
+const offset = computed(() => Math.min(page.value, pages.value - 1) * pageSize)
+const duplicateTitles = computed(() => {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const { title } of results.value) {
+    if (seen.has(title)) duplicates.add(title)
+    else seen.add(title)
+  }
+  return duplicates
+})
+const rows = computed<Row[]>(() => results.value.slice(offset.value, offset.value + pageSize).map(topic => ({
+  topic, path: moveTargetPath(props.graph, topic),
+  idLabel: topic.task && duplicateTitles.value.has(topic.title) ? '#' + topic.task.id : undefined,
+})))
+const chosen = computed(() => {
+  const value = picked.value
+  return value && rows.value.find(row => row.topic.key === value.topic.key &&
+    row.topic.title === value.topic.title && row.path.key === value.path.key && row.path.full === value.path.full)
+})
+const tabStop = computed(() => rows.value.some(row => row.topic.key === cursor.value) ? cursor.value : rows.value[0]?.topic.key)
+
+function resetChoice() {
+  picked.value = undefined
+  cursor.value = ''
+  if (list.value) list.value.scrollTop = 0
+}
+watch(search, () => { page.value = 0; resetChoice() }, { flush: 'sync' })
+watch(pages, count => { page.value = Math.min(page.value, count - 1) })
+watch(chosen, (value, previous) => {
+  if (value || !previous) return
+  picked.value = undefined
+  if (document.activeElement === submit.value) input.value?.focus()
+})
+
+function focusRow(index: number) {
+  list.value?.querySelectorAll<HTMLButtonElement>('button')[index]?.focus()
+}
+function changePage(step: number) {
+  page.value = Math.max(0, Math.min(pages.value - 1, page.value + step))
+  resetChoice()
+  void nextTick(() => focusRow(0))
+}
+function pick(row: Row) {
+  picked.value = row
+  void nextTick(() => submit.value?.focus())
+}
+function keys(event: KeyboardEvent) {
+  if (props.busy || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return
+  const searching = event.target === input.value
+  if (searching && event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('close')
+    return
+  }
+  if (searching && event.key === 'Enter') {
+    event.preventDefault()
+    if (rows.value.length) pick(rows.value[0])
+    return
+  }
+  if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || !rows.value.length) return
+  event.preventDefault()
+  const forward = event.key === 'ArrowDown'
+  if (searching) {
+    focusRow(forward ? 0 : rows.value.length - 1)
+  } else {
+    const position = rows.value.findIndex(row => row.topic.key === cursor.value) + (forward ? 1 : -1)
+    if (position < 0) input.value?.focus()
+    else focusRow(Math.min(position, rows.value.length - 1))
+  }
+}
+function confirm() {
+  if (props.busy || !chosen.value) return
+  const target = placement(props.graph, chosen.value.topic.key, 'child')
+  if (target) emit('move', target)
+}
+</script>
+
+<template>
+  <EditorDialog :title="roots.length > 1 ? '移动 ' + roots.length + ' 个分支' : '移动主题'"
+    :busy @close="emit('close')" @submit="confirm">
+    <label class="field"><span>搜索目标</span>
+      <input ref="input" v-model="search" autofocus type="search" maxlength="140" :readonly="busy"
+        placeholder="项目、分支或 #编号" @keydown="keys">
+    </label>
+    <div v-if="error" class="form-error move-error" role="alert">{{ error }}</div>
+    <div v-if="rows.length" ref="list" class="move-targets" role="group" aria-label="移动目标" @keydown="keys">
+      <button v-for="row in rows" :key="row.topic.key" type="button" :disabled="busy" :title="row.path.full || undefined"
+        :data-color="row.topic.project?.color"
+        :aria-label="row.topic.title" :aria-description="[row.path.full, row.idLabel].filter(Boolean).join(' · ') || undefined"
+        :aria-pressed="chosen?.topic.key === row.topic.key" :tabindex="tabStop === row.topic.key ? 0 : -1"
+        @focus="cursor = row.topic.key" @click="pick(row)">
+        <Icon :name="row.topic.task ? 'branch' : 'project'" :size="16" />
+        <span class="move-target-text"><strong>{{ row.topic.title }}</strong><small v-if="row.path.label">{{ row.path.label }}</small></span>
+        <small v-if="row.idLabel" class="move-target-id">{{ row.idLabel }}</small>
+      </button>
+    </div>
+    <div v-if="pages > 1" class="move-pages" aria-label="移动目标分页">
+      <button type="button" class="icon-button" aria-label="上一页目标" :disabled="busy || page === 0" @click="changePage(-1)">
+        <Icon name="back" :size="15" />
+      </button>
+      <span aria-live="polite">{{ offset + 1 }}–{{ offset + rows.length }} / {{ results.length }}</span>
+      <button type="button" class="icon-button" aria-label="下一页目标" :disabled="busy || page >= pages - 1" @click="changePage(1)">
+        <Icon name="chevron" :size="15" />
+      </button>
+    </div>
+    <p v-if="!rows.length" class="dim move-empty">未找到可用的目标。</p>
+    <template #submit><button ref="submit" class="button primary" type="submit" :disabled="busy || !chosen">
+      {{ chosen && !chosen.topic.task ? '移至项目顶层' : '移动为子主题' }}
+    </button></template>
+  </EditorDialog>
+</template>
+
+<style>
+.move-targets {
+  display: grid;
+  gap: 2px;
+  max-height: min(250px, 40dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  margin-top: 8px;
+  padding: 2px;
+}
+.move-targets button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
+  text-align: left;
+  transition: background-color var(--status-time) ease;
+}
+.move-targets button > svg { flex: none; color: var(--project-ink, var(--ui-muted)); }
+.move-targets button:hover:not(:disabled) { background: var(--ui-hover); }
+.move-targets button[aria-pressed="true"] { background: var(--ui-selection); color: var(--ui-brand); }
+.move-target-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.move-target-text :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.move-target-text strong { font-size: 13px; font-weight: 600; }
+.move-target-text small, .move-target-id { color: var(--ui-muted); font-size: 11px; }
+.move-target-id { flex: none; font-variant-numeric: tabular-nums; }
+.move-pages {
+  display: flex;
+  justify-content: end;
+  align-items: center;
+  gap: 5px;
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.move-pages .icon-button { width: 28px; height: 28px; }
+.move-empty { margin: 12px 0 0; }
+.move-error { margin-top: 8px; }
+</style>

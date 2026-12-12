@@ -1,0 +1,93 @@
+package workspace
+
+import (
+	"context"
+	"database/sql"
+)
+
+const trashPageSize = 25
+
+type TrashedBranch struct {
+	ID        int64  `json:"id"`
+	Version   int    `json:"version"`
+	Title     string `json:"title"`
+	Project   string `json:"project"`
+	TaskCount int    `json:"taskCount"`
+	RemovedOn int64  `json:"removedOn"`
+	Revision  int64  `json:"revision"`
+}
+
+type TrashPage struct {
+	Branches   []TrashedBranch `json:"branches"`
+	Projects   []TrashedBranch `json:"projects,omitempty"`
+	NextBefore int64           `json:"nextBefore,omitempty"`
+}
+
+func (s *Store) Trash(ctx context.Context, before int64) (TrashPage, error) {
+	page := TrashPage{Branches: []TrashedBranch{}}
+	rows, err := s.db.QueryContext(ctx, `WITH entries AS (
+		SELECT d.id, d.version, d.title, COALESCE(p.name, ''),
+			(SELECT count(*) FROM task_deletions AS m WHERE m.creation_id = '' AND m.deleted_at = d.deleted_at),
+			d.removed_on, d.deleted_at, 0 AS is_project
+		FROM task_deletions AS d LEFT JOIN projects AS p ON p.id = d.project_id
+		WHERE d.creation_id = '' AND NOT EXISTS (
+			SELECT 1 FROM task_deletions AS parent WHERE parent.id = d.parent_id AND parent.deleted_at = d.deleted_at
+		) AND NOT EXISTS (
+			SELECT 1 FROM project_deletions AS archived WHERE archived.id = d.project_id AND archived.deleted_at = d.deleted_at
+		)
+		UNION ALL
+		SELECT id, version, name, '', task_count, removed_on, deleted_at, 1 FROM project_deletions
+	) SELECT * FROM entries WHERE (? = 0 OR deleted_at < ?) ORDER BY deleted_at DESC LIMIT ?`, before, before, trashPageSize+1)
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	var last int64
+	for rows.Next() {
+		if len(page.Branches)+len(page.Projects) == trashPageSize {
+			page.NextBefore = last
+			break
+		}
+		var item TrashedBranch
+		var project bool
+		if err := rows.Scan(&item.ID, &item.Version, &item.Title, &item.Project, &item.TaskCount, &item.RemovedOn, &item.Revision, &project); err != nil {
+			return page, err
+		}
+		last = item.Revision
+		if project {
+			page.Projects = append(page.Projects, item)
+		} else {
+			page.Branches = append(page.Branches, item)
+		}
+	}
+	return page, rows.Err()
+}
+
+// Moving a deleted branch to the inbox keeps its internal structure and any live
+// prerequisites. Unavailable prerequisites cannot be attached to the new tasks.
+func relocateTrashToInbox(ctx context.Context, tx *sql.Tx, id int64, change *Change) error {
+	project, created, err := inboxProject(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if created {
+		change.Projects = []Project{project}
+	}
+	position, _, siblings, err := reservePositions(ctx, tx, project.ID, 0, Placement{}, 1)
+	if err != nil {
+		return err
+	}
+	change.includeTaskPositions(siblings)
+	if _, err := tx.ExecContext(ctx, archivedDeletionBranch+` UPDATE task_deletions SET project_id = ?
+		WHERE id IN (SELECT id FROM branch)`, id, project.ID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, archivedDeletionBranch+` DELETE FROM deleted_dependencies AS e
+		WHERE e.task_id IN (SELECT id FROM branch) AND e.prerequisite_id NOT IN (SELECT id FROM branch)
+		AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.id = e.prerequisite_id)`, id); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE task_deletions SET parent_id = NULL, position = ?, before_id = 0, after_id = 0
+		WHERE id = ?`, position, id)
+	return err
+}

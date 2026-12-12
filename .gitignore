@@ -1,0 +1,15 @@
+/node_modules/
+/web/dist/
+/web/.parallel-frontend-*/
+/.parallel
+/test-results/
+/playwright-report/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+/verification/
+/site/dist/downloads/
+__pycache__/
+.DS_Store

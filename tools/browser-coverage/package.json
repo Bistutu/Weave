@@ -1,0 +1,6 @@
+{
+  "name": "parallel-browser-coverage",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": { "monocart-coverage-reports": "3.2.1" }
+}

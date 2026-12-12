@@ -1,0 +1,354 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"parallel/internal/workspace"
+)
+
+type Handler struct {
+	http.Handler
+	backups       *backupFiles
+	stopRevisions context.CancelFunc
+}
+
+// StopRevisionStreams releases long-lived listeners while the server drains active requests.
+func (h *Handler) StopRevisionStreams() { h.stopRevisions() }
+
+func (h *Handler) Close() {
+	h.StopRevisionStreams()
+	h.backups.close()
+}
+
+func New(store *workspace.Store, assets fs.FS, host string, connection AgentConnection, session UISession) *Handler {
+	revisions, stopRevisions := context.WithCancel(context.Background())
+	api := &routes{store: store, updates: workspaceUpdates{changed: make(chan struct{}), stopped: revisions.Done()}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, struct {
+			OK bool `json:"ok"`
+		}{true})
+	})
+	mux.HandleFunc("GET /api/agent/v1/projects", api.requireAgent(false, api.agentProjects))
+	mux.HandleFunc("GET /api/agent/v1/tasks", api.requireAgent(false, api.agentTasks))
+	mux.HandleFunc("GET /api/agent/v1/tasks/{id}", api.requireAgent(false, withID(api.agentTask)))
+	mux.HandleFunc("PATCH /api/agent/v1/tasks/{id}", api.requireAgent(true, withID(api.agentPatchTask)))
+	mux.HandleFunc("POST /api/agent/v1/plans", api.requireAgent(true, api.agentCreatePlan))
+	mux.HandleFunc("GET /api/agent/v1/revisions", session.resource(api.updates.stream))
+	mux.HandleFunc("GET /api/export", session.resource(api.export))
+	mux.HandleFunc("GET /api/backup/{token}", session.resource(api.downloadBackup))
+	mux.HandleFunc("GET /api/tasks/{id}/images/{image}", session.resource(withID(api.taskImage)))
+
+	app := http.NewServeMux()
+	app.HandleFunc("GET /api/workspace", api.workspace)
+	app.HandleFunc("GET /api/agent/v1/connection", api.agentConnection(connection))
+	app.HandleFunc("PUT /api/agent/v1/access", api.setAgentAccess)
+	app.HandleFunc("POST /api/plans", api.createPlan)
+	app.HandleFunc("POST /api/backup", api.prepareBackup)
+	app.HandleFunc("POST /api/backup/import", api.importBackup)
+	app.HandleFunc("POST /api/backup/import/{id}", api.importBackup)
+	app.HandleFunc("GET /api/backup/import/{id}", api.backupImportReceipt)
+	app.HandleFunc("POST /api/projects", save(0, api.project))
+	app.HandleFunc("PUT /api/projects/{id}", withID(api.project))
+	app.HandleFunc("DELETE /api/projects/{id}", withID(api.deleteProject))
+	app.HandleFunc("PATCH /api/projects/order", api.reorderProjects)
+	app.HandleFunc("POST /api/projects/{id}/trash", withID(api.archiveProject))
+	app.HandleFunc("GET /api/tasks/{id}", withID(api.task))
+	app.HandleFunc("GET /api/tasks/{id}/versions", withID(api.taskVersions))
+	app.HandleFunc("POST /api/tasks/{id}/versions/{version}/restore", withID(api.restoreTaskVersion))
+	app.HandleFunc("GET /api/trash", api.trash)
+	app.HandleFunc("POST /api/trash/projects/{id}/restore", withID(api.restoreTrashedProject))
+	app.HandleFunc("POST /api/trash/{id}/restore", withID(api.restoreTrash))
+	app.HandleFunc("POST /api/tasks/{id}/images", withID(api.addTaskImage))
+	app.HandleFunc("PATCH /api/tasks/{id}/images", withID(api.replayTaskImages))
+	app.HandleFunc("DELETE /api/tasks/{id}/images/{image}", withID(api.deleteTaskImage))
+	app.HandleFunc("POST /api/tasks", api.createTasks)
+	app.HandleFunc("DELETE /api/task-creations/{id}", api.undoTaskCreation)
+	app.HandleFunc("POST /api/task-creations/{id}/restore", api.redoTaskCreation)
+	app.HandleFunc("GET /api/task-writes/{id}", api.taskWriteReceipt)
+	app.HandleFunc("PUT /api/tasks/{id}", withID(api.editTask))
+	app.HandleFunc("PATCH /api/tasks/{id}/status", withID(api.status))
+	app.HandleFunc("PATCH /api/tasks/{id}/marks", withID(api.marks))
+	app.HandleFunc("PATCH /api/tasks/{id}/title", withID(api.title))
+	app.HandleFunc("PATCH /api/tasks/{id}/placement", withID(api.placement))
+	app.HandleFunc("PATCH /api/tasks/placement", api.groupPlacement)
+	app.HandleFunc("DELETE /api/tasks/{id}", withID(api.deleteTask))
+	app.HandleFunc("POST /api/tasks/{id}/restore", withID(api.restoreTask))
+	mux.Handle("/api/", session.require(app))
+	static := http.FileServerFS(assets)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" && r.URL.Query().Get("window") == "settings" {
+			r = r.Clone(r.Context())
+			r.URL.Path = "/settings.html"
+		}
+		static.ServeHTTP(w, r)
+	})
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers := w.Header()
+		headers.Set("X-Content-Type-Options", "nosniff")
+		headers.Set("Referrer-Policy", "no-referrer")
+		headers.Set("Content-Security-Policy",
+			"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; "+
+				"connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		if r.Host != host {
+			writeError(w, http.StatusForbidden, "请使用应用启动时显示的本机地址。")
+			return
+		}
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/"):
+			headers.Set("Cache-Control", "no-store")
+			headers.Set("Cross-Origin-Resource-Policy", "same-origin")
+		case strings.HasPrefix(r.URL.Path, "/assets/"):
+			headers.Set("Cache-Control", "public, max-age=31536000, immutable")
+		default:
+			headers.Set("Cache-Control", "no-cache")
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != "http://"+host {
+			writeError(w, http.StatusForbidden, "只有工作台页面可以修改本地数据。")
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+	return &Handler{Handler: handler, backups: &api.backups, stopRevisions: stopRevisions}
+}
+
+type routes struct {
+	store           *workspace.Store
+	backups         backupFiles
+	updates         workspaceUpdates
+	agentGrant      agentAuthorization
+	cachedWorkspace atomic.Pointer[workspaceReply]
+}
+
+type recordHandler func(http.ResponseWriter, *http.Request, int64)
+
+func save(id int64, handler recordHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { handler(w, r, id) }
+}
+
+func withID(handler recordHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			writeError(w, http.StatusNotFound, workspace.ErrNotFound.Error())
+			return
+		}
+		handler(w, r, id)
+	}
+}
+
+func decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "请提交 JSON 数据。")
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512*1024))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "提交的数据过大。")
+			return false
+		}
+		writeError(w, http.StatusBadRequest, "提交的数据格式不正确。")
+		return false
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "请一次提交一份 JSON 数据。")
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Printf("send response: %v", err)
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, struct {
+		Error string `json:"error"`
+	}{message})
+}
+
+func result(w http.ResponseWriter, status int, value any, err error) {
+	var invalid workspace.InvalidInput
+	switch {
+	case err == nil:
+		writeJSON(w, status, value)
+	case errors.As(err, &invalid):
+		writeError(w, http.StatusUnprocessableEntity, invalid.Error())
+	case errors.Is(err, workspace.ErrCreationConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "creation_conflict"})
+	case errors.Is(err, workspace.ErrBackupImportConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "backup_import_conflict"})
+	case errors.Is(err, workspace.ErrConflict), errors.Is(err, workspace.ErrTaskWriteConflict):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, workspace.ErrNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	default:
+		log.Printf("workspace operation: %v", err)
+		writeError(w, http.StatusInternalServerError, "本地数据读写失败，请重试。")
+	}
+}
+
+func (a *routes) export(w http.ResponseWriter, r *http.Request) {
+	data, err := a.store.Snapshot(r.Context(), true)
+	if err == nil {
+		w.Header().Set("Content-Disposition", `attachment; filename="weave-`+time.Now().Format("2006-01-02")+`.json"`)
+	}
+	result(w, http.StatusOK, data, err)
+}
+
+func (a *routes) project(w http.ResponseWriter, r *http.Request, id int64) {
+	var input workspace.ProjectInput
+	if decode(w, r, &input) {
+		change, err := a.store.SaveProject(r.Context(), id, input)
+		status := http.StatusOK
+		if id == 0 {
+			status = http.StatusCreated
+		}
+		result(w, status, change, err)
+	}
+}
+
+type deletion struct {
+	Version int `json:"version"`
+}
+
+func (a *routes) deleteProject(w http.ResponseWriter, r *http.Request, id int64) {
+	var input deletion
+	if decode(w, r, &input) {
+		change, err := a.store.DeleteProject(r.Context(), id, input.Version)
+		if err == nil {
+			a.agentGrant.revokeProject(id)
+		}
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) task(w http.ResponseWriter, r *http.Request, id int64) {
+	task, err := a.store.Task(r.Context(), id)
+	result(w, http.StatusOK, task, err)
+}
+
+func (a *routes) createTasks(w http.ResponseWriter, r *http.Request) {
+	var input workspace.TaskBatch
+	if decode(w, r, &input) {
+		change, err := a.store.CreateTasks(r.Context(), input)
+		status := http.StatusCreated
+		if change.Replayed {
+			status = http.StatusOK
+		}
+		result(w, status, change, err)
+	}
+}
+
+type creationHistory struct {
+	Tasks []workspace.TopicVersion `json:"tasks"`
+}
+
+func (a *routes) undoTaskCreation(w http.ResponseWriter, r *http.Request) {
+	var input creationHistory
+	if decode(w, r, &input) {
+		change, err := a.store.UndoTaskCreation(r.Context(), r.PathValue("id"), input.Tasks)
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) redoTaskCreation(w http.ResponseWriter, r *http.Request) {
+	var input creationHistory
+	if decode(w, r, &input) {
+		change, err := a.store.RedoTaskCreation(r.Context(), r.PathValue("id"), input.Tasks)
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) editTask(w http.ResponseWriter, r *http.Request, id int64) {
+	var input workspace.TaskEdit
+	if decode(w, r, &input) {
+		change, err := a.store.EditTask(r.Context(), id, input)
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) taskWriteReceipt(w http.ResponseWriter, r *http.Request) {
+	change, found, err := a.store.TaskWriteReceipt(r.Context(), r.PathValue("id"))
+	if err == nil && !found {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	result(w, http.StatusOK, change, err)
+}
+
+func (a *routes) status(w http.ResponseWriter, r *http.Request, id int64) {
+	var input workspace.StatusEdit
+	if decode(w, r, &input) {
+		change, err := a.store.SetStatus(r.Context(), id, input)
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) marks(w http.ResponseWriter, r *http.Request, id int64) {
+	var input workspace.MarksEdit
+	if decode(w, r, &input) {
+		change, err := a.store.SetMarks(r.Context(), id, input)
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) deleteTask(w http.ResponseWriter, r *http.Request, id int64) {
+	var input workspace.TaskArchiveRequest
+	if decode(w, r, &input) {
+		change, err := a.store.DeleteTask(r.Context(), id, input)
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) restoreTask(w http.ResponseWriter, r *http.Request, id int64) {
+	var input workspace.TaskArchiveRequest
+	if decode(w, r, &input) {
+		change, err := a.store.RestoreTask(r.Context(), id, input)
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) title(w http.ResponseWriter, r *http.Request, id int64) {
+	var input workspace.TitleEdit
+	if decode(w, r, &input) {
+		change, err := a.store.RenameTopic(r.Context(), id, input)
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) placement(w http.ResponseWriter, r *http.Request, id int64) {
+	var input workspace.TopicMove
+	if decode(w, r, &input) {
+		change, err := a.store.MoveTopic(r.Context(), id, input)
+		result(w, http.StatusOK, change, err)
+	}
+}
+
+func (a *routes) groupPlacement(w http.ResponseWriter, r *http.Request) {
+	var input workspace.TopicGroupEdit
+	if decode(w, r, &input) {
+		change, err := a.store.MoveTopicGroups(r.Context(), input)
+		result(w, http.StatusOK, change, err)
+	}
+}

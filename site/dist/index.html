@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#324e78">
+  <title>Weave · 把手头的事连成一张图</title>
+  <meta name="description" content="用 Weave 整理日常待办、旅行、搬家和工作项目。在同一张导图里理清步骤、进度与资料。">
+  <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/ui-tokens.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="canvas-demo.js" defer></script>
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="measure top-inner">
+      <a class="wordmark" href="#" aria-label="Weave 首页">
+        <img width="35" height="35" src="assets/brand.svg" alt="">
+        <strong>Weave</strong>
+      </a>
+      <nav aria-label="网站导航">
+        <a href="#preview">体验</a><a href="#product">功能</a><a class="nav-download" href="#download">下载</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="measure hero-inner">
+        <div class="hero-copy">
+          <h1 id="hero-title">把手头的事<span>连成一张图</span></h1>
+          <p>用分支安排旅行、搬家、学习或工作项目。每件事的进度、备注和图片，都留在对应的卡片里。</p>
+          <div class="hero-actions">
+            <a class="primary" href="#download">下载桌面版</a>
+            <a class="secondary" href="#preview">试试画布</a>
+          </div>
+        </div>
+        <section id="preview" class="workspace-preview" aria-label="可操作的任务画布演示" tabindex="-1">
+          <div class="preview-bar">
+            <div class="preview-name">
+              <img src="assets/brand.svg" alt="" width="24" height="24">
+              <span>Weave<span class="preview-compact-title"> · 周末出游</span></span>
+            </div>
+            <div class="preview-progress">
+              <span data-progress-label>1 / 4 完成</span>
+              <progress max="4" value="1" aria-label="示例任务进度"></progress>
+            </div>
+          </div>
+          <div class="preview-body">
+            <div class="demo-graph">
+              <canvas class="demo-links" aria-hidden="true"></canvas>
+              <div class="demo-root"><i aria-hidden="true"></i>周末出游</div>
+              <div class="demo-branch" data-demo-branch="itinerary" style="--lane:1">
+                <span>行程安排</span>
+              </div>
+              <div class="demo-list" data-demo-list="itinerary" style="--lane:1" role="group" aria-label="行程安排分支">
+                <button class="demo-task" type="button" data-demo-task="route" data-state="doing"
+                  data-note="周六走湖边步道，周日留半天看展，晚上返程。">
+                  <span class="demo-state">进行中</span><strong>规划两天路线</strong>
+                </button>
+                <button class="demo-task" type="button" data-demo-task="meeting" data-state="review"
+                  data-note="暂定周六早上八点半在车站碰面，等大家确认。">
+                  <span class="demo-state">待确认</span><strong>确认集合时间</strong>
+                </button>
+              </div>
+              <div class="demo-branch" data-demo-branch="departure" style="--lane:2">
+                <span>出发准备</span>
+              </div>
+              <div class="demo-list" data-demo-list="departure" style="--lane:2" role="group" aria-label="出发准备分支">
+                <button class="demo-task" type="button" data-demo-task="stay" data-state="done"
+                  data-note="已确认入住时间，订单和地址留在这张卡片里。">
+                  <span class="demo-state">已完成</span><strong>订好住宿</strong>
+                </button>
+                <button class="demo-task" type="button" data-demo-task="packing" data-state="todo"
+                  data-note="带上充电线、雨具和洗漱用品，出门前核对一次。">
+                  <span class="demo-state">待开始</span><strong>整理随身用品</strong>
+                </button>
+              </div>
+            </div>
+            <aside class="demo-detail" aria-label="演示任务详情" hidden>
+              <div class="demo-detail-head"><span>任务详情</span><button type="button" data-demo-close aria-label="关闭演示详情">×</button></div>
+              <h2 data-demo-title></h2>
+              <p data-demo-note></p>
+              <label>所属分支
+                <select data-demo-destination>
+                  <option value="itinerary">行程安排</option>
+                  <option value="departure">出发准备</option>
+                </select>
+              </label>
+              <button class="demo-complete" type="button" data-demo-complete>标记完成</button>
+            </aside>
+          </div>
+          <div class="preview-footer">
+            <span data-demo-message role="status"><span class="demo-pointer-hint">拖动卡片到另一条分支，或点击卡片查看详情</span><span class="demo-touch-hint">横向拖卡片换分支，轻点查看详情</span></span>
+            <button type="button" data-demo-undo hidden>撤销</button>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section id="product" class="measure product" aria-labelledby="product-title">
+      <div class="section-heading">
+        <h2 id="product-title">顺着分支看细节</h2>
+        <div class="product-tabs" role="tablist" aria-label="产品功能">
+          <button id="feature-map-tab" role="tab" aria-selected="true" aria-controls="feature-map" type="button">任务画布</button>
+          <button id="feature-status-tab" role="tab" aria-selected="false" aria-controls="feature-status" tabindex="-1" type="button">任务进度</button>
+          <button id="feature-review-tab" role="tab" aria-selected="false" aria-controls="feature-review" tabindex="-1" type="button">图片附件</button>
+          <button id="feature-settings-tab" role="tab" aria-selected="false" aria-controls="feature-settings" tabindex="-1" type="button">独立设置</button>
+        </div>
+      </div>
+      <div id="feature-map" class="feature" role="tabpanel" aria-labelledby="feature-map-tab">
+        <div class="feature-words"><h3>关系和细节放在一起</h3><p>拖到卡片中央建立子主题，拖到边缘插到同一级。在画布旁展开备注与原图。</p></div>
+        <a class="feature-image" href="assets/details.png" target="_blank" rel="noopener" aria-label="查看任务画布原图">
+          <img src="assets/details.png" width="1536" height="942" alt="Weave 的任务画布与右侧详情" loading="lazy">
+        </a>
+      </div>
+      <div id="feature-status" class="feature" role="tabpanel" aria-labelledby="feature-status-tab" hidden>
+        <div class="feature-words"><h3>看见每个任务的进度</h3><p>在依赖图里看哪一步要先做，在看板里跟进每件事的状态。</p></div>
+        <a class="feature-image" href="assets/status.png" target="_blank" rel="noopener" aria-label="查看任务进度原图">
+          <img src="assets/status.png" width="1536" height="942" alt="Weave 按状态排列任务的看板" loading="lazy">
+        </a>
+      </div>
+      <div id="feature-review" class="feature" role="tabpanel" aria-labelledby="feature-review-tab" hidden>
+        <div class="feature-words"><h3>把图片留在任务里</h3><p>路线图、收据和验收截图都可以随任务保存。用左右键翻阅，也可以下载当前原图。</p></div>
+        <a class="feature-image" href="assets/image-review-desktop.png" target="_blank" rel="noopener" aria-label="查看桌面图片预览原图">
+          <picture>
+            <source media="(max-width: 440px)" srcset="assets/image-review-narrow.png" width="341" height="586">
+            <img src="assets/image-review-desktop.png" width="860" height="712" alt="Weave 的多图预览，底部可翻页和下载原图" loading="lazy">
+          </picture>
+        </a>
+      </div>
+      <div id="feature-settings" class="feature" role="tabpanel" aria-labelledby="feature-settings-tab" hidden>
+        <div class="feature-words"><h3>让画布适合你的习惯</h3><p>固定侧栏，调整卡片与动效。从设置里保存工作区备份，保留任务和原图。</p></div>
+        <a class="feature-image" href="assets/settings.png" target="_blank" rel="noopener" aria-label="查看独立设置原图">
+          <img src="assets/settings.png" width="1408" height="968" alt="Weave 的双栏设置窗口" loading="lazy">
+        </a>
+      </div>
+    </section>
+    <section id="download" class="download-section" aria-labelledby="download-title">
+      <div class="measure downloads">
+        <h2 id="download-title">下载 Weave</h2>
+        <!-- release-downloads:start -->
+        <div class="platforms">
+          <p class="release-build">安装包暂未上架。</p>
+        </div>
+        <!-- release-downloads:end -->
+      </div>
+    </section>
+  </main>
+  <footer class="measure footer"><span>Weave</span><div class="footer-actions"><button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深色主题" title="切换深浅主题">深色</button><a href="#hero-title">返回顶部</a></div></footer>
+</body>
+</html>

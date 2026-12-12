@@ -1,0 +1,82 @@
+:root {
+  font-family: var(--ui-font);
+  color: var(--ui-ink);
+  background: var(--ui-paper);
+  font-synthesis: none;
+  font-size: 14px;
+  text-rendering: optimizeLegibility;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; }
+button, a, select { -webkit-tap-highlight-color: transparent; }
+button { color: inherit; cursor: pointer; }
+button:disabled { opacity: .52; cursor: default; }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3, p, dl, dd { margin: 0; }
+svg { display: block; flex: none; }
+:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+[hidden] { display: none !important; }
+input::placeholder, textarea::placeholder { color: var(--ui-muted); }
+kbd {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-control);
+  padding: 2px 5px;
+  border-radius: var(--ui-radius-xs);
+  font: 10px system-ui, sans-serif;
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 35px;
+  padding: 0 13px;
+  border-radius: var(--ui-radius-control);
+  border: 0;
+  font-weight: 620;
+  font-size: 13px;
+  white-space: nowrap;
+  transition: color var(--status-time) ease, background-color var(--status-time) ease;
+}
+.primary { background: var(--ui-brand); color: var(--ui-on-brand); }
+.primary:hover:not(:disabled) { background: var(--ui-brand-strong); }
+.quiet { background: var(--ui-control); color: var(--ui-brand); }
+.quiet:hover:not(:disabled), .ghost:hover:not(:disabled) { background: var(--ui-hover); }
+.ghost { background: transparent; color: var(--ui-muted); }
+.danger-text { color: var(--ui-danger); }
+.danger { background: var(--ui-danger); color: var(--ui-on-brand); }
+.danger:hover:not(:disabled) { background: var(--ui-danger-hover); }
+.icon-button {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  border: 0;
+  padding: 0;
+  color: var(--ui-muted);
+  background: transparent;
+  border-radius: var(--ui-radius-control);
+}
+.icon-button:hover:not(:disabled) { background: var(--ui-hover); }
+.text-button {
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  color: var(--ui-brand);
+  font-size: 12px;
+  font-weight: 610;
+}
+.text-button:hover:not(:disabled) { text-decoration: underline; }
+.dim { color: var(--ui-muted); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.form-error { display: grid; justify-items: start; gap: 4px; margin-bottom: 10px; border-radius: var(--ui-radius-control); padding: 8px 10px; background: var(--ui-danger-tint); color: var(--ui-danger); font-size: 12px; }
+.form-error-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+[data-state="todo"] { --state-color: var(--ui-todo); --state-tint: var(--ui-tint-todo); }
+[data-state="doing"] { --state-color: var(--ui-doing); --state-tint: var(--ui-tint-doing); --card-surface: var(--ui-card-doing); }
+[data-state="waiting"] { --state-color: var(--ui-waiting); --state-tint: var(--ui-tint-waiting); --card-surface: var(--ui-card-waiting); }
+[data-state="review"] { --state-color: var(--ui-review); --state-tint: var(--ui-tint-review); --card-surface: var(--ui-card-review); }
+[data-state="done"] { --state-color: var(--ui-done); --state-tint: var(--ui-tint-done); --card-surface: var(--ui-card-done); }
+[data-state="blocked"] { --state-color: var(--ui-blocked); --state-tint: var(--ui-tint-blocked); --card-surface: var(--ui-card-blocked); }

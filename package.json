@@ -1,0 +1,28 @@
+{
+  "name": "parallel-workspace",
+  "version": "0.7.9",
+  "macosBuildVersion": "39",
+  "license": "MIT",
+  "repository": "https://github.com/Bistutu/weave",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "^22.12.0 || >=24.0.0" },
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && node tools/build-frontend.mjs",
+    "test:unit": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test-concurrency=1 --test tests/*.test.ts",
+    "test:coverage": "node --disable-warning=ExperimentalWarning --experimental-strip-types --experimental-test-coverage --test-coverage-include='web/src/*.ts' --test-concurrency=1 --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "test:experience": "playwright test experience.spec.ts canvas.spec.ts settings-motion.spec.ts task-actions.spec.ts task-images.spec.ts mind.spec.ts terminal-tasks.spec.ts creation-undo.spec.ts workspace-authoring.spec.ts",
+    "test:visual": "playwright test visual.spec.ts mind-visual.spec.ts",
+    "test:perf": "playwright test performance.spec.ts mind-performance.spec.ts"
+  },
+  "dependencies": { "vue": "3.5.45" },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@vitejs/plugin-vue": "6.0.11",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vue-tsc": "3.3.14"
+  }
+}

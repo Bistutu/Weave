@@ -1,0 +1,101 @@
+.task-editor {
+  --task-editor-top: clamp(16px, 17dvh, 148px);
+  --task-editor-height: min(796px, calc(100dvh - var(--task-editor-top) - 18px));
+  position: fixed;
+  inset: var(--task-editor-top) 0 auto;
+  width: min(460px, calc(100% - 26px));
+  max-height: var(--task-editor-height);
+  margin: 0 auto;
+}
+
+.task-editor .editor-form { max-height: calc(var(--task-editor-height) - 2px); }
+.task-editor .editor-header { padding-block: 13px 8px; }
+.task-editor .editor-header h2 { font-size: 17px; }
+.task-editor .editor-body { padding-bottom: 10px; }
+.task-editor .editor-footer { padding-bottom: 14px; }
+
+.task-editor-title :is(input, textarea) {
+  min-height: 42px;
+  padding: 4px 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--ui-line);
+  border-radius: 0;
+  background: transparent;
+  font-size: 18px;
+  font-weight: 620;
+  line-height: 1.5;
+  resize: none;
+}
+
+.task-editor-title textarea { max-height: min(160px, 30dvh); }
+.task-editor-title :is(input, textarea):focus {
+  outline: none;
+  box-shadow: inset 0 -1.5px var(--ui-brand);
+}
+
+.task-editor-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.task-editor-meta select { text-overflow: ellipsis; }
+.task-editor-details, .task-detail-fields, .task-editor-marks-group { display: grid; gap: 12px; }
+.task-detail-fields:empty { display: none; }
+.editor-marker-bar, .editor-marker-selected { display: flex; flex-wrap: wrap; gap: 4px; }
+.editor-marker-btn {
+  display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 5px;
+  border: 1px solid var(--ui-line); border-radius: var(--ui-radius-sm); background: var(--ui-control); font-size: 14px;
+}
+.editor-marker-btn[aria-pressed="true"] { background: var(--ui-selection); border-color: var(--ui-brand); }
+.editor-marker-btn:disabled { opacity: .45; }
+.editor-marker-custom { display: flex; gap: 6px; margin-top: 2px; }
+.editor-marker-custom input { flex: 1; min-width: 0; }
+.editor-marker-custom .button { flex: none; min-height: 30px; padding: 0 10px; font-size: 12px; }
+.task-editor-note textarea { line-height: 1.5; }
+
+.task-detail-actions, .task-detail-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.task-add-detail {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  min-height: 30px;
+  padding-inline: 5px;
+  margin-left: -5px;
+}
+
+.task-detail-options .button {
+  min-height: 28px;
+  padding: 3px 7px;
+  font-size: 12px;
+}
+
+.task-detail-enter-active, .task-detail-leave-active {
+  transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
+}
+.task-detail-leave-active { transition-duration: var(--panel-exit-time); }
+.task-detail-enter-from, .task-detail-leave-to { opacity: 0; transform: translateY(-4px); }
+.task-detail-move { transition: transform var(--panel-enter-time) var(--motion-ease); }
+
+.task-editor .editor-save kbd {
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--ui-on-brand) 84%, transparent);
+  padding: 0;
+}
+
+@media (max-width: 425px) {
+  .task-editor-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .task-editor-location { grid-column: 1 / -1; }
+}
+
+@media (max-height: 580px) {
+  .task-editor { --task-editor-top: 16px; }
+}

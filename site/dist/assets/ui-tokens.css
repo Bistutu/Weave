@@ -1,0 +1,273 @@
+:root {
+  color-scheme: light dark;
+  --ui-font: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+
+  /* Surfaces & Borders */
+  --ui-paper: #fff;
+  --ui-surface-subtle: #fbfcfe;
+  --ui-sidebar: #f6f7f9;
+  --ui-settings-rail: #f6f7fa;
+  --ui-control: #f4f6f9;
+  --ui-hover: #edf2f8;
+  --ui-selection: #d9e7fc;
+  --ui-line: #e3e8e8;
+  --ui-line-subtle: #edf0f3;
+  --ui-rule: #e5ebe9;
+  --ui-dot: #dce5e3;
+  --ui-scrollbar: #c0cdcb;
+  --ui-scrim: #26364e26;
+
+  /* Ink & Brand */
+  --ui-ink: #232a2e;
+  --ui-ink-secondary: #37424a;
+  --ui-muted: #5c6870;
+  --ui-icon-muted: #637684;
+  --ui-brand: #324e78;
+  --ui-brand-strong: #283f62;
+  --ui-brand-thread: #8171b2;
+  --ui-brand-wash: #edf0fa;
+  --ui-brand-wash-hover: #e1eaf8;
+  --ui-on-brand: #fff;
+  --ui-wordmark-spacing: -.035em;
+  --ui-link: #38578f;
+  --ui-focus: #738caf;
+  --ui-focus-soft: #cadaef;
+
+  /* Switches & Overlays */
+  --ui-switch-track: #d8dde5;
+  --ui-switch-thumb: #fff;
+  --ui-switch-shadow: 0 1px 2px #172e4330;
+  --ui-shadow-menu: 0 10px 30px #26364e16, 0 2px 6px #26364e08;
+  --ui-shadow-dialog: 0 22px 64px #26364e26, 0 3px 12px #26364e0d;
+  --ui-overview-frame: #5375a516;
+
+  /* Geometry & Typography */
+  --ui-radius-xs: 4px;
+  --ui-radius-sm: 6px;
+  --ui-radius-card: 8px;
+  --ui-radius-control: 8px;
+  --ui-radius-panel: 14px;
+  --ui-text-card: 14px;
+
+  /* Status Ink & Card Surfaces */
+  --ui-todo: #606972;
+  --ui-doing: #1d63b8;
+  --ui-waiting: #9a6718;
+  --ui-review: #67509d;
+  --ui-done: #26744c;
+  --ui-blocked: #b54333;
+  --ui-tint-todo: #eceef0;
+  --ui-tint-doing: #dcebfa;
+  --ui-tint-waiting: #faf1de;
+  --ui-tint-review: #efeaf9;
+  --ui-tint-done: #e6f1e7;
+  --ui-tint-blocked: #faeae7;
+  --ui-card-todo: #f4f5f6;
+  --ui-card-doing: #e8f2fd;
+  --ui-card-waiting: #fdf8ee;
+  --ui-card-review: #f6f3fb;
+  --ui-card-done: #eef8f1;
+  --ui-card-blocked: #fdf2f0;
+  --ui-card-context: #f8f9fa;
+  --ui-card-context-ink: #607078;
+  --ui-card-hover-mix: #334d70;
+  --ui-done-selected: #e3f3e8;
+  --ui-done-title: #315641;
+  --ui-done-stack-1: #cce3d5;
+  --ui-done-stack-2: #dbece3;
+  --ui-done-collect-bg: #e7f3eb;
+  --ui-done-collect-hover: #d8eddf;
+  --ui-done-collect-ink: #266244;
+  --ui-drop-bg: #dce8fa;
+  --ui-drop-border: #7796c9;
+  --ui-drop-line: #5c80b8;
+  --ui-in-flow: #b8c7dd99;
+  --ui-fold-bg: #f5f8fc;
+  --ui-fold-border: #c6d5e6;
+  --ui-fold-closed: #eaf1fb;
+  --ui-fold-hover: #ddeafb;
+  --ui-fold-active: #cfdef4;
+  --ui-inline-border: #9bafcc;
+  --ui-danger: #963f37;
+  --ui-danger-hover: #7e312b;
+  --ui-danger-tint: #fcf0ed;
+  --ui-warn-bg: #fcf0e5;
+  --ui-warn-ink: #794028;
+  --ui-warn-border: #edd5c2;
+
+  /* Priority & Emoji Markers */
+  --ui-prio-urgent: #b53a2d;
+  --ui-prio-urgent-bg: #fceae7;
+  --ui-prio-high: #a65c14;
+  --ui-prio-high-bg: #fcf2e2;
+  --ui-prio-medium: #28609e;
+  --ui-prio-medium-bg: #e7f0fb;
+  --ui-prio-low: #5c6870;
+  --ui-prio-low-bg: #edf0f3;
+  --ui-marker-bg: color-mix(in srgb, var(--ui-paper) 82%, var(--ui-control));
+  --ui-marker-border: color-mix(in srgb, var(--ui-line) 88%, transparent);
+  --ui-marker-hover: var(--ui-hover);
+
+  /* Canvas 2D Connector Ink */
+  --ui-ink-hierarchy: #879ab8;
+  --ui-ink-resolved: #88a59c;
+  --ui-ink-pending: #b48160;
+  --ui-ink-hierarchy-active: #526ec3;
+  --ui-ink-resolved-active: #337d70;
+  --ui-ink-pending-active: #a76336;
+  --ui-preview-link: #7190bc;
+
+  /* Motion */
+  --motion-ease: cubic-bezier(.18,.76,.24,1);
+  --panel-enter-time: .26s;
+  --panel-exit-time: .16s;
+  --status-time: .25s;
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+
+  /* Surfaces & Borders (Calm Graphite Hierarchy) */
+  --ui-paper: #111419;
+  --ui-surface-subtle: #151921;
+  --ui-sidebar: #161a22;
+  --ui-settings-rail: #161a22;
+  --ui-control: #1d222d;
+  --ui-hover: #252c3a;
+  --ui-selection: #1f395e;
+  --ui-line: #272f3d;
+  --ui-line-subtle: #1f2633;
+  --ui-rule: #242c39;
+  --ui-dot: #2b3444;
+  --ui-scrollbar: #364152;
+  --ui-scrim: #05070bb3;
+
+  /* Ink & Brand */
+  --ui-ink: #e6ebf2;
+  --ui-ink-secondary: #cbd5e1;
+  --ui-muted: #94a3b8;
+  --ui-icon-muted: #8b9bb2;
+  --ui-brand: #7aa2e3;
+  --ui-brand-strong: #93b6ec;
+  --ui-brand-thread: #a898d8;
+  --ui-brand-wash: #1d293f;
+  --ui-brand-wash-hover: #24344f;
+  --ui-on-brand: #0e131b;
+  --ui-link: #8bb2ec;
+  --ui-focus: #7aa2e3;
+  --ui-focus-soft: #3a5682;
+
+  /* Switches & Overlays */
+  --ui-switch-track: #343e4f;
+  --ui-switch-thumb: #f1f5f9;
+  --ui-switch-shadow: 0 1px 3px #00000066;
+  --ui-shadow-menu: 0 12px 34px #00000073, 0 2px 8px #0000004d;
+  --ui-shadow-dialog: 0 24px 68px #0000008c, 0 4px 14px #00000059;
+  --ui-overview-frame: #7aa2e329;
+
+  /* Status Ink & Card Surfaces (Desaturated, Long-Reading Safe) */
+  --ui-todo: #98a2ad;
+  --ui-doing: #6cb4ff;
+  --ui-waiting: #e2b15c;
+  --ui-review: #b69ee6;
+  --ui-done: #6ec498;
+  --ui-blocked: #ea8679;
+  --ui-tint-todo: #242932;
+  --ui-tint-doing: #183454;
+  --ui-tint-waiting: #2f2617;
+  --ui-tint-review: #272038;
+  --ui-tint-done: #182e24;
+  --ui-tint-blocked: #341e1d;
+  --ui-card-todo: #1b1e24;
+  --ui-card-doing: #142a44;
+  --ui-card-waiting: #262015;
+  --ui-card-review: #221c30;
+  --ui-card-done: #15261e;
+  --ui-card-blocked: #2c1b1a;
+  --ui-card-context: #171b23;
+  --ui-card-context-ink: #8a99ad;
+  --ui-card-hover-mix: #9cb8e3;
+  --ui-done-selected: #1c3529;
+  --ui-done-title: #9ed9b9;
+  --ui-done-stack-1: #244032;
+  --ui-done-stack-2: #1c3127;
+  --ui-done-collect-bg: #182e24;
+  --ui-done-collect-hover: #213d30;
+  --ui-done-collect-ink: #84d1a8;
+  --ui-drop-bg: #1f3352;
+  --ui-drop-border: #6d95d4;
+  --ui-drop-line: #7aa2e3;
+  --ui-in-flow: #53719e88;
+  --ui-fold-bg: #1c222e;
+  --ui-fold-border: #334157;
+  --ui-fold-closed: #212d42;
+  --ui-fold-hover: #293852;
+  --ui-fold-active: #324463;
+  --ui-inline-border: #5a77a3;
+  --ui-danger: #e28379;
+  --ui-danger-hover: #ee988f;
+  --ui-danger-tint: #321c1b;
+  --ui-warn-bg: #312219;
+  --ui-warn-ink: #e5a37e;
+  --ui-warn-border: #4f3425;
+
+  /* Priority & Emoji Markers (Dark) */
+  --ui-prio-urgent: #f0867a;
+  --ui-prio-urgent-bg: #3a1f1e;
+  --ui-prio-high: #eab063;
+  --ui-prio-high-bg: #342615;
+  --ui-prio-medium: #7cb6f5;
+  --ui-prio-medium-bg: #192d46;
+  --ui-prio-low: #9aa7b8;
+  --ui-prio-low-bg: #232934;
+  --ui-marker-bg: color-mix(in srgb, var(--ui-control) 84%, var(--ui-paper));
+  --ui-marker-border: color-mix(in srgb, var(--ui-line) 92%, transparent);
+  --ui-marker-hover: var(--ui-hover);
+
+  /* Canvas 2D Connector Ink */
+  --ui-ink-hierarchy: #5d7294;
+  --ui-ink-resolved: #588074;
+  --ui-ink-pending: #9c6c4e;
+  --ui-ink-hierarchy-active: #84a8e8;
+  --ui-ink-resolved-active: #6ec498;
+  --ui-ink-pending-active: #e09873;
+  --ui-preview-link: #6e92c9;
+}
+
+[data-color="violet"] { --project-tint: #efe8fb; --project-ink: #6650a0; --project-dot: #8c75c2; }
+[data-color="blue"] { --project-tint: #e3effe; --project-ink: #3e619e; --project-dot: #5a81bf; }
+[data-color="amber"] { --project-tint: #f9ebd8; --project-ink: #8f5728; --project-dot: #bd8553; }
+[data-color="green"] { --project-tint: #e0efe4; --project-ink: #42765b; --project-dot: #5d9a76; }
+[data-color="rose"] { --project-tint: #fae8eb; --project-ink: #98516c; --project-dot: #bd7391; }
+[data-color="slate"] { --project-tint: #e6eaed; --project-ink: #586b78; --project-dot: #7b8e9b; }
+[data-theme="dark"] [data-color="violet"] { --project-tint: #2a2240; --project-ink: #c1aceb; --project-dot: #a38ad6; }
+[data-theme="dark"] [data-color="blue"] { --project-tint: #1d2b45; --project-ink: #8bb5f0; --project-dot: #6c9ce0; }
+[data-theme="dark"] [data-color="amber"] { --project-tint: #352517; --project-ink: #e4aa75; --project-dot: #d0945c; }
+[data-theme="dark"] [data-color="green"] { --project-tint: #1a3025; --project-ink: #7ecba2; --project-dot: #62b588; }
+[data-theme="dark"] [data-color="rose"] { --project-tint: #361e29; --project-ink: #e29ab5; --project-dot: #ce7f9d; }
+[data-theme="dark"] [data-color="slate"] { --project-tint: #232a35; --project-ink: #a2b3c4; --project-dot: #8698ab; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ui-paper: #111419;
+    --ui-sidebar: #161a22;
+    --ui-settings-rail: #161a22;
+    --ui-ink: #e6ebf2;
+    --ui-line: #272f3d;
+  }
+}
+
+[data-motion="quiet"] {
+  --panel-enter-time: .15s;
+  --panel-exit-time: .11s;
+  --status-time: .13s;
+}
+[data-motion="reduced"] {
+  --panel-enter-time: 0s;
+  --panel-exit-time: 0s;
+  --status-time: 0s;
+}

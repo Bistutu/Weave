@@ -1,0 +1,253 @@
+package workspace
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+const positionStep int64 = 1 << 20
+const placementSiblings = "project_id = ? AND parent_id IS NULLIF(?, 0) AND id <> ?"
+const topicAncestors = `WITH RECURSIVE ancestors(id, parent_id) AS (
+	SELECT id, parent_id FROM tasks WHERE id = ?
+	UNION ALL SELECT tasks.id, tasks.parent_id FROM tasks JOIN ancestors ON tasks.id = ancestors.parent_id
+)`
+
+// reservePositions leaves room between siblings. Only a run of insertions into
+// the same gap needs to redistribute existing positions.
+func reservePositions(ctx context.Context, tx *sql.Tx, projectID, movingID int64, p Placement, count int64) (first, step int64, positions []TaskPosition, err error) {
+	if p.ParentID < 0 || p.BeforeID < 0 || p.AfterID < 0 || (p.BeforeID != 0 && p.AfterID != 0) ||
+		(movingID != 0 && (p.BeforeID == movingID || p.AfterID == movingID)) {
+		return 0, 0, nil, InvalidInput("主题位置无效。")
+	}
+	if p.ParentID != 0 {
+		var parentProject int64
+		err := tx.QueryRowContext(ctx, "SELECT project_id FROM tasks WHERE id = ?", p.ParentID).Scan(&parentProject)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && parentProject != projectID) {
+			return 0, 0, nil, InvalidInput("上级主题已移动或不存在。")
+		}
+		if err != nil {
+			return 0, 0, nil, err
+		}
+	}
+	args := []any{projectID, p.ParentID, movingID}
+
+	anchor := p.BeforeID
+	if p.AfterID != 0 {
+		anchor = p.AfterID
+	}
+	if anchor == 0 {
+		var tail int64
+		err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(position), 0) FROM tasks WHERE "+placementSiblings, args...).Scan(&tail)
+		return tail + positionStep, positionStep, nil, err
+	}
+
+	bounds := func() (left, right int64, err error) {
+		var key int64
+		err = tx.QueryRowContext(ctx, "SELECT position FROM tasks WHERE "+placementSiblings+" AND id = ?", append(args, anchor)...).Scan(&key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, ErrConflict
+		}
+		if err != nil {
+			return
+		}
+		if p.BeforeID != 0 {
+			err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT position FROM tasks WHERE `+placementSiblings+`
+				AND (position, id) < (?, ?) ORDER BY position DESC, id DESC LIMIT 1), 0)`,
+				append(args, key, anchor)...).Scan(&left)
+			return left, key, err
+		}
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT position FROM tasks WHERE `+placementSiblings+`
+			AND (position, id) > (?, ?) ORDER BY position, id LIMIT 1), ?)`,
+			// The fallback keeps an appended batch spaced like normal root creation.
+			append(args, key, anchor, key+(count+1)*positionStep)...).Scan(&right)
+		return key, right, err
+	}
+
+	left, right, err := bounds()
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	if right-left <= count {
+		positions, err = respaceSiblings(ctx, tx, projectID, p.ParentID, movingID)
+		if err != nil {
+			return 0, 0, nil, err
+		}
+		left, right, err = bounds()
+		if err != nil {
+			return 0, 0, nil, err
+		}
+	}
+	gap := (right - left) / (count + 1)
+	return left + gap, gap, positions, nil
+}
+
+func respaceSiblings(ctx context.Context, tx *sql.Tx, projectID, parentID, movingID int64) ([]TaskPosition, error) {
+	order := `WITH ranked AS MATERIALIZED (
+		SELECT id, row_number() OVER (ORDER BY position, id) * ? AS spaced FROM tasks WHERE ` + placementSiblings + `
+	) UPDATE tasks SET position = ranked.spaced FROM ranked
+	WHERE tasks.id = ranked.id AND tasks.position <> ranked.spaced
+	RETURNING id, position`
+	rows, err := tx.QueryContext(ctx, order, positionStep, projectID, parentID, movingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var positions []TaskPosition
+	for rows.Next() {
+		var task TaskPosition
+		if err := rows.Scan(&task.ID, &task.Position); err != nil {
+			return nil, err
+		}
+		positions = append(positions, task)
+	}
+	return positions, rows.Err()
+}
+
+func moveDescendants(ctx context.Context, tx *sql.Tx, id, projectID int64) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE subtree(id) AS (
+		SELECT id FROM tasks WHERE parent_id = ?
+		UNION ALL SELECT tasks.id FROM tasks JOIN subtree ON tasks.parent_id = subtree.id
+	) UPDATE tasks SET project_id = ?, version = version + 1 WHERE id IN (SELECT id FROM subtree) RETURNING id`, id, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var moved []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		moved = append(moved, id)
+	}
+	return moved, rows.Err()
+}
+
+func siblingAnchors(ctx context.Context, tx *sql.Tx, id int64, location topicLocation) (before, after int64, err error) {
+	group := "project_id = ? AND parent_id IS NULLIF(?, 0)"
+	err = tx.QueryRowContext(ctx, `SELECT
+		COALESCE((SELECT id FROM tasks WHERE `+group+` AND (position, id) > (?, ?) ORDER BY position, id LIMIT 1), 0),
+		COALESCE((SELECT id FROM tasks WHERE `+group+` AND (position, id) < (?, ?) ORDER BY position DESC, id DESC LIMIT 1), 0)`,
+		location.projectID, location.parentID, location.position, id, location.projectID, location.parentID, location.position, id).
+		Scan(&before, &after)
+	return
+}
+
+func previousPlacement(ctx context.Context, tx *sql.Tx, id int64, from topicLocation) (*TopicPlacement, error) {
+	before, after, err := siblingAnchors(ctx, tx, id, from)
+	previous := &TopicPlacement{ProjectID: from.projectID, Placement: Placement{ParentID: from.parentID, BeforeID: before, AfterID: after}}
+	if previous.BeforeID != 0 {
+		previous.AfterID = 0
+	}
+	return previous, err
+}
+
+type topicLocation struct {
+	projectID, parentID, position int64
+}
+
+func checkedTopicLocation(ctx context.Context, tx *sql.Tx, id int64, expected int) (topicLocation, error) {
+	var location topicLocation
+	var version int
+	err := tx.QueryRowContext(ctx, "SELECT project_id, COALESCE(parent_id, 0), position, version FROM tasks WHERE id = ?", id).
+		Scan(&location.projectID, &location.parentID, &location.position, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return topicLocation{}, ErrNotFound
+	}
+	if err != nil {
+		return topicLocation{}, err
+	}
+	if version != expected {
+		return topicLocation{}, ErrConflict
+	}
+	return location, nil
+}
+
+// prepareTopicMove reserves the new position and moves descendants inside the
+// caller's transaction. The caller updates the root and advances its version.
+func prepareTopicMove(ctx context.Context, tx *sql.Tx, id int64, from topicLocation, to TopicPlacement) (int64, Change, error) {
+	if to.ParentID != 0 {
+		var cycle bool
+		err := tx.QueryRowContext(ctx, topicAncestors+` SELECT EXISTS(SELECT 1 FROM ancestors WHERE id = ?)`, to.ParentID, id).Scan(&cycle)
+		if err != nil {
+			return 0, Change{}, err
+		}
+		if cycle {
+			return 0, Change{}, InvalidInput("主题不能移动到自己的分支内。")
+		}
+	}
+	previous, err := previousPlacement(ctx, tx, id, from)
+	if err != nil {
+		return 0, Change{}, err
+	}
+	position, _, positions, err := reservePositions(ctx, tx, to.ProjectID, id, to.Placement, 1)
+	if err != nil {
+		return 0, Change{}, err
+	}
+	change := Change{PreviousPlacement: previous}
+	change.includeTaskPositions(positions)
+	if from.projectID != to.ProjectID {
+		change.MovedDescendants, err = moveDescendants(ctx, tx, id, to.ProjectID)
+		if err != nil {
+			return 0, Change{}, err
+		}
+		if len(change.MovedDescendants) != 0 {
+			change.TaskPositions = nil
+			change.Reload = true
+		}
+	}
+	return position, change, nil
+}
+
+func (s *Store) MoveTopic(ctx context.Context, id int64, input TopicMove) (Change, error) {
+	return s.writeTaskChange(ctx, input.RequestID, "placement", id, input, func(tx *sql.Tx) (Change, error) {
+		from, err := checkedTopicLocation(ctx, tx, id, input.Version)
+		if err != nil {
+			return Change{}, err
+		}
+		var projectExists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)", input.ProjectID).Scan(&projectExists); err != nil {
+			return Change{}, err
+		}
+		if !projectExists {
+			return Change{}, InvalidInput("目标项目已不存在。")
+		}
+		position, change, err := prepareTopicMove(ctx, tx, id, from,
+			TopicPlacement{Placement: input.Placement, ProjectID: input.ProjectID})
+		if err != nil {
+			return Change{}, err
+		}
+		err = placeTopic(ctx, tx, id, input.ProjectID, input.ParentID, position)
+		if err != nil {
+			return Change{}, err
+		}
+		task, err := readTask(ctx, tx, id)
+		change.Tasks = []Task{task}
+		return change, err
+	})
+}
+
+func placeTopic(ctx context.Context, tx *sql.Tx, id, projectID, parentID, position int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE tasks SET project_id = ?, parent_id = NULLIF(?, 0),
+		position = ?, version = version + 1 WHERE id = ?`, projectID, parentID, position, id)
+	return err
+}
+
+func (s *Store) RenameTopic(ctx context.Context, id int64, input TitleEdit) (Change, error) {
+	title, err := validateTitle(input.Title)
+	if err != nil {
+		return Change{}, err
+	}
+	return s.writeTaskChange(ctx, input.RequestID, "title", id, input, func(tx *sql.Tx) (Change, error) {
+		if err := checkVersion(tx.QueryRowContext(ctx, "SELECT version FROM tasks WHERE id = ?", id), input.Version); err != nil {
+			return Change{}, err
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE tasks SET title = ?, version = version + 1 WHERE id = ?", title, id)
+		if err != nil {
+			return Change{}, err
+		}
+		task, err := readTask(ctx, tx, id)
+		return Change{Tasks: []Task{task}}, err
+	})
+}

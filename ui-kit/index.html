@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Weave · 界面样例</title>
+  <link rel="icon" href="../web/public/brand.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../web/src/ui-tokens.css">
+  <link rel="stylesheet" href="../web/src/base.css">
+  <link rel="stylesheet" href="../web/src/style.css">
+  <link rel="stylesheet" href="../web/src/mind.css">
+  <link rel="stylesheet" href="../web/src/board.css">
+  <link rel="stylesheet" href="../web/src/settings.css">
+  <link rel="stylesheet" href="kit.css">
+  <script src="kit.js" defer></script>
+</head>
+<body class="app-shell stylebook" data-motion="expressive">
+  <header class="book-top">
+    <a class="book-brand" href="#"><img src="../web/public/brand.svg" width="34" height="34" alt="">Weave</a>
+    <nav aria-label="样例导航">
+      <a href="#canvas">画布</a><a href="#states">状态</a><a href="#controls">控件</a><a href="#settings">设置</a><a href="#motion">动效</a>
+    </nav>
+    <div class="theme-switch" role="group" aria-label="预览主题">
+      <button type="button" data-theme-choice="light" aria-pressed="true">浅色</button>
+      <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+    </div>
+  </header>
+  <main class="book">
+    <h1>界面样例</h1>
+    <p class="book-caption">颜色、卡片、控件与过渡直接复用桌面 App 的双主题设计变量，供开发与视觉回归对照。</p>
+    <section id="canvas">
+      <h2>画布与色板</h2>
+      <div class="swatches">
+        <span><i style="--swatch: var(--ui-paper)"></i>画布</span>
+        <span><i style="--swatch: var(--ui-sidebar)"></i>侧栏</span>
+        <span><i style="--swatch: var(--ui-control)"></i>控件</span>
+        <span><i style="--swatch: var(--ui-brand)"></i>主色</span>
+        <span><i style="--swatch: var(--ui-selection)"></i>选中</span>
+        <span><i style="--swatch: var(--ui-line)"></i>细线</span>
+      </div>
+      <div class="sample-map">
+        <article class="mind-node current" data-state="doing">
+          <span class="mind-state"><i class="sample-icon doing"></i>进行中</span><strong class="mind-label">整理需求</strong>
+        </article>
+        <span class="sample-connector" aria-hidden="true"></span>
+        <article class="mind-node" data-state="todo">
+          <span class="mind-state"><i class="sample-icon todo"></i>待开始</span><strong class="mind-label">核对出行方案和需要预订的项目</strong>
+        </article>
+      </div>
+    </section>
+    <section id="states">
+      <h2>任务状态</h2>
+      <div class="examples">
+        <article class="mind-node" data-state="todo"><span class="mind-state"><i class="sample-icon todo"></i>待开始</span><strong class="mind-label">收集素材</strong></article>
+        <article class="mind-node" data-state="doing"><span class="mind-state"><i class="sample-icon doing"></i>进行中</span><strong class="mind-label">整理需求</strong></article>
+        <article class="mind-node" data-state="waiting"><span class="mind-state"><i class="sample-icon waiting"></i>等待中</span><strong class="mind-label">等待反馈</strong></article>
+        <article class="mind-node" data-state="review"><span class="mind-state"><i class="sample-icon review"></i>待验收</span><strong class="mind-label">复核截图</strong></article>
+        <article class="mind-node" data-state="blocked"><span class="mind-state"><i class="sample-icon blocked">!</i>受阻</span><strong class="mind-label">发布流程</strong></article>
+        <article class="mind-node" data-state="done"><span class="mind-state"><i class="sample-icon done">✓</i>已完成</span><strong class="mind-label">确认范围</strong></article>
+      </div>
+      <div class="sample-source">
+        <div class="sample-copy-actions">
+          <button type="button" id="copy-example" class="settings-play" data-copy-source="card-example">复制卡片示例</button>
+          <button type="button" id="copy-tokens" class="settings-play" data-copy-source="token-example">复制设计变量</button>
+        </div>
+        <p id="copy-result" role="status"></p>
+        <pre id="card-example" tabindex="0"><code>&lt;article class="mind-node" data-state="done"&gt;
+  &lt;span class="mind-state"&gt;已完成&lt;/span&gt;
+  &lt;strong class="mind-label"&gt;确认范围&lt;/strong&gt;
+&lt;/article&gt;</code></pre>
+        <pre id="token-example" tabindex="0"><code>:root {
+  --ui-paper: #fff; --ui-sidebar: #f6f7f9; --ui-line: #e3e8e8;
+  --ui-ink: #232a2e; --ui-muted: #5c6870;
+  --ui-brand: #324e78; --ui-brand-strong: #283f62; --ui-brand-thread: #8171b2;
+  --ui-selection: #d9e7fc; --ui-hover: #edf2f8;
+  --ui-radius-card: 8px; --ui-radius-panel: 14px;
+  --motion-ease: cubic-bezier(.18,.76,.24,1);
+}
+:root[data-theme="dark"] {
+  --ui-paper: #111419; --ui-sidebar: #161a22; --ui-line: #272f3d;
+  --ui-ink: #e6ebf2; --ui-muted: #94a3b8;
+  --ui-brand: #7aa2e3; --ui-brand-strong: #93b6ec; --ui-on-brand: #0e131b;
+  --ui-selection: #1f395e; --ui-hover: #252c3a;
+}</code></pre>
+      </div>
+    </section>
+    <section id="controls">
+      <h2>控件、浮层与汇总</h2>
+      <div class="control-row">
+        <button type="button" class="button primary">新建任务</button>
+        <button type="button" class="button quiet">重置筛选</button>
+        <button type="button" class="button ghost">取消</button>
+        <div class="toast-body sample-toast"><span>已标记完成</span><button type="button" class="toast-undo">撤销</button></div>
+      </div>
+      <div class="control-row">
+        <div class="sample-stack">
+          <button type="button" class="mind-completed-group" aria-label="展开 3 项已完成">
+            <i class="sample-icon done">✓</i><span>3 项已完成</span>
+          </button>
+        </div>
+        <div class="sample-board-card">
+          <button type="button" class="board-card" data-state="review">
+            <span class="board-title">核对深浅主题对比度</span>
+            <span class="board-meta">
+              <span class="board-project" data-color="violet"><i></i><span>Weave · 设计体系</span></span>
+              <span class="node-owner">我</span>
+            </span>
+          </button>
+        </div>
+        <div class="swatches project-swatches" aria-label="项目色板">
+          <span data-color="violet"><i class="swatch-dot"></i>紫罗兰</span>
+          <span data-color="blue"><i class="swatch-dot"></i>海蓝</span>
+          <span data-color="amber"><i class="swatch-dot"></i>暖琥珀</span>
+          <span data-color="green"><i class="swatch-dot"></i>青绿</span>
+          <span data-color="rose"><i class="swatch-dot"></i>玫瑰</span>
+          <span data-color="slate"><i class="swatch-dot"></i>石板灰</span>
+        </div>
+      </div>
+    </section>
+    <section id="settings">
+      <h2>双栏设置</h2>
+      <div class="settings-layout book-settings">
+        <nav class="settings-rail">
+          <div class="settings-tabs" role="tablist" aria-label="示例设置分类" aria-orientation="vertical">
+            <button id="sample-tab-general" type="button" role="tab" aria-controls="sample-general" aria-selected="true">通用</button>
+            <button id="sample-tab-canvas" type="button" role="tab" aria-controls="sample-canvas" aria-selected="false" tabindex="-1">画布</button>
+          </div>
+        </nav>
+        <div class="settings-main">
+          <section id="sample-general" class="settings-pane" role="tabpanel" aria-labelledby="sample-tab-general">
+            <h2>通用</h2>
+            <label class="settings-field">外观主题<select><option>跟随系统</option><option>浅色</option><option>深色</option></select></label>
+            <label class="settings-field">下次启动打开<select><option>任务导图</option><option>看板</option></select></label>
+            <label class="settings-field">固定侧栏<input type="checkbox" role="switch" checked></label>
+          </section>
+          <section id="sample-canvas" class="settings-pane" role="tabpanel" aria-labelledby="sample-tab-canvas" hidden>
+            <h2>画布</h2>
+            <label class="settings-field">画布背景<select><option>纯白</option><option>点阵</option></select></label>
+            <label class="settings-field">显示负责人<input type="checkbox" role="switch" checked></label>
+          </section>
+        </div>
+      </div>
+    </section>
+    <section id="motion">
+      <h2>动效</h2>
+      <label for="sample-motion-mode" class="settings-field">动效风格
+        <select id="sample-motion-mode"><option value="expressive">细腻</option><option value="quiet">简洁</option><option value="reduced">减少动效</option></select>
+      </label>
+      <div id="motion-sample" class="settings-preview" aria-label="任务分支和完成预览">
+        <div class="preview-flow">
+          <div class="preview-card preview-parent">
+            <div class="preview-state"><span class="preview-doing">进行中</span><span class="preview-done">已完成</span></div>
+            <strong>整理需求</strong>
+          </div>
+          <span class="preview-link"></span>
+          <div class="preview-card preview-child"><div class="preview-state"><span>待开始</span></div><strong>核对方案</strong></div>
+        </div>
+      </div>
+      <button id="play-sample" type="button" class="settings-play">播放预览</button>
+    </section>
+  </main>
+</body>
+</html>

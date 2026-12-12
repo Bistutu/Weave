@@ -1,0 +1,74 @@
+import { clampCardHeight, clampCardWidth } from './cardWidths.ts'
+import type { mainWorkspaceViews } from './workspaceViews.ts'
+
+export type Background = 'plain' | 'dots'
+export type CardSize = 'compact' | 'roomy'
+export type MotionStyle = 'expressive' | 'quiet' | 'reduced'
+export type Theme = 'system' | 'light' | 'dark'
+export type Locale = 'zh-CN' | 'en'
+export const cardFontSizes = [13, 14, 16, 18] as const
+export type CardFontSize = typeof cardFontSizes[number]
+
+export interface Preferences {
+  theme: Theme
+  locale: Locale
+  background: Background
+  startupView: keyof typeof mainWorkspaceViews | 'last'
+  motion: MotionStyle
+  sidebarPinned: boolean
+  cardSize: CardSize
+  cardWidth: number | null
+  cardHeight: number | null
+  cardFontSize: CardFontSize
+  showOwner: boolean
+  showLevels: boolean
+}
+
+export const preferencesKey = 'parallel.preferences'
+export const defaultPreferences = {
+  theme: 'system',
+  locale: 'zh-CN',
+  background: 'plain',
+  startupView: 'mind',
+  motion: 'expressive',
+  sidebarPinned: true,
+  cardSize: 'compact',
+  cardWidth: null,
+  cardHeight: null,
+  cardFontSize: 14,
+  showOwner: true,
+  showLevels: true,
+} as const satisfies Preferences
+
+type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>
+
+export function readPreferences(storage: PreferenceStorage): Preferences {
+  let value: (Partial<Preferences> & { reduceMotion?: boolean }) | null = null
+  try { value = JSON.parse(storage.getItem(preferencesKey) ?? 'null') } catch { /* Try legacy settings. */ }
+  try {
+    const background = value?.background ?? storage.getItem('parallel.canvas.background')
+    const startup = value?.startupView
+    const width = value?.cardWidth
+    const height = value?.cardHeight
+    return {
+      theme: value?.theme === 'light' || value?.theme === 'dark' ? value.theme : 'system',
+      locale: value?.locale === 'en' ? 'en' : 'zh-CN',
+      background: background === 'dots' ? 'dots' : 'plain',
+      startupView: startup === 'last' || startup === 'board' ? startup : 'mind',
+      motion: value?.motion === 'quiet' || value?.motion === 'reduced' || value?.motion === 'expressive'
+        ? value.motion : value?.reduceMotion === true ? 'reduced' : 'expressive',
+      sidebarPinned: typeof value?.sidebarPinned === 'boolean' ? value.sidebarPinned : true,
+      cardSize: value?.cardSize === 'roomy' ? 'roomy' : 'compact',
+      cardWidth: typeof width === 'number' && Number.isFinite(width) ? clampCardWidth(width) : null,
+      cardHeight: typeof height === 'number' && Number.isFinite(height) ? clampCardHeight(height) : null,
+      cardFontSize: cardFontSizes.find(size => size === value?.cardFontSize) ?? 14,
+      showOwner: value?.showOwner !== false,
+      showLevels: value?.showLevels !== false,
+    }
+  } catch { return { ...defaultPreferences } }
+}
+
+export function storePreferences(storage: PreferenceStorage, preferences: Preferences) {
+  try { storage.setItem(preferencesKey, JSON.stringify(preferences)) } catch { /* Retain in-memory settings. */ }
+}
+

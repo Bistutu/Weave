@@ -1,0 +1,532 @@
+#import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
+#import <signal.h>
+#import <math.h>
+
+static NSArray<NSString *> *workspaceArguments(NSDictionary *metadata, NSArray<NSString *> *commandLine) {
+    BOOL demo = [metadata[@"ParallelDemo"] boolValue];
+    BOOL preview = [metadata[@"WeavePreview"] boolValue];
+    NSString *port = preview ? @"47635" : (demo ? @"47634" : @"47633");
+    NSMutableArray<NSString *> *arguments = [NSMutableArray arrayWithArray:@[@"-port", port]];
+    if (demo) [arguments addObject:@"-demo"];
+    for (NSUInteger i = 1; i < commandLine.count; i++) {
+        NSString *argument = commandLine[i];
+        if (![argument hasPrefix:@"-psn_"]) [arguments addObject:argument];
+    }
+    if (preview) [arguments addObject:@"-preview"];
+    [arguments addObject:@"-open=false"];
+    return arguments;
+}
+
+static NSColor *workspaceWindowBackgroundColor(void) {
+    return [NSColor colorWithName:@"WeavePaper" dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        BOOL dark = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] == NSAppearanceNameDarkAqua;
+        return dark
+            ? [NSColor colorWithSRGBRed:17.0 / 255.0 green:20.0 / 255.0 blue:25.0 / 255.0 alpha:1.0]
+            : NSColor.whiteColor;
+    }];
+}
+
+static NSString *newUISession(void) {
+    uint8_t keys[64];
+    arc4random_buf(keys, sizeof(keys));
+    NSMutableString *hex = [NSMutableString stringWithCapacity:sizeof(keys) * 2];
+    for (NSUInteger i = 0; i < sizeof(keys); i++) {
+        [hex appendFormat:@"%02x", (unsigned int)keys[i]];
+    }
+    return hex;
+}
+
+@interface ParallelLauncher : NSObject <NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler>
+@property(nonatomic, strong) NSWindow *window;
+@property(nonatomic, strong) WKWebView *webView;
+@property(nonatomic, strong) NSWindow *settingsWindow;
+@property(nonatomic, strong) WKWebView *settingsView;
+@property(nonatomic, strong) NSMapTable<WKDownload *, NSDictionary *> *downloads;
+@property(nonatomic, strong) NSTask *server;
+@property(nonatomic, strong) NSMutableData *output;
+@property(nonatomic, strong) NSURL *address;
+@property(nonatomic, copy) NSString *uiSession;
+@property(nonatomic, strong) dispatch_source_t stopSignal;
+@property(nonatomic) BOOL quitting;
+@property(nonatomic) int exitStatus;
+@property(nonatomic) CGFloat canvasMagnification;
+@property(nonatomic) NSPoint canvasMagnificationPoint;
+@property(nonatomic) BOOL forwardingCanvasMagnification;
+@end
+
+@implementation ParallelLauncher
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *name = [bundle objectForInfoDictionaryKey:@"CFBundleName"];
+    [self installMenu:name];
+    [self createWindow:name];
+
+    self.server = [[NSTask alloc] init];
+    self.server.executableURL = [bundle.executableURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"WeaveCore"];
+    self.server.arguments = workspaceArguments(bundle.infoDictionary, NSProcessInfo.processInfo.arguments);
+    self.uiSession = newUISession();
+    NSMutableDictionary *environment = NSProcessInfo.processInfo.environment.mutableCopy;
+    environment[@"WEAVE_UI_SESSION"] = self.uiSession;
+    self.server.environment = environment;
+    self.server.standardInput = NSFileHandle.fileHandleWithNullDevice;
+    self.output = [NSMutableData data];
+    NSPipe *pipe = [NSPipe pipe];
+    self.server.standardOutput = pipe;
+    self.server.standardError = pipe;
+    __weak ParallelLauncher *launcher = self;
+    pipe.fileHandleForReading.readabilityHandler = ^(NSFileHandle *file) {
+        NSData *data = file.availableData;
+        if (data.length == 0) {
+            file.readabilityHandler = nil;
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ [launcher collectOutput:data]; });
+    };
+    self.server.terminationHandler = ^(NSTask *task) {
+        // AppKit waits in its modal run loop after NSTerminateLater.
+        [launcher performSelectorOnMainThread:@selector(serverExited:)
+                                   withObject:@(task.terminationStatus)
+                                waitUntilDone:NO
+                                        modes:@[NSRunLoopCommonModes, NSModalPanelRunLoopMode]];
+    };
+
+    NSError *error = nil;
+    if (![self.server launchAndReturnError:&error]) {
+        pipe.fileHandleForReading.readabilityHandler = nil;
+        [self reportError:error.localizedDescription];
+        return;
+    }
+
+    signal(SIGTERM, SIG_IGN);
+    self.stopSignal = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(self.stopSignal, ^{ [NSApp terminate:nil]; });
+    dispatch_resume(self.stopSignal);
+}
+
+- (void)installMenu:(NSString *)name {
+    NSMenu *menuBar = [[NSMenu alloc] init];
+    NSMenuItem *appItem = [[NSMenuItem alloc] init];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:name];
+    [self addCommand:@"settings" title:@"设置…" key:@"," toMenu:appMenu];
+    [appMenu addItem:NSMenuItem.separatorItem];
+    [appMenu addItemWithTitle:[@"退出" stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"].target = NSApp;
+    appItem.submenu = appMenu;
+    [menuBar addItem:appItem];
+
+    NSMenuItem *fileItem = [[NSMenuItem alloc] init];
+    NSMenu *file = [[NSMenu alloc] initWithTitle:@"文件"];
+    [self addCommand:@"newTask" title:@"新建任务…" key:@"n" toMenu:file];
+    fileItem.submenu = file;
+    [menuBar addItem:fileItem];
+
+    NSMenuItem *editItem = [[NSMenuItem alloc] init];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"编辑"];
+    [edit addItemWithTitle:@"撤销" action:@selector(workspaceUndo:) keyEquivalent:@"z"].target = self;
+    NSMenuItem *redo = [edit addItemWithTitle:@"重做" action:@selector(workspaceRedo:) keyEquivalent:@"z"];
+    redo.target = self;
+    redo.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    [edit addItem:NSMenuItem.separatorItem];
+    [edit addItemWithTitle:@"剪切" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:@"复制" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [edit addItem:NSMenuItem.separatorItem];
+    [self addCommand:@"search" title:@"搜索任务…" key:@"f" toMenu:edit];
+    editItem.submenu = edit;
+    [menuBar addItem:editItem];
+
+    NSMenuItem *viewItem = [[NSMenuItem alloc] init];
+    NSMenu *view = [[NSMenu alloc] initWithTitle:@"视图"];
+    [self addCommand:@"zoomIn" title:@"放大画布" key:@"+" toMenu:view];
+    [self addCommand:@"zoomOut" title:@"缩小画布" key:@"-" toMenu:view];
+    [self addCommand:@"fit" title:@"适应画布" key:@"0" toMenu:view];
+    [self addCommand:@"zoomActual" title:@"实际大小" key:@"1" toMenu:view];
+    viewItem.submenu = view;
+    [menuBar addItem:viewItem];
+
+    NSMenuItem *windowItem = [[NSMenuItem alloc] init];
+    NSMenu *windows = [[NSMenu alloc] initWithTitle:@"窗口"];
+    [windows addItemWithTitle:@"关闭窗口" action:@selector(performClose:) keyEquivalent:@"w"];
+    [windows addItemWithTitle:@"最小化" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    windowItem.submenu = windows;
+    [menuBar addItem:windowItem];
+    NSApp.windowsMenu = windows;
+    NSApp.mainMenu = menuBar;
+}
+
+- (void)addCommand:(NSString *)command title:(NSString *)title key:(NSString *)key toMenu:(NSMenu *)menu {
+    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(workspaceCommand:) keyEquivalent:key];
+    item.target = self;
+    item.representedObject = command;
+}
+
+- (void)dispatchWorkspaceCommand:(NSString *)command completion:(void (^)(id, NSError *))completion {
+    if (self.quitting || ![self isWorkspaceURL:self.webView.URL]) return;
+    [self.webView callAsyncJavaScript:@"return !window.dispatchEvent(new CustomEvent('parallel:command', { detail: command, cancelable: true }));"
+                            arguments:@{@"command": command}
+                               inFrame:nil
+                        inContentWorld:WKContentWorld.pageWorld
+                    completionHandler:completion];
+}
+
+- (void)workspaceCommand:(NSMenuItem *)sender {
+    [self dispatchWorkspaceCommand:sender.representedObject completion:nil];
+}
+
+- (void)sendCanvasMagnification {
+    if (self.forwardingCanvasMagnification || self.canvasMagnification == 0) return;
+    CGFloat delta = self.canvasMagnification;
+    self.canvasMagnification = 0;
+    if (self.quitting || ![self isWorkspaceURL:self.webView.URL]) return;
+    NSPoint point = self.canvasMagnificationPoint;
+    self.forwardingCanvasMagnification = YES;
+    __weak ParallelLauncher *launcher = self;
+    [self.webView callAsyncJavaScript:@"window.dispatchEvent(new CustomEvent('parallel:canvas-zoom', { detail: magnification }));"
+                            arguments:@{@"magnification": @{@"delta": @(delta), @"x": @(point.x), @"y": @(point.y)}}
+                               inFrame:nil
+                        inContentWorld:WKContentWorld.pageWorld
+                    completionHandler:^(id value, NSError *error) {
+        launcher.forwardingCanvasMagnification = NO;
+        if (error) launcher.canvasMagnification = 0;
+        [launcher sendCanvasMagnification];
+    }];
+}
+
+- (void)magnifyCanvasBy:(CGFloat)amount atPoint:(NSPoint)point {
+    NSRect bounds = self.webView.bounds;
+    if (!isfinite(amount) || amount <= -1 || amount == 0 || !NSPointInRect(point, bounds)) return;
+    self.canvasMagnification += log1p(amount);
+    self.canvasMagnificationPoint = NSMakePoint(point.x - NSMinX(bounds),
+        self.webView.isFlipped ? point.y - NSMinY(bounds) : NSMaxY(bounds) - point.y);
+    [self sendCanvasMagnification];
+}
+
+- (void)canvasMagnified:(NSMagnificationGestureRecognizer *)recognizer {
+    if (recognizer.state == NSGestureRecognizerStateCancelled) return;
+    [self magnifyCanvasBy:recognizer.magnification atPoint:[recognizer locationInView:self.webView]];
+    recognizer.magnification = 0;
+}
+
+- (void)dispatchHistoryCommand:(NSString *)command nativeAction:(SEL)action sender:(NSMenuItem *)sender {
+    if (self.quitting) return;
+    NSWindow *window = NSApp.keyWindow;
+    NSURL *location = self.webView.URL;
+    if (window != self.window || window.attachedSheet || ![self isWorkspaceURL:location]) {
+        [NSApp sendAction:action to:nil from:sender];
+        return;
+    }
+    NSResponder *responder = window.firstResponder;
+    id target = [NSApp targetForAction:action to:nil from:sender];
+    [self dispatchWorkspaceCommand:command completion:^(id value, NSError *error) {
+        if ([value isKindOfClass:NSNumber.class] && [value boolValue]) return;
+        if (!self.quitting && target && NSApp.keyWindow == window && window.firstResponder == responder &&
+            [self.webView.URL isEqual:location]) {
+            [NSApp sendAction:action to:target from:sender];
+        }
+    }];
+}
+
+- (void)workspaceUndo:(NSMenuItem *)sender {
+    [self dispatchHistoryCommand:@"undo" nativeAction:@selector(undo:) sender:sender];
+}
+
+- (void)workspaceRedo:(NSMenuItem *)sender {
+    [self dispatchHistoryCommand:@"redo" nativeAction:@selector(redo:) sender:sender];
+}
+
+- (WKWebViewConfiguration *)workspaceConfiguration {
+    return [[WKWebViewConfiguration alloc] init];
+}
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (![message.name isEqualToString:@"parallelSettings"] || message.webView != self.webView ||
+        !message.frameInfo.isMainFrame || ![self isWorkspaceURL:message.frameInfo.request.URL] ||
+        ![message.body isEqual:@"show"] || self.quitting) return;
+    [self showSettingsWindow];
+}
+
+- (void)showSettingsWindow {
+    if (!self.settingsWindow) {
+        NSRect screen = (self.window.screen ?: NSScreen.mainScreen).visibleFrame;
+        CGSize size = CGSizeMake(MIN(704, screen.size.width * .94), MIN(484, screen.size.height * .91));
+        self.settingsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
+            backing:NSBackingStoreBuffered defer:NO];
+        self.settingsWindow.contentMinSize = CGSizeMake(410, 330);
+        self.settingsWindow.releasedWhenClosed = NO;
+        self.settingsWindow.title = @"设置";
+        self.settingsWindow.backgroundColor = workspaceWindowBackgroundColor();
+        [self.settingsWindow center];
+
+        WKWebViewConfiguration *configuration = [self workspaceConfiguration];
+        configuration.websiteDataStore = self.webView.configuration.websiteDataStore;
+        self.settingsView = [[WKWebView alloc] initWithFrame:self.settingsWindow.contentView.bounds configuration:configuration];
+        self.settingsView.navigationDelegate = self;
+        self.settingsView.UIDelegate = self;
+        self.settingsWindow.contentView = self.settingsView;
+        NSURL *page = [self workspacePage:@"window=settings"];
+        [self.settingsView loadRequest:[NSURLRequest requestWithURL:page]];
+    }
+    [self.settingsWindow makeKeyAndOrderFront:nil];
+}
+
+- (NSURL *)workspacePage:(NSString *)query {
+    NSURLComponents *components = [NSURLComponents componentsWithURL:self.address resolvingAgainstBaseURL:YES];
+    components.path = @"/";
+    components.query = query;
+    components.fragment = [@"weave-session=" stringByAppendingString:self.uiSession];
+    return components.URL;
+}
+
+- (void)createWindow:(NSString *)name {
+    NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                              NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    NSRect screen = NSScreen.mainScreen.visibleFrame;
+    CGSize size = CGSizeMake(MIN(1360, screen.size.width * .94), MIN(850, screen.size.height * .94));
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+                                               styleMask:style backing:NSBackingStoreBuffered defer:NO];
+    self.window.title = name;
+    self.window.titleVisibility = NSWindowTitleHidden;
+    self.window.titlebarAppearsTransparent = YES;
+    self.window.backgroundColor = workspaceWindowBackgroundColor();
+    self.window.contentMinSize = CGSizeMake(380, 440);
+    self.window.releasedWhenClosed = NO;
+    [self.window center];
+    [self.window setFrameAutosaveName:@"ParallelWorkspace"];
+    self.downloads = NSMapTable.strongToStrongObjectsMapTable;
+
+    WKWebViewConfiguration *configuration = [self workspaceConfiguration];
+    [configuration.userContentController addScriptMessageHandler:self name:@"parallelSettings"];
+    self.webView = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:configuration];
+    self.webView.navigationDelegate = self;
+    self.webView.UIDelegate = self;
+    [self.webView addGestureRecognizer:[[NSMagnificationGestureRecognizer alloc]
+        initWithTarget:self action:@selector(canvasMagnified:)]];
+    self.window.contentView = self.webView;
+    [self.window makeFirstResponder:self.webView];
+    [self showWorkspaceWindow];
+}
+
+- (void)showWorkspaceWindow {
+    [self.window makeKeyAndOrderFront:nil];
+}
+
+- (void)collectOutput:(NSData *)data {
+    [self.output appendData:data];
+    NSString *log = [[NSString alloc] initWithData:self.output encoding:NSUTF8StringEncoding];
+    if (self.address == nil) {
+        NSArray<NSString *> *lines = [log componentsSeparatedByString:@"\n"];
+        for (NSUInteger i = 0; i + 1 < lines.count; i++) {
+            NSString *line = lines[i];
+            NSString *prefix = [line hasPrefix:@"Weave · "] ? @"Weave · " : @"并行 · ";
+            if ([line hasPrefix:[prefix stringByAppendingString:@"http://127.0.0.1:"]]) {
+                NSURL *url = [NSURL URLWithString:[line substringFromIndex:prefix.length]];
+                if (url.port.integerValue > 0) {
+                    self.address = url;
+                    NSURL *page = [self workspacePage:@"desktop=1"];
+                    [self.webView loadRequest:[NSURLRequest requestWithURL:page]];
+                }
+                break;
+            }
+        }
+    }
+    if (self.output.length > 8192) {
+        [self.output setData:[self.output subdataWithRange:NSMakeRange(self.output.length - 4096, 4096)]];
+    }
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)hasVisibleWindows {
+    [self showWorkspaceWindow];
+    return NO;
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+    return YES;
+}
+
+- (BOOL)isWorkspaceURL:(NSURL *)url {
+    return [url.scheme isEqualToString:self.address.scheme] &&
+           [url.host isEqualToString:self.address.host] &&
+           [url.port isEqualToNumber:self.address.port];
+}
+
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
+                                  decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
+    NSURL *url = action.request.URL;
+    if ([self isWorkspaceURL:url]) {
+        if (action.shouldPerformDownload) {
+            decision(WKNavigationActionPolicyDownload);
+        } else if (!action.targetFrame) {
+            [webView loadRequest:action.request];
+            decision(WKNavigationActionPolicyCancel);
+        } else {
+            decision(WKNavigationActionPolicyAllow);
+        }
+        return;
+    }
+    if (action.navigationType == WKNavigationTypeLinkActivated &&
+        ([url.scheme isEqualToString:@"https"] || [url.scheme isEqualToString:@"http"])) {
+        [NSWorkspace.sharedWorkspace openURL:url];
+    }
+    decision(WKNavigationActionPolicyCancel);
+}
+
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationResponse:(WKNavigationResponse *)navigation
+                                  decisionHandler:(void (^)(WKNavigationResponsePolicy))decision {
+    NSURLResponse *response = navigation.response;
+    if (![self isWorkspaceURL:response.URL]) {
+        decision(WKNavigationResponsePolicyCancel);
+        return;
+    }
+    NSString *disposition = [response isKindOfClass:NSHTTPURLResponse.class]
+        ? [(NSHTTPURLResponse *)response valueForHTTPHeaderField:@"Content-Disposition"] : nil;
+    BOOL download = [disposition.lowercaseString hasPrefix:@"attachment"] || !navigation.canShowMIMEType;
+    decision(download ? WKNavigationResponsePolicyDownload : WKNavigationResponsePolicyAllow);
+}
+
+- (void)webView:(WKWebView *)webView navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
+    download.delegate = self;
+}
+
+- (void)webView:(WKWebView *)webView navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download {
+    download.delegate = self;
+}
+
+- (void)webView:(WKWebView *)webView runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
+                                  initiatedByFrame:(WKFrameInfo *)frame
+                                  completionHandler:(void (^)(NSArray<NSURL *> *))complete {
+    if (![self isWorkspaceURL:frame.request.URL]) {
+        complete(nil);
+        return;
+    }
+    NSOpenPanel *panel = NSOpenPanel.openPanel;
+    panel.canChooseFiles = YES;
+    panel.canChooseDirectories = parameters.allowsDirectories;
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+    [panel beginSheetModalForWindow:webView.window ?: self.window completionHandler:^(NSModalResponse reply) {
+        complete(reply == NSModalResponseOK ? panel.URLs : nil);
+    }];
+}
+
+- (void)chooseDownloadDestination:(NSString *)filename inWindow:(NSWindow *)window completion:(void (^)(NSURL *))complete {
+    NSSavePanel *panel = NSSavePanel.savePanel;
+    panel.nameFieldStringValue = filename.lastPathComponent;
+    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse reply) {
+        complete(reply == NSModalResponseOK ? panel.URL : nil);
+    }];
+}
+
+- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response
+                               suggestedFilename:(NSString *)filename completionHandler:(void (^)(NSURL *))complete {
+    [self chooseDownloadDestination:filename inWindow:download.webView.window ?: self.window completion:^(NSURL *destination) {
+        if (!destination) {
+            complete(nil);
+            return;
+        }
+        NSURL *temporary = [destination.URLByDeletingLastPathComponent URLByAppendingPathComponent:
+                            [@".parallel-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+        BOOL replace = [NSFileManager.defaultManager fileExistsAtPath:destination.path];
+        [self.downloads setObject:@{@"temporary": temporary, @"destination": destination, @"replace": @(replace)}
+                           forKey:download];
+        complete(temporary);
+    }];
+}
+
+- (void)downloadDidFinish:(WKDownload *)download {
+    NSDictionary *paths = [self.downloads objectForKey:download];
+    [self.downloads removeObjectForKey:download];
+    if (!paths) return;
+    NSURL *temporary = paths[@"temporary"];
+    NSURL *destination = paths[@"destination"];
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSError *error = nil;
+    BOOL saved = [paths[@"replace"] boolValue]
+        ? [files replaceItemAtURL:destination withItemAtURL:temporary backupItemName:nil options:0 resultingItemURL:nil error:&error]
+        : [files moveItemAtURL:temporary toURL:destination error:&error];
+    if (!saved) {
+        [files removeItemAtURL:temporary error:nil];
+        [self showDownloadError:error];
+    }
+}
+
+- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)resumeData {
+    NSURL *temporary = [self.downloads objectForKey:download][@"temporary"];
+    if (temporary) [NSFileManager.defaultManager removeItemAtURL:temporary error:nil];
+    [self.downloads removeObjectForKey:download];
+    if (error.code != NSURLErrorCancelled) [self showDownloadError:error];
+}
+
+- (void)showDownloadError:(NSError *)error {
+    if (self.quitting) return;
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"无法保存下载";
+    alert.informativeText = error.localizedDescription ?: @"请选择可写入的文件夹后重试。";
+    [alert beginSheetModalForWindow:self.window completionHandler:nil];
+}
+
+- (void)applicationWillTerminate:(NSNotification *)note {
+    [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"parallelSettings"];
+    for (NSDictionary *paths in self.downloads.objectEnumerator) {
+        [NSFileManager.defaultManager removeItemAtURL:paths[@"temporary"] error:nil];
+    }
+}
+
+- (void)serverExited:(NSNumber *)status {
+    if (self.quitting) {
+        [NSApp replyToApplicationShouldTerminate:YES];
+    } else if (status.intValue != 0) {
+        NSString *log = [[NSString alloc] initWithData:self.output encoding:NSUTF8StringEncoding];
+        [self reportError:[log stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+    } else {
+        [NSApp terminate:nil];
+    }
+}
+
+- (void)reportError:(NSString *)reason {
+    self.exitStatus = 1;
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"Weave 暂时无法启动";
+    alert.informativeText = reason.length ? reason : @"请重新打开应用。";
+    [alert runModal];
+    [NSApp terminate:nil];
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    if (!self.server.isRunning) return NSTerminateNow;
+    if (self.quitting) return NSTerminateLater;
+    self.quitting = YES;
+    if (![self isWorkspaceURL:self.webView.URL]) {
+        [self.server terminate];
+        return NSTerminateLater;
+    }
+    // Give the workspace a chance to persist an in-flight pan before stopping the service.
+    NSTimer *timeout = [NSTimer timerWithTimeInterval:0.3 repeats:NO block:^(NSTimer *timer) {
+        if (self.server.isRunning) [self.server terminate];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:timeout forMode:NSRunLoopCommonModes];
+    [NSRunLoop.mainRunLoop addTimer:timeout forMode:NSModalPanelRunLoopMode];
+    [self.webView evaluateJavaScript:@"window.dispatchEvent(new Event('parallel:checkpoint'))"
+                  completionHandler:^(id result, NSError *error) {
+        if (!timeout.isValid) return;
+        [timeout invalidate];
+        if (self.server.isRunning) [self.server terminate];
+    }];
+    return NSTerminateLater;
+}
+
+@end
+
+#ifndef PARALLEL_DESKTOP_TEST
+int main(void) {
+    @autoreleasepool {
+        NSApplication *app = NSApplication.sharedApplication;
+        app.activationPolicy = NSApplicationActivationPolicyRegular;
+        ParallelLauncher *launcher = [[ParallelLauncher alloc] init];
+        app.delegate = launcher;
+        [app run];
+        return launcher.exitStatus;
+    }
+}
+#endif

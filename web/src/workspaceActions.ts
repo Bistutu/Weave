@@ -1,0 +1,388 @@
+import { nextTick } from 'vue'
+import type { ComputedRef, Ref } from 'vue'
+import { ApiError, message } from './api.ts'
+import { parseView } from './model.ts'
+import type { Change, Filter, Project, Task, TaskIndex, TopicMoveGroup, ViewState } from './model.ts'
+import type { MainWorkspaceView } from './workspaceViews.ts'
+import type { HistoryCommand, HistoryStep, TaskMarks, TaskUndo, TaskWrite } from './taskUndo.ts'
+import type { CommitTask, createTaskHistoryReplay } from './taskHistoryReplay.ts'
+
+export interface AppActionHost {
+  state: ViewState
+  scope: ComputedRef<Task[]>
+  visible: ComputedRef<Task[]>
+  detailsOpen: Ref<boolean>
+  relationsOpen: Ref<boolean>
+  searchOpen: Ref<boolean>
+  navOpen: Ref<boolean>
+  resumed: Ref<boolean>
+  sidebarDocked: ComputedRef<boolean>
+  canDockSidebar: Ref<boolean>
+  error: Ref<string>
+  changing: ComputedRef<boolean>
+  index: ComputedRef<TaskIndex>
+  projectIndex: ComputedRef<Map<number, Project>>
+  search: Ref<HTMLInputElement | undefined>
+  board: Ref<{ focusTask: (id: number) => Promise<boolean> | boolean } | undefined>
+  mind: ComputedRef<{
+    beforeLeave: () => Promise<boolean> | boolean
+    focusNextResult: (id: number, next: typeof import('./taskResultNavigation.ts').nextVisibleTask) => void
+    focusCanvas: () => void
+    focusTopic: (id: number) => boolean
+    firstResult: () => number | undefined
+    openHelp: () => void
+  } | undefined>
+  inspector: Ref<{ taskId: number; destinationInDiagram: (branch?: number | null) => Partial<ViewState> | undefined } | undefined>
+  isDisposed: () => boolean
+  leaveCanvas: () => Promise<boolean> | boolean
+  captureViewFocus: () => () => boolean
+  canRestoreFocus: (focused: Element | null) => boolean
+  loadOutlineProjections: () => Promise<void>
+  hasTerminals: () => boolean
+  loadTerminals: () => Promise<void>
+  reviewOrigin: () => ViewState | undefined
+  rememberLeavingView: (next: ViewState['view']) => void
+  previousView: (view: MainWorkspaceView) => ViewState | undefined
+  switchView: (view: MainWorkspaceView | 'leaves', terminalBranch?: number) => Promise<void>
+  reviewingRelatedTask: (id: number) => boolean
+  navigate: (fields: Partial<ViewState>, replace?: boolean) => void
+  navigateScope: (filter: Filter, projectId: number | null, follow?: () => boolean) => Promise<void>
+  checkRoute: () => void
+  closePopups: () => void
+  closeNavigation: (focus?: boolean) => void
+  closeOptions: (focus?: boolean) => void
+  closeEditor: () => void
+  updatePreferences: (patch: { sidebarPinned: boolean }) => void
+  setBoardFocus: (fn: (view: { focusTask: (id: number) => Promise<boolean> | boolean }) => void) => void
+  focusWorkspace: () => void
+  focusWorkspaceSelection: () => void
+  selectTask: (id: number | null, replace?: boolean) => void
+  inspectMindTask: (id: number, relations?: boolean) => void
+  accept: (change: Change, action?: TaskUndo, text?: string, replay?: HistoryStep, writes?: readonly Change[]) => Promise<void>
+  acceptImages: (change: Change, writes?: readonly Change[]) => Promise<void>
+  commitTask: CommitTask
+  writeTask: (task: Task, mutation: TaskWrite, replay?: HistoryStep) => Promise<Change | undefined>
+  writeTopicGroups: (moves: TopicMoveGroup[], id: number, replay?: HistoryStep) => Promise<Change | undefined>
+  refresh: () => Promise<void>
+  cutHistory: (revision: number) => void
+  finishStatusChange: (id: number, route: string, focused: Element | null, replay?: boolean) => Promise<void>
+  notice: (text: string, step?: HistoryStep) => void
+}
+
+export async function runShowSearch(ctx: AppActionHost) {
+  if (!await ctx.leaveCanvas()) return
+  if (ctx.state.view !== 'board') void ctx.loadOutlineProjections().catch(() => undefined)
+  ctx.closePopups()
+  ctx.searchOpen.value = true
+  await nextTick()
+  ctx.search.value?.focus()
+  ctx.search.value?.select()
+}
+
+export async function runToggleNavigation(ctx: AppActionHost) {
+  if (ctx.navOpen.value) { ctx.closeNavigation(); return }
+  if (ctx.sidebarDocked.value) {
+    ctx.updatePreferences({ sidebarPinned: false })
+    ctx.closeNavigation()
+    return
+  }
+  if (!await ctx.leaveCanvas()) return
+  ctx.closeOptions()
+  if (ctx.canDockSidebar.value) ctx.updatePreferences({ sidebarPinned: true })
+  else ctx.navOpen.value = true
+  await nextTick()
+  document.querySelector<HTMLElement>('.sidebar button[aria-pressed=true]')?.focus()
+}
+
+export async function runFocusTaskResult(ctx: AppActionHost, id: number, replace = false, keepScope = false) {
+  await nextTick()
+  const diagram = ctx.mind.value
+  if (diagram && (await diagram.focusTopic(id) || keepScope)) return
+  if (!id || ctx.visible.value.some(task => task.id === id)) ctx.navigate({ task: id }, replace)
+  else runSelectHiddenTask(ctx, ctx.scope.value, id, replace)
+  await nextTick()
+  if (ctx.mind.value) await ctx.mind.value.focusTopic(id)
+  else if (ctx.board.value) await ctx.board.value.focusTask(id)
+  else if (ctx.state.view === 'board') {
+    const ready = ctx.captureViewFocus()
+    ctx.setBoardFocus(view => { if (ready()) void view.focusTask(id) })
+  }
+}
+
+export async function runNavigateScope(ctx: AppActionHost, filter: Filter, projectId: number | null, follow?: () => boolean) {
+  if (!await ctx.leaveCanvas() || follow && !follow()) return
+  ctx.detailsOpen.value = false
+  ctx.navigate({ filter, priority: '', project: projectId, branch: null, owner: '', query: '', task: null })
+  ctx.closePopups()
+  if (follow) {
+    const ready = ctx.captureViewFocus()
+    await nextTick()
+    if (ready()) ctx.focusWorkspace()
+  }
+}
+
+export async function runResetFilters(ctx: AppActionHost) {
+  if (!await ctx.leaveCanvas()) return
+  ctx.navigate({ filter: 'all', priority: '', query: '', owner: '', task: null })
+}
+
+export async function runReturnToMap(ctx: AppActionHost) {
+  const diagram = ctx.mind.value
+  const { branch, view } = ctx.state
+  if (!branch || (diagram && !await diagram.beforeLeave()) || ctx.state.branch !== branch || ctx.state.view !== view) return
+  ctx.navigate({ branch: null })
+  await nextTick()
+  if (ctx.state.task && await ctx.mind.value?.focusTopic(ctx.state.task)) return
+  ctx.focusWorkspace()
+}
+
+export async function runScopeFilterChanged(ctx: AppActionHost, event: Event, field: 'filter' | 'priority' | 'owner') {
+  const select = event.target as HTMLSelectElement
+  const value = select.value
+  if (!await ctx.leaveCanvas()) { select.value = ctx.state[field]; return }
+  ctx.detailsOpen.value = false
+  ctx.navigate({ [field]: value, task: null })
+}
+
+export async function runFinishStatusChange(ctx: AppActionHost, id: number, route: string, focused: Element | null, replay = false) {
+  await nextTick()
+  if (route !== location.search || ctx.reviewingRelatedTask(id)) return
+  if (ctx.visible.value.some(item => item.id === id)) {
+    if (replay && ctx.canRestoreFocus(focused)) await runFocusTaskResult(ctx, id, true, true)
+    return
+  }
+  if (ctx.state.task !== id) return
+  const active = document.activeElement
+  const canAdvance = ctx.canRestoreFocus(focused) || active?.matches('.mind-scroll') || active?.closest(`[data-task="${id}"]`)
+  ctx.detailsOpen.value = false
+  ctx.navigate({ task: null }, true)
+  if (!canAdvance) return
+  const follow = ctx.captureViewFocus()
+  await nextTick()
+  if (!follow()) return
+  if (ctx.mind.value) {
+    const navigation = await import('./taskResultNavigation.ts').catch(() => undefined)
+    if (!follow()) return
+    if (navigation) ctx.mind.value?.focusNextResult(id, navigation.nextVisibleTask)
+    else ctx.focusWorkspace()
+  } else {
+    const next = ctx.visible.value.find(item => item.id > id) ?? ctx.visible.value.at(-1)
+    if (next && ctx.state.view === 'board') await runFocusTaskResult(ctx, next.id, true)
+    else ctx.focusWorkspace()
+  }
+}
+
+export async function runPastePlan(ctx: AppActionHost, text: string, projectId: number, parentId = 0) {
+  const canFollow = ctx.captureViewFocus()
+  const { commitClipboardPlan } = await import('./clipboardSubmission.ts')
+  if (ctx.isDisposed()) return
+  const change = await commitClipboardPlan(text, { projectId, parentId }, ctx.commitTask)
+  const task = change.tasks?.[0]
+  if (task && canFollow()) await runFocusTaskResult(ctx, task.id, false, change.replayed)
+}
+
+export async function runLocateInDiagram(ctx: AppActionHost, id: number) {
+  if (ctx.state.view === 'board') {
+    const destination = ctx.inspector.value?.destinationInDiagram(ctx.previousView('mind')?.branch)
+    if (!destination) return
+    ctx.searchOpen.value = false
+    ctx.navigate(destination)
+  } else if (ctx.state.view === 'leaves') await ctx.switchView('mind')
+  else if (!await ctx.leaveCanvas()) return
+  if (ctx.state.view !== 'leaves') {
+    ctx.detailsOpen.value = false
+    await runFocusTaskResult(ctx, id)
+  }
+}
+
+export async function runAttachDroppedImages(ctx: AppActionHost, id: number, files: File[]) {
+  if (!await ctx.leaveCanvas() || ctx.isDisposed() || !ctx.index.value.tasks.has(id)) return
+  if (ctx.inspector.value?.taskId !== id || ctx.relationsOpen.value) {
+    if (ctx.state.view === 'board') ctx.selectTask(id)
+    else ctx.inspectMindTask(id)
+  }
+  const mod = await import('./taskImageDrop.ts')
+  await mod.uploadDroppedTaskImages(id, files, ctx.acceptImages, ctx.isDisposed, ctx.notice)
+}
+
+export async function runSavedProject(ctx: AppActionHost, change: Change, feedback: string, undo?: TaskUndo) {
+  ctx.closeEditor()
+  await nextTick()
+  const follow = ctx.captureViewFocus()
+  if (undo) ctx.cutHistory(change.revision - 1)
+  await ctx.accept(change, undo, feedback)
+  const id = change.projects?.[0]?.id
+  if (id && follow()) void ctx.navigateScope('all', id, follow)
+}
+
+export async function runSavedTask(ctx: AppActionHost, change: Change, feedback: string | undefined, step?: HistoryStep) {
+  ctx.closeEditor()
+  const task = change.tasks?.[0]
+  if (task && !ctx.reviewingRelatedTask(task.id)) await runFocusTaskResult(ctx, task.id)
+  if (!feedback) return
+  ctx.notice(feedback, !change.replayed && step && step.revision === change.revision ? step : undefined)
+}
+
+export async function runReplayTaskChange(
+  ctx: AppActionHost,
+  history: Parameters<ReturnType<typeof createTaskHistoryReplay>>[0],
+  command: HistoryCommand,
+  cached: { fn?: ReturnType<typeof createTaskHistoryReplay> },
+) {
+  const action = history.get(command)
+  if (!action || ctx.changing.value) return
+  if (!cached.fn) {
+    const follow = ctx.captureViewFocus()
+    try {
+      const { createTaskHistoryReplay } = await import('./taskHistoryReplay.ts')
+      if (!follow() || history.get(command) !== action || ctx.changing.value) return
+      cached.fn ??= createTaskHistoryReplay({
+        tasks: () => ctx.index.value.tasks, projects: () => ctx.projectIndex.value, commitTask: ctx.commitTask,
+        writeTask: ctx.writeTask, writeTopicGroups: ctx.writeTopicGroups, refresh: ctx.refresh, notice: ctx.notice,
+        reportError: text => { ctx.error.value = text }, changing: () => ctx.changing.value,
+        leaveCanvas: ctx.leaveCanvas, finishStatusChange: ctx.finishStatusChange, canRestoreFocus: ctx.canRestoreFocus,
+        focusWorkspaceSelection: ctx.focusWorkspaceSelection, focusWorkspace: ctx.focusWorkspace,
+        focusProject: id => { void ctx.navigateScope('all', id) }, focusTaskResult: (id, replace) => runFocusTaskResult(ctx, id, replace),
+        reviewingRelatedTask: ctx.reviewingRelatedTask, focusTopic: id => ctx.mind.value?.focusTopic(id),
+        currentBranch: () => ctx.state.branch,
+      })
+    } catch (e) {
+      if (follow()) ctx.error.value = message(e)
+      return
+    }
+  }
+  await cached.fn(history, command)
+}
+
+export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView | 'leaves', terminalBranch?: number) {
+  if (ctx.state.view === view) { ctx.closeNavigation(); ctx.closeOptions(); return }
+  if (!await ctx.leaveCanvas()) return
+  if (view === 'leaves' && !ctx.hasTerminals()) {
+    const canEnter = ctx.captureViewFocus()
+    try { await ctx.loadTerminals() }
+    catch { ctx.notice('暂时无法打开末端任务，请重试。'); return }
+    if (!canEnter()) return
+  }
+  const from = ctx.state.view
+  ctx.detailsOpen.value = false
+  const review = (from === 'leaves' || view === 'leaves') && from !== 'board' && view !== 'board'
+  if (view === 'leaves') {
+    const branch = terminalBranch ?? ctx.state.branch
+    const project = terminalBranch ? ctx.index.value.tasks.get(terminalBranch)?.projectId ?? ctx.state.project : ctx.state.project
+    ctx.navigate({ view, branch, project })
+  } else if (view === 'board' || from === 'board') {
+    const destination = ctx.previousView(view)
+    ctx.searchOpen.value = false
+    ctx.navigate({ ...(destination ?? parseView('')), view })
+    ctx.resumed.value = view === 'mind' && Boolean(destination)
+  } else {
+    if (from === 'leaves') ctx.searchOpen.value = false
+    ctx.navigate(ctx.reviewOrigin() ?? { view })
+  }
+  ctx.checkRoute()
+  ctx.closeOptions()
+  ctx.closeNavigation(!review)
+  if (review) await nextTick(() => ctx.mind.value?.focusCanvas())
+}
+
+export async function runChangeMarks(ctx: AppActionHost, task: Task, marks: TaskMarks) {
+  try {
+    const { marksFeedback, undoForMarks } = await import('./taskMarks.ts')
+    await ctx.commitTask(w => w.mutateTask(task, { kind: 'marks', value: marks }), c => undoForMarks(task, c), marksFeedback(marks))
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 409 || e.status === 404)) await ctx.refresh()
+    ctx.error.value = message(e)
+  }
+}
+
+export async function runAcceptImages(
+  ctx: AppActionHost,
+  pendingWrite: () => Promise<void> | undefined,
+  change: Change,
+  writes?: readonly Change[],
+) {
+  const images = await import('./taskAttachments.ts')
+  while (pendingWrite()) await pendingWrite()
+  if (ctx.isDisposed()) return
+  const tasks = ctx.index.value.tasks
+  await ctx.accept(images.withImagePreview(change, tasks), images.undoForImages(change),
+    change.imageChange && images.imageFeedback(change.imageChange), undefined, writes?.map(w => images.withImagePreview(w, tasks)))
+}
+
+export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
+  ctx.relationsOpen.value = false
+  if (ctx.state.view === 'board') {
+    const task = ctx.state.task
+    ctx.selectTask(null)
+    const canRestore = ctx.captureViewFocus()
+    void nextTick(async () => {
+      if (!canRestore() || (task && await ctx.board.value?.focusTask(task))) return
+      if (canRestore()) focusNav()
+    })
+  } else {
+    ctx.detailsOpen.value = false
+    if (ctx.state.task) void ctx.mind.value?.focusTopic(ctx.state.task)
+  }
+}
+
+export function runSearchConfirm(ctx: AppActionHost, id?: number) {
+  id ??= ctx.state.view === 'board' ? ctx.visible.value[0]?.id : ctx.mind.value?.firstResult()
+  if (!id) return
+  if (ctx.state.view !== 'board') {
+    ctx.navigate({ task: id })
+    void nextTick(() => ctx.mind.value?.focusTopic(id))
+  } else ctx.selectTask(id)
+}
+
+export function runRestore(ctx: AppActionHost, savedReview: string | undefined) {
+  ctx.closeOptions()
+  ctx.resumed.value = false
+  const target = parseView(location.search)
+  ctx.rememberLeavingView(target.view)
+  if (target.view !== ctx.state.view) ctx.detailsOpen.value = false
+  Object.assign(ctx.state, target)
+  ctx.checkRoute()
+  return savedReview
+}
+
+export async function runToggleOptions(ctx: AppActionHost, optionsOpen: Ref<boolean>, focusButton: () => void) {
+  if (optionsOpen.value) { ctx.closeOptions(true); return }
+  if (!await ctx.leaveCanvas()) return
+  ctx.closeNavigation(false)
+  optionsOpen.value = true
+  await nextTick(focusButton)
+}
+
+export async function runOpenHelp(ctx: AppActionHost) {
+  const diagram = ctx.mind.value
+  if (!diagram || !await diagram.beforeLeave()) return
+  ctx.closePopups()
+  diagram.openHelp()
+}
+
+export function runSelectHiddenTask(ctx: AppActionHost, scope: readonly Task[], id: number, replace: boolean) {
+  const task = ctx.index.value.tasks.get(id)
+  if (!task) return
+  const branch = ctx.state.branch && scope.some(item => item.id === id) ? ctx.state.branch : null
+  const project = !branch && (ctx.state.branch || ctx.state.project) ? task.projectId : ctx.state.project
+  ctx.navigate({ task: id, project, filter: 'all', priority: '', query: '', owner: '', branch }, replace)
+}
+
+let loadingImageDrop: Promise<((event: DragEvent) => void) | void> | undefined
+export async function runLazyImageDrop(
+  ctx: AppActionHost,
+  type: string,
+  target: EventTarget | null,
+  files: File[],
+  setHandler: (h: (event: DragEvent) => void) => void,
+) {
+  loadingImageDrop ??= import('./taskImageDrop.ts').then(m => {
+    const h = m.createTaskImageDrop((id, list) => runAttachDroppedImages(ctx, id, list))
+    setHandler(h)
+    return h
+  }, () => { loadingImageDrop = undefined })
+  const h = await loadingImageDrop
+  if (h && !ctx.isDisposed()) {
+    h({ type, target, preventDefault() {}, stopPropagation() {}, dataTransfer: { types: ['Files'], files, dropEffect: 'copy' } } as unknown as DragEvent)
+  }
+}

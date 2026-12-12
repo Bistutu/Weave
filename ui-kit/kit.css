@@ -1,0 +1,47 @@
+.stylebook.app-shell { height: auto; min-height: 100dvh; background: var(--ui-paper); color: var(--ui-ink); }
+.book-top, .book { width: min(954px, calc(100% - 38px)); margin-inline: auto; }
+.book-top { min-height: 66px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--ui-line); gap: 12px; flex-wrap: wrap; padding-block: 10px; }
+.book-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 18px; font-weight: 700; color: var(--ui-brand-strong); letter-spacing: var(--ui-wordmark-spacing); }
+.book-top nav { display: flex; flex-wrap: wrap; gap: 14px; color: var(--ui-muted); font-size: 13px; }
+.book-top nav a:hover { color: var(--ui-ink); }
+.theme-switch { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--ui-radius-control); background: var(--ui-control); border: 1px solid var(--ui-line-subtle); }
+.theme-switch button { min-height: 26px; padding: 0 10px; border: 0; border-radius: var(--ui-radius-sm); background: transparent; color: var(--ui-muted); font-size: 12px; font-weight: 600; transition: background-color var(--status-time) ease, color var(--status-time) ease; }
+.theme-switch button[aria-pressed="true"] { background: var(--ui-paper); color: var(--ui-ink); box-shadow: var(--ui-switch-shadow); }
+.book { padding: 34px 0 64px; }
+.book h1 { font-size: clamp(29px, 5vw, 43px); letter-spacing: -.035em; line-height: 1.24; }
+.book-caption { margin-top: 8px; color: var(--ui-muted); }
+.book > section { padding-block: 28px; border-bottom: 1px solid var(--ui-line); }
+.book > section > h2 { margin-bottom: 13px; font-weight: 660; font-size: 20px; }
+.swatches, .examples, .sample-map { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.swatches { margin-bottom: 18px; }
+.swatches > span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ui-muted); }
+.swatches i { width: 22px; height: 22px; display: block; background: var(--swatch); border: 1px solid var(--ui-line); border-radius: var(--ui-radius-sm); }
+.book .mind-node { width: 176px; min-height: 64px; }
+.sample-connector { position: relative; width: 35px; height: 2px; background: var(--ui-ink-hierarchy); }
+.sample-connector::after { position: absolute; content: ''; right: -2px; top: -3px; border-block: 4px solid transparent; border-inline-start: 6px solid var(--ui-ink-hierarchy); }
+.sample-icon { display: grid; place-items: center; width: 12px; height: 12px; border: 1px solid currentColor; border-radius: 50%; font-style: normal; line-height: 1; }
+.sample-icon.todo { border-style: dashed; }
+.sample-icon.doing { background: linear-gradient(90deg, transparent 50%, currentColor 50%); }
+.sample-icon.waiting::after { content: ''; width: 3px; height: 4px; border-inline-start: 1px solid currentColor; border-bottom: 1px solid currentColor; }
+.sample-icon.review { transform: rotate(45deg) scale(.8); border-radius: 0; }
+.sample-icon.done { color: var(--ui-on-brand); background: var(--ui-done); font-size: 9px; }
+.sample-icon.blocked { font-size: 8px; }
+.sample-source { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: 8px; }
+.sample-copy-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sample-source pre { grid-column: 1 / -1; padding: 12px; margin: 0; overflow-x: auto; background: var(--ui-control); border: 1px solid var(--ui-line-subtle); border-radius: var(--ui-radius-control); line-height: 1.5; font-size: 12px; }
+#copy-result { color: var(--ui-muted); font-size: 12px; margin-top: 10px; }
+.control-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.control-row + .control-row { margin-top: 14px; }
+.sample-toast { pointer-events: auto; }
+.sample-stack { width: 176px; height: 42px; }
+.sample-board-card { width: 224px; }
+.sample-board-card .board-card { position: static; }
+.project-swatches { margin-bottom: 0; }
+.project-swatches .swatch-dot { background: var(--project-tint); border-color: var(--project-dot); }
+.book-settings { height: 266px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius-card); overflow: hidden; }
+#motion > .settings-field, #motion-sample { max-width: 480px; }
+@media (max-width: 448px) { .sample-map { gap: 7px; } .sample-connector { width: 16px; } }
+@media (max-width: 419px) {
+  .sample-map { width: max-content; flex-direction: column; }
+  .sample-connector { margin-block: 6px; transform: rotate(90deg); }
+}

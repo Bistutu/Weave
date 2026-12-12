@@ -1,0 +1,15 @@
+        <div class="platforms" data-release="$release">
+          <p class="release-build">$release_label</p>
+          <article class="platform">
+            <div class="platform-row">
+              <div><h3>macOS</h3><p>$mac_requirements</p></div>
+              <a class="primary" href="$base/$mac" download>$mac_action</a>
+            </div>
+            <details class="platform-guide">
+              <summary>安装说明</summary>
+              <p>$mac_guide</p>
+            </details>
+          </article>
+$portable
+          <a class="download-integrity" href="$base/SHA256SUMS.txt" download>下载校验和</a>
+        </div>

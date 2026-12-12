@@ -1,0 +1,281 @@
+<script lang="ts">
+import { message } from './api'
+
+export function measureMarkAnchor(view: HTMLElement | undefined, anchor: Element) {
+  if (!view || !anchor.isConnected) return
+  return { view: view.getBoundingClientRect(), bounds: anchor.getBoundingClientRect() }
+}
+
+export async function openMarkPopover(
+  key: string,
+  target: Element | Event,
+  ctx: {
+    active: { value: string }
+    selectedKeys: { value: ReadonlySet<string> | undefined }
+    diagramKey: { value: string }
+    busy: { value: boolean }
+    inline: { value: unknown }
+    viewport: { value: HTMLElement | undefined }
+    error: { value: string }
+    camera: { reveal: (key: string) => Promise<unknown> }
+    choose: (key: string, focus?: boolean, keepSelection?: boolean) => void
+    closeMenu: () => void
+  },
+  markAnchor: { value: ReturnType<typeof measureMarkAnchor> },
+  nextRequest: () => number,
+  getRequest: () => number,
+  invalidateInlineOpening: () => void,
+  closeActions: () => void,
+) {
+  const anchor = target instanceof Element ? target : target.currentTarget as Element
+  invalidateInlineOpening()
+  if (markAnchor.value && key === ctx.active.value) { closeActions(); return }
+  const select = key !== ctx.active.value || Boolean(ctx.selectedKeys.value && !ctx.selectedKeys.value.has(key))
+  if (select) ctx.choose(key, false, ctx.selectedKeys.value?.has(key))
+  else ctx.closeMenu()
+  const request = nextRequest(), scope = ctx.diagramKey.value
+  const current = () => request === getRequest() && key === ctx.active.value && scope === ctx.diagramKey.value && !ctx.busy.value && !ctx.inline.value
+  try {
+    if (select) await ctx.camera.reveal(key)
+    if (!current()) return
+    markAnchor.value = measureMarkAnchor(ctx.viewport.value, anchor)
+  } catch (e) { if (current()) ctx.error.value = message(e) }
+}
+</script>
+
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import Icon from './Icon.vue'
+import { priorities, priorityLabels } from './model'
+import type { Priority, Task } from './model'
+import type { TaskMarks } from './taskUndo'
+import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
+
+const props = defineProps<{
+  anchor: { view: DOMRectReadOnly; bounds: DOMRectReadOnly }
+  task: Task
+  changing: boolean
+}>()
+const emit = defineEmits<{
+  close: []
+  marks: [task: Task, marks: TaskMarks]
+}>()
+
+const panel = ref<HTMLElement>()
+const expanded = ref(false)
+const customInput = ref('')
+const activeMarkers = computed(() => props.task.markers ?? [])
+const markerSet = computed(() => new Set(activeMarkers.value))
+const atLimit = computed(() => activeMarkers.value.length >= maxTaskMarkers)
+const canAddCustom = computed(() => {
+  const normalized = normalizeMarker(customInput.value)
+  return Boolean(normalized && !props.changing && (markerSet.value.has(normalized) || !atLimit.value))
+})
+
+function placePopover() {
+  const el = panel.value
+  if (!el) return
+  const { view, bounds } = props.anchor
+  const width = el.offsetWidth
+  const height = el.offsetHeight
+  const left = bounds.left - view.left
+  const below = bounds.bottom - view.top + 6
+  const above = bounds.top - view.top - height - 6
+  const top = below + height <= view.height - 8 ? below : above
+  el.style.left = Math.max(8, Math.min(left, view.width - width - 8)) + 'px'
+  el.style.top = Math.max(8, Math.min(top, view.height - height - 8)) + 'px'
+}
+
+onMounted(() => {
+  placePopover()
+  panel.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+})
+watch(expanded, () => { void nextTick(placePopover) })
+
+function pickPriority(priority: Priority) {
+  if (props.changing || (props.task.priority ?? '') === priority) return
+  emit('marks', props.task, { priority })
+}
+
+function pickMarker(emoji: string) {
+  if (props.changing) return
+  const next = toggleMarker(activeMarkers.value, emoji)
+  if (next) emit('marks', props.task, { markers: next })
+}
+
+function submitCustom() {
+  const normalized = normalizeMarker(customInput.value)
+  if (!normalized || props.changing) return
+  const next = toggleMarker(activeMarkers.value, normalized)
+  if (!next) return
+  customInput.value = ''
+  emit('marks', props.task, { markers: next })
+}
+</script>
+
+<template>
+  <div ref="panel" class="mark-popover" role="dialog" aria-label="重要等级与表情标记"
+    @keydown.esc.stop.prevent="emit('close')">
+    <div class="mark-quick-bar" role="group" aria-label="快捷表情标记">
+      <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="mark-emoji-btn"
+        :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
+        :title="markerSet.has(emoji) ? '移除 ' + emoji : '添加 ' + emoji"
+        @click="pickMarker(emoji)">{{ emoji }}</button>
+      <button type="button" class="mark-expand-btn" :aria-expanded="expanded"
+        :title="expanded ? '收起更多表情' : '更多表情'" :aria-label="expanded ? '收起更多表情' : '更多表情'"
+        @click="expanded = !expanded">
+        <Icon name="down" :size="13" :class="{ rotated: expanded }" />
+      </button>
+    </div>
+
+    <div class="mark-priority-row" role="group" aria-label="重要等级">
+      <span class="mark-section-label">重要等级</span>
+      <div class="mark-priority-pills">
+        <button type="button" class="mark-prio-btn" data-priority="none"
+          :aria-pressed="!task.priority" :disabled="changing" @click="pickPriority('')">无</button>
+        <button v-for="level in priorities" :key="level" type="button" class="mark-prio-btn"
+          :data-priority="level" :aria-pressed="task.priority === level" :disabled="changing"
+          @click="pickPriority(level)">{{ priorityLabels[level] }}</button>
+      </div>
+    </div>
+
+    <div v-if="expanded" class="mark-catalog">
+      <div v-for="group in markerGroups" :key="group.label" class="mark-group">
+        <span class="mark-group-label">{{ group.label }}</span>
+        <div class="mark-grid">
+          <button v-for="emoji in group.items" :key="emoji" type="button" class="mark-emoji-btn"
+            :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
+            :title="markerSet.has(emoji) ? '移除 ' + emoji : '添加 ' + emoji"
+            @click="pickMarker(emoji)">{{ emoji }}</button>
+        </div>
+      </div>
+      <form class="mark-custom-form" @submit.prevent="submitCustom">
+        <input v-model="customInput" type="text" maxlength="16" aria-label="自定义表情"
+          placeholder="输入或粘贴自定义表情…" :disabled="changing">
+        <button type="submit" class="button quiet" :disabled="!canAddCustom">添加</button>
+      </form>
+      <p v-if="atLimit" class="mark-limit-hint" role="status">已达上限（{{ maxTaskMarkers }} 个），点击已选表情可移除</p>
+    </div>
+  </div>
+</template>
+
+<style>
+.mark-popover {
+  position: absolute;
+  z-index: 6;
+  width: min(286px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-panel);
+  background: var(--ui-paper);
+  box-shadow: var(--ui-shadow-menu);
+  display: grid;
+  gap: 8px;
+}
+.mark-quick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+}
+.mark-emoji-btn, .mark-expand-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  font-size: 15px;
+  line-height: 1;
+  transition: background-color var(--status-time) ease, transform .12s var(--motion-ease);
+}
+.mark-emoji-btn:hover:not(:disabled), .mark-expand-btn:hover:not(:disabled) {
+  background: var(--ui-hover);
+}
+.mark-emoji-btn:active:not(:disabled) { transform: scale(.92); }
+.mark-emoji-btn[aria-pressed="true"] {
+  background: var(--ui-selection);
+  border-color: color-mix(in srgb, var(--ui-brand) 36%, transparent);
+}
+.mark-emoji-btn:disabled { opacity: .42; cursor: not-allowed; }
+.mark-expand-btn { color: var(--ui-muted); margin-inline-start: auto; }
+.mark-expand-btn svg { transition: transform var(--status-time) var(--motion-ease); }
+.mark-expand-btn svg.rotated { transform: rotate(180deg); }
+.mark-priority-row {
+  display: grid;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px solid var(--ui-line-subtle);
+}
+.mark-section-label, .mark-group-label {
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.mark-priority-pills {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+.mark-prio-btn {
+  min-height: 26px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-control);
+  color: var(--ui-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: background-color var(--status-time) ease, border-color var(--status-time) ease;
+}
+.mark-prio-btn:hover:not(:disabled) { background: var(--ui-hover); color: var(--ui-ink); }
+.mark-prio-btn[data-priority="urgent"] { color: var(--ui-prio-urgent); background: var(--ui-prio-urgent-bg); }
+.mark-prio-btn[data-priority="high"] { color: var(--ui-prio-high); background: var(--ui-prio-high-bg); }
+.mark-prio-btn[data-priority="medium"] { color: var(--ui-prio-medium); background: var(--ui-prio-medium-bg); }
+.mark-prio-btn[data-priority="low"] { color: var(--ui-prio-low); background: var(--ui-prio-low-bg); }
+.mark-prio-btn[aria-pressed="true"] {
+  border-color: currentColor;
+  font-weight: 700;
+}
+.mark-prio-btn[data-priority="none"][aria-pressed="true"] {
+  background: var(--ui-selection);
+  color: var(--ui-brand);
+  border-color: color-mix(in srgb, var(--ui-brand) 42%, transparent);
+}
+.mark-catalog {
+  display: grid;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--ui-line-subtle);
+}
+.mark-group { display: grid; gap: 4px; }
+.mark-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
+}
+.mark-grid .mark-emoji-btn { width: 100%; height: 28px; }
+.mark-custom-form {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.mark-custom-form input {
+  flex: 1;
+  min-width: 0;
+  height: 29px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-control);
+  color: var(--ui-ink);
+  font-size: 12px;
+}
+.mark-custom-form .button { min-height: 29px; padding: 0 9px; font-size: 12px; flex: none; }
+.mark-limit-hint { margin: 0; color: var(--ui-muted); font-size: 11px; }
+</style>

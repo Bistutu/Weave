@@ -1,0 +1,312 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and verify all release packages without publishing a GitHub Release
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+  GO_VERSION: '1.27.x'
+  ZIG_VERSION: '0.15.1'
+  ZIG_LINUX_X64_SHA256: 'c61c5da6edeea14ca51ecd5e4520c6f4189ef5250383db33d01848293bfafe05'
+
+jobs:
+  prepare:
+    name: Validate release metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build: ${{ steps.meta.outputs.build }}
+      release_id: ${{ steps.meta.outputs.release_id }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read and validate package.json version metadata
+        id: meta
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+
+          meta = json.loads(Path("package.json").read_text(encoding="utf-8"))
+          version = meta["version"]
+          build = meta["macosBuildVersion"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit(f"Invalid package.json version: {version!r}")
+          if not re.fullmatch(r"[1-9][0-9]*", build):
+              raise SystemExit(f"Invalid package.json macosBuildVersion: {build!r}")
+
+          release_id = f"{version}-{build}"
+          ref_type = os.environ.get("GITHUB_REF_TYPE", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+
+          if ref_type == "tag":
+              # Accept v<major.minor.patch>, v<major.minor.patch>-<build>, or prerelease suffixes.
+              base_ok = (
+                  ref_name == f"v{version}"
+                  or ref_name == f"v{release_id}"
+                  or ref_name.startswith(f"v{version}-")
+              )
+              if not base_ok:
+                  raise SystemExit(
+                      f"Tag {ref_name!r} does not match package.json version {version!r} (build {build!r})"
+                  )
+              tag = ref_name
+              prerelease = "true" if any(k in ref_name for k in ("-alpha", "-beta", "-rc", "-preview")) else "false"
+              publish = "true"
+          else:
+              tag = f"v{release_id}"
+              prerelease = "true"
+              publish = "false"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"build={build}\n")
+              out.write(f"release_id={release_id}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"prerelease={prerelease}\n")
+              out.write(f"publish={publish}\n")
+          PY
+
+  package-macos:
+    name: Package macOS Universal
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: Install librsvg (rsvg-convert)
+        run: brew install librsvg
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck & unit test before packaging
+        run: |
+          npx vue-tsc --noEmit
+          npm run test:unit
+          python3 -B tests/package-notices.test.py
+          python3 -B tests/portable-packaging.test.py
+
+      - name: Build & package macOS Universal Apps (ad-hoc signed)
+        env:
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+        run: |
+          mkdir -p release-out
+          base="weave-${RELEASE_ID}-macos-universal"
+          python3 -B tools/package-macos-apps.py --build "release-out/${base}"
+          archive="release-out/${base}-app.zip"
+          (cd release-out && shasum -a 256 "${base}-app.zip" > "${base}-app.zip.sha256")
+          ls -lh "$archive" "${archive}.sha256"
+
+      - name: Upload macOS release package
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-macos-universal
+          path: |
+            release-out/*-app.zip
+            release-out/*-app.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  package-windows:
+    name: Package Windows (${{ matrix.arch }})
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: Install Zig (${{ env.ZIG_VERSION }})
+        run: |
+          archive="$RUNNER_TEMP/zig.tar.xz"
+          curl --fail --silent --show-error --location --retry 2 -o "$archive" \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          printf '%s  %s\n' "$ZIG_LINUX_X64_SHA256" "$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/zig" --strip-components=1
+          printf '%s\n' "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Cross-build & package Windows (${{ matrix.arch }})
+        run: python3 -B tools/package-portable.py windows "${{ matrix.arch }}" release-out
+
+      - name: Upload Windows (${{ matrix.arch }}) release package
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-windows-${{ matrix.arch }}
+          path: |
+            release-out/*.zip
+            release-out/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  package-linux:
+    name: Package Linux Debian 12 (${{ matrix.arch }})
+    needs: prepare
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Build inside Debian 12 (Bookworm, glibc 2.36) so .deb runs on Debian 12+ and Ubuntu 24.04+.
+    container:
+      image: debian:12
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Debian 12 build dependencies
+        run: |
+          apt-get -q update
+          apt-get -qy install --no-install-recommends \
+            ca-certificates curl xz-utils build-essential pkg-config python3 \
+            dpkg-dev libgtk-3-dev libwebkit2gtk-4.1-dev libx11-dev libsqlite3-dev
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build & package Linux .deb (${{ matrix.arch }})
+        run: python3 -B tools/package-portable.py linux "${{ matrix.arch }}" release-out
+
+      - name: Upload Linux (${{ matrix.arch }}) release package
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: |
+            release-out/*.deb
+            release-out/*.deb.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Verify Checksums & Publish GitHub Release
+    needs: [prepare, package-macos, package-windows, package-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist-release
+
+      - name: Verify per-package checksums and generate SHA256SUMS.txt
+        working-directory: dist-release
+        run: |
+          set -euo pipefail
+          for sum in *.sha256; do
+            sha256sum --check "$sum"
+          done
+          rm -f *.sha256
+          LC_ALL=C sha256sum *.zip *.deb > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload assembled release bundle (always available for inspection)
+        uses: actions/upload-artifact@v7
+        with:
+          name: weave-release-${{ needs.prepare.outputs.release_id }}
+          path: dist-release/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: needs.prepare.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          flags=(
+            --title "Weave ${RELEASE_ID}"
+            --generate-notes
+            --verify-tag
+          )
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-release/* --clobber
+          else
+            gh release create "$TAG" dist-release/* "${flags[@]}"
+          fi

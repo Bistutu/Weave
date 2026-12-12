@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Weave
+Comment=Organize tasks and projects
+Comment[zh]=管理项目和任务
+Exec=/usr/lib/parallel-workspace/Weave
+TryExec=/usr/lib/parallel-workspace/Weave
+Icon=local.parallel.desktop
+Terminal=false
+Categories=Office;ProjectManagement;
+StartupNotify=true
+StartupWMClass=parallel

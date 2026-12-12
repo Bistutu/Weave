@@ -1,0 +1,543 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import Icon from './Icon.vue'
+import TaskImages from './TaskImages.vue'
+import { api, message } from './api'
+import { isUploadingImages, observeImageUploads } from './taskAttachments'
+import type { ApplyImages } from './taskAttachments'
+import { taskState } from './completion'
+import { priorities, priorityLabels, statuses, statusLabels } from './model'
+import { diagramDestination, taskLocation } from './taskLocation'
+import type { Priority, Project, Status, Task, TaskImage, TaskIndex } from './model'
+import type { TaskDetails, TaskMarks } from './taskUndo'
+import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
+
+const TaskVersionDialog = defineAsyncComponent(() => import('./TaskVersionDialog.vue'))
+
+const props = defineProps<{
+  anchor: Task; projects: ReadonlyMap<number, Project>; index: TaskIndex; busy: boolean; apply: ApplyImages; imagesRevision: number
+  relationsOnly?: boolean; locateInMap?: boolean
+  saveDetails?: (task: Task, details: TaskDetails) => Promise<unknown>
+}>()
+const emit = defineEmits<{ close: []; locate: [number]; details: []; edit: [Task]; status: [Task, Status]; marks: [Task, TaskMarks]; ready: [] }>()
+onMounted(() => { void nextTick(() => emit('ready')) })
+
+const trail = shallowRef<number[]>([])
+const direction = ref<'forward' | 'back'>()
+const task = computed(() => props.index.tasks.get(trail.value.at(-1) ?? props.anchor.id) ?? props.anchor)
+const taskId = computed(() => task.value.id)
+const project = computed(() => props.projects.get(task.value.projectId))
+const previousTask = computed(() => trail.value.length
+  ? props.index.tasks.get(trail.value.at(-2) ?? props.anchor.id) : undefined)
+const panel = ref<HTMLElement>()
+const heading = ref<HTMLElement>()
+const closeButton = ref<HTMLButtonElement>()
+const info = ref<Task>()
+const scroll = ref<HTMLElement>()
+const images = ref<InstanceType<typeof TaskImages>>()
+const uploadingImages = ref(isUploadingImages(taskId.value))
+const failed = ref('')
+const reload = ref(0)
+const noImages: readonly TaskImage[] = []
+const currentState = computed(() => taskState(task.value, props.index))
+const completionSource = computed(() => {
+  const id = props.index.completed.get(task.value.parentId)
+  return id ? props.index.tasks.get(id) : undefined
+})
+const waiting = computed(() => props.index.pending.get(taskId.value)?.length ?? 0)
+const upstream = computed(() => {
+  const tasks = task.value.dependsOn.flatMap(id => props.index.tasks.get(id) ?? [])
+  if (props.relationsOnly) tasks.sort((a, b) => Number(props.index.completed.has(a.id)) - Number(props.index.completed.has(b.id)))
+  return tasks
+})
+const downstream = computed(() => props.index.dependents.get(taskId.value) ?? [])
+const relationLists = computed(() => [
+  { label: '前置任务', tasks: upstream.value },
+  { label: '后续任务', tasks: downstream.value },
+].filter(list => list.tasks.length).map(list => ({
+  label: list.label,
+  items: list.tasks.map(related => ({
+    task: related, state: taskState(related, props.index),
+    location: props.relationsOnly ? taskLocation(related, props.index, props.projects.get(related.projectId), task.value.projectId) : '',
+  })),
+})))
+const canEdit = computed(() => info.value?.id === taskId.value && info.value.version >= task.value.version && !failed.value && !props.busy)
+const versionsOpen = ref(false)
+const historyButton = ref<HTMLButtonElement>()
+const editingNotes = ref(false)
+const noteDraft = ref('')
+const noteInput = ref<HTMLTextAreaElement>()
+const savingNotes = ref(false)
+const markerPickerOpen = ref(false)
+const customMarker = ref('')
+const taskMarkers = computed(() => task.value.markers ?? [])
+const markerSet = computed(() => new Set(taskMarkers.value))
+const atMarkerLimit = computed(() => taskMarkers.value.length >= maxTaskMarkers)
+
+function changePriority(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const raw = select.value
+  const next: Priority = raw === '' ? '' : (priorities.find(p => p === raw) ?? '')
+  select.value = task.value.priority ?? ''
+  if (next !== (task.value.priority ?? '')) emit('marks', task.value, { priority: next })
+}
+
+function toggleInspectorMarker(emoji: string) {
+  if (props.busy) return
+  const next = toggleMarker(taskMarkers.value, emoji)
+  if (next) emit('marks', task.value, { markers: next })
+}
+
+function addInspectorCustomMarker() {
+  const normalized = normalizeMarker(customMarker.value)
+  if (!normalized || props.busy) return
+  const next = toggleMarker(taskMarkers.value, normalized)
+  if (!next) return
+  customMarker.value = ''
+  emit('marks', task.value, { markers: next })
+}
+
+function startNotesEdit() {
+  if (!info.value || !canEdit.value || !props.saveDetails) return
+  noteDraft.value = info.value.notes ?? ''
+  editingNotes.value = true
+  void nextTick(() => {
+    noteInput.value?.focus()
+    noteInput.value?.setSelectionRange(noteDraft.value.length, noteDraft.value.length)
+  })
+}
+
+async function commitNotesEdit() {
+  if (!editingNotes.value || savingNotes.value) return
+  const current = info.value
+  const next = noteDraft.value.trim()
+  if (!current || !props.saveDetails || next === (current.notes ?? '').trim()) {
+    editingNotes.value = false
+    return
+  }
+  savingNotes.value = true
+  try {
+    await props.saveDetails(current, {
+      title: current.title, projectId: current.projectId, owner: current.owner,
+      status: current.status, priority: current.priority ?? '', markers: current.markers ?? [],
+      notes: next, link: current.link ?? '', dependsOn: current.dependsOn,
+    })
+    editingNotes.value = false
+  } finally {
+    savingNotes.value = false
+  }
+}
+
+function cancelNotesEdit() {
+  editingNotes.value = false
+}
+
+function closeVersions() {
+  versionsOpen.value = false
+  void nextTick(() => historyButton.value?.focus({ preventScroll: true }))
+}
+
+function resetTrail() {
+  if (!trail.value.length && !direction.value) return
+  trail.value = []
+  direction.value = undefined
+}
+
+function focusAfterTurn(id: number, relationId?: number) {
+  void nextTick(() => {
+    if (taskId.value !== id) return
+    const relation = relationId && scroll.value?.querySelector<HTMLButtonElement>('[data-related-task="' + relationId + '"]')
+    if (relation) {
+      relation.focus({ preventScroll: true })
+      relation.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    } else heading.value?.focus({ preventScroll: true })
+  })
+}
+
+function follow(id: number) {
+  if (id === taskId.value || !props.index.tasks.has(id)) return
+  const path = [props.anchor.id, ...trail.value]
+  const earlier = path.indexOf(id)
+  direction.value = earlier < 0 ? 'forward' : 'back'
+  trail.value = earlier < 0 ? [...trail.value, id] : path.slice(1, earlier + 1)
+  focusAfterTurn(id, earlier < 0 ? undefined : path[earlier + 1])
+}
+
+watch(() => props.anchor.id, resetTrail)
+watch(() => props.index.tasks, tasks => {
+  if (trail.value.every(id => tasks.has(id))) return
+  const last = trail.value.at(-1)
+  trail.value = trail.value.filter(id => tasks.has(id))
+  if (last !== trail.value.at(-1) && panel.value?.contains(document.activeElement)) {
+    direction.value = 'back'
+    focusAfterTurn(taskId.value)
+  }
+})
+watch(taskId, id => {
+  editingNotes.value = false
+  markerPickerOpen.value = false
+  customMarker.value = ''
+  uploadingImages.value = isUploadingImages(id)
+  scroll.value?.scrollTo(0, 0)
+}, { flush: 'post' })
+watch(() => props.relationsOnly ? undefined : [taskId.value, task.value.version, props.imagesRevision, reload.value], async (request, _, onCleanup) => {
+  if (!request) return
+  const [id] = request
+  let active = true
+  onCleanup(() => { active = false })
+  if (info.value?.id !== id) info.value = undefined
+  failed.value = ''
+  try {
+    const data = await api.task(id)
+    if (!active) return
+    const focused = document.activeElement
+    info.value = data
+    if (focused instanceof HTMLButtonElement && focused.matches('[data-related-task]') && scroll.value?.contains(focused)) {
+      await nextTick()
+      if (active && document.activeElement === focused) focused.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  } catch (e) {
+    if (active) failed.value = message(e)
+  }
+}, { immediate: true })
+onBeforeUnmount(observeImageUploads((id, uploading) => {
+  if (id !== taskId.value) return
+  uploadingImages.value = uploading
+  if (!uploading) refreshImages()
+}))
+
+function refreshImages(removed?: number) {
+  const current = info.value
+  if (removed !== undefined && current?.id === taskId.value) {
+    info.value = { ...current, images: current.images?.filter(image => image.id !== removed) }
+  }
+  reload.value++
+}
+
+function pasteImages(event: Event) {
+  const target = event.target
+  if (event.defaultPrevented || !images.value ||
+      (target instanceof Element && target.closest('input,textarea,[contenteditable],dialog'))) return
+  if (event.type === 'beforepaste') { event.preventDefault(); return }
+  const files = Array.from((event as ClipboardEvent).clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'))
+  if (!files.length) return
+  event.preventDefault()
+  void images.value.add(files)
+}
+
+function changeStatus(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const next = statuses.find(status => status === select.value)
+  select.value = currentState.value
+  if (next) emit('status', task.value, next)
+}
+
+function focusClose() {
+  closeButton.value?.focus({ preventScroll: true })
+}
+
+function destinationInDiagram(branch?: number | null) {
+  return diagramDestination(props.index, taskId.value, branch)
+}
+
+defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
+</script>
+
+<template>
+  <aside ref="panel" class="inspector" :data-state="currentState" :data-attachment-task="relationsOnly ? undefined : taskId"
+    :aria-label="relationsOnly ? '任务依赖关系' : '任务详情'" tabindex="-1"
+    @beforepaste="pasteImages" @paste="pasteImages">
+    <div class="inspector-bar">
+      <button v-if="previousTask" type="button" class="icon-button" aria-label="返回上一项任务"
+        :title="'返回 ' + previousTask.title" @click="follow(previousTask.id)"><Icon name="chevron" class="inspector-back-icon" :size="16" /></button>
+      <h2 ref="heading" tabindex="-1" :title="task.title">{{ task.title }}</h2>
+      <div class="inspector-actions">
+        <button v-if="locateInMap || previousTask" type="button" class="icon-button"
+          :aria-label="locateInMap ? '在导图中定位' : '定位任务'" :title="locateInMap ? '在导图中定位' : '定位任务'"
+          @click="emit('locate', taskId)"><Icon name="fit" :size="16" /></button>
+        <button ref="closeButton" type="button" class="icon-button" aria-label="关闭任务详情" title="关闭任务详情" @click="emit('close')"><Icon name="close" :size="17" /></button>
+      </div>
+    </div>
+    <div ref="scroll" class="inspector-scroll">
+      <div :key="taskId" class="inspector-content" :data-direction="direction">
+        <div v-if="project || task.owner" class="inspector-meta">
+          <span v-if="project" class="inline-project" :title="project.name"><i :data-color="project.color"></i>{{ project.name }}</span>
+          <span v-if="project && task.owner" aria-hidden="true">·</span>
+          <span v-if="task.owner" :title="task.owner"><span class="sr-only">负责人 </span>{{ task.owner }}</span>
+        </div>
+        <div v-if="relationsOnly" class="inspector-controls">
+          <span class="task-state" :data-state="currentState"><Icon :name="currentState" :size="15" />{{ statusLabels[currentState] }}</span>
+          <button type="button" class="text-button" @click="emit('details'); focusClose()">打开任务详情</button>
+        </div>
+        <div v-else class="inspector-controls">
+          <label class="status-select" :data-state="currentState"
+            :title="completionSource && '随「' + completionSource.title + '」完成'">
+            <Icon :name="currentState" :size="15" />
+            <select :value="currentState" aria-label="更新状态" :disabled="busy || !!completionSource"
+              :aria-description="completionSource && '随上级任务完成'" @change="changeStatus">
+              <option v-if="currentState === 'blocked'" disabled value="blocked">{{ statusLabels.blocked }}</option>
+              <option v-for="status in statuses" :key="status" :value="status">{{ statusLabels[status] }}</option>
+            </select>
+            <Icon name="down" :size="12" />
+          </label>
+          <div class="inspector-actions">
+            <button ref="historyButton" type="button" class="text-button" aria-label="版本历史"
+              :disabled="busy" @click="versionsOpen = true">历史</button>
+            <button type="button" class="text-button inspector-edit" aria-label="编辑任务"
+              :disabled="!canEdit" @click="info && emit('edit', info)">
+              <Icon name="edit" :size="15" />编辑
+            </button>
+          </div>
+        </div>
+        <p v-if="waiting" class="inspector-blocker">{{ waiting }} 项前置任务未完成</p>
+        <div v-if="!relationsOnly" class="inspector-marks">
+          <div class="inspector-marks-bar">
+            <label class="priority-select" :data-priority="task.priority || 'none'">
+              <select :value="task.priority ?? ''" aria-label="重要等级" :disabled="busy" @change="changePriority">
+                <option value="">无等级</option>
+                <option v-for="level in priorities" :key="level" :value="level">{{ priorityLabels[level] }}</option>
+              </select>
+              <Icon name="down" :size="11" />
+            </label>
+            <div class="inspector-markers" role="group" aria-label="表情标记">
+              <button v-for="emoji in taskMarkers" :key="emoji" type="button" class="inspector-marker-chip"
+                :disabled="busy" :title="'点击移除 ' + emoji" @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
+              <button type="button" class="inspector-marker-add" :aria-expanded="markerPickerOpen"
+                :disabled="busy" aria-label="添加表情标记" title="添加表情标记"
+                @click="markerPickerOpen = !markerPickerOpen">
+                <Icon name="smile" :size="13" /><span>{{ taskMarkers.length ? '+' : '加表情' }}</span>
+              </button>
+            </div>
+          </div>
+          <div v-if="markerPickerOpen" class="inspector-marker-picker" role="group" aria-label="选择表情标记">
+            <div class="inspector-quick-emojis">
+              <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="inspector-emoji-btn"
+                :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
+                @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
+            </div>
+            <div v-for="group in markerGroups" :key="group.label" class="inspector-emoji-group">
+              <small>{{ group.label }}</small>
+              <div class="inspector-emoji-grid">
+                <button v-for="emoji in group.items" :key="emoji" type="button" class="inspector-emoji-btn"
+                  :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
+                  @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
+              </div>
+            </div>
+            <form class="inspector-emoji-custom" @submit.prevent="addInspectorCustomMarker">
+              <input v-model="customMarker" type="text" maxlength="16" aria-label="自定义表情"
+                placeholder="自定义表情…" :disabled="busy">
+              <button type="submit" class="button quiet"
+                :disabled="busy || !normalizeMarker(customMarker) || (!markerSet.has(normalizeMarker(customMarker)) && atMarkerLimit)">添加</button>
+            </form>
+          </div>
+        </div>
+        <div v-if="!relationsOnly && (info || failed)" class="inspector-notes">
+          <p v-if="failed" class="dim" role="status">{{ failed }} <button class="text-button" @click="reload++">重试</button></p>
+          <div v-if="editingNotes" class="inspector-note-editor">
+            <textarea ref="noteInput" v-model="noteDraft" aria-label="快速编辑备注" rows="4" maxlength="4000"
+              placeholder="输入详细说明、清单或要点…" :disabled="savingNotes"
+              @keydown.esc.stop.prevent="cancelNotesEdit"
+              @keydown.meta.enter.prevent="commitNotesEdit"
+              @keydown.ctrl.enter.prevent="commitNotesEdit"></textarea>
+            <div class="inspector-note-actions">
+              <button type="button" class="button primary" :disabled="savingNotes" @click="commitNotesEdit">保存备注</button>
+              <button type="button" class="button ghost" :disabled="savingNotes" @click="cancelNotesEdit">取消</button>
+            </div>
+          </div>
+          <template v-else>
+            <p v-if="info?.notes" class="task-notes" :class="{ editable: canEdit && !!saveDetails }"
+              :title="canEdit && saveDetails ? '点击编辑备注' : undefined"
+              @click="startNotesEdit">{{ info.notes }}</p>
+            <button v-else-if="info && canEdit && saveDetails" type="button" class="text-button inspector-add-note"
+              @click="startNotesEdit"><Icon name="plus" :size="14" />添加备注</button>
+          </template>
+          <a v-if="info?.link" class="task-link" :href="info.link" target="_blank" rel="noopener noreferrer"><Icon name="external" :size="15" />打开任务来源</a>
+        </div>
+        <TaskImages v-if="info && !relationsOnly" ref="images" :task-id="taskId" :images="info.images ?? noImages" :uploading="uploadingImages" :apply
+          @changed="refreshImages" />
+        <section v-for="list in relationLists" :key="list.label" class="inspector-section">
+          <h3>{{ list.label }}</h3>
+          <div class="relations">
+            <button v-for="relation in list.items" :key="relation.task.id" type="button" class="relation-item"
+              :data-related-task="relation.task.id" @click="follow(relation.task.id)">
+              <span class="task-state" :data-state="relation.state">
+                <Icon :name="relation.state" :size="15" />
+              </span>
+              <span class="relation-text">{{ relation.task.title }}<small v-if="relation.location"
+                class="relation-project">{{ relation.location }}</small></span>
+              <span v-if="relationsOnly" class="relation-status">{{ statusLabels[relation.state] }}</span>
+              <Icon name="chevron" :size="14" />
+            </button>
+          </div>
+        </section>
+        <p v-if="relationsOnly && !relationLists.length" class="dim">暂无依赖关系</p>
+      </div>
+    </div>
+    <TaskVersionDialog v-if="versionsOpen" :key="taskId" :task :tasks="index.tasks" :projects @close="closeVersions" />
+  </aside>
+</template>
+
+<style>
+.inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-panel);
+  background: var(--ui-paper);
+  box-shadow: -8px 0 28px color-mix(in srgb, var(--ui-ink) 4%, transparent);
+}
+.inspector-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 12px 10px 18px;
+  border-bottom: 1px solid var(--ui-line-subtle);
+}
+.inspector-bar h2 {
+  flex: 1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 2px 0 0;
+  font-size: 17px;
+  line-height: 1.38;
+  font-weight: 660;
+  overflow-wrap: anywhere;
+}
+.inspector-bar .icon-button { flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--ui-muted); }
+.inspector-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding: 12px 18px 20px; }
+.inspector-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ui-muted); }
+.inspector-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.inspector-controls { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 12px 0 14px; }
+.inspector-edit { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.status-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  background: var(--state-tint);
+  border: 1px solid color-mix(in srgb, var(--state-color) 18%, transparent);
+  padding: 0 8px;
+  border-radius: var(--ui-radius-control);
+  height: 30px;
+  color: var(--state-color);
+}
+.status-select select {
+  appearance: none;
+  color: inherit;
+  background: none;
+  border: 0;
+  outline: 0;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 620;
+}
+.status-select:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.status-select option { color: var(--ui-ink); }
+.inspector-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--ui-line-subtle); }
+.inspector-section h3 { display: flex; align-items: baseline; gap: 8px; color: var(--ui-muted); font-size: 11.5px; font-weight: 620; letter-spacing: .02em; margin-bottom: 8px; }
+.inspector-blocker { margin: -4px 0 14px; color: var(--ui-blocked); font-size: 12px; }
+.inspector-marks { display: grid; gap: 8px; margin: -4px 0 12px; }
+.inspector-marks-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.priority-select {
+  display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 7px;
+  border-radius: var(--ui-radius-sm); background: var(--ui-control); color: var(--ui-muted); flex: none;
+}
+.priority-select[data-priority="urgent"] { color: var(--ui-prio-urgent); background: var(--ui-prio-urgent-bg); }
+.priority-select[data-priority="high"] { color: var(--ui-prio-high); background: var(--ui-prio-high-bg); }
+.priority-select[data-priority="medium"] { color: var(--ui-prio-medium); background: var(--ui-prio-medium-bg); }
+.priority-select[data-priority="low"] { color: var(--ui-prio-low); background: var(--ui-prio-low-bg); }
+.priority-select select {
+  appearance: none; border: 0; outline: 0; background: none; color: inherit;
+  font-size: 11.5px; font-weight: 620; cursor: pointer;
+}
+.priority-select:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.priority-select option { color: var(--ui-ink); }
+.inspector-markers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.inspector-marker-chip, .inspector-marker-add {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 26px;
+  padding: 0 7px; border: 1px solid var(--ui-marker-border); border-radius: var(--ui-radius-sm);
+  background: var(--ui-marker-bg); color: var(--ui-ink); font-size: 13px; line-height: 1;
+  transition: background-color var(--status-time) ease, border-color var(--status-time) ease;
+}
+.inspector-marker-chip:hover:not(:disabled), .inspector-marker-add:hover:not(:disabled) {
+  background: var(--ui-marker-hover); border-color: var(--ui-focus);
+}
+.inspector-marker-add { color: var(--ui-muted); font-size: 11.5px; font-weight: 560; }
+.inspector-marker-add[aria-expanded="true"] { background: var(--ui-selection); color: var(--ui-brand); border-color: color-mix(in srgb, var(--ui-brand) 35%, transparent); }
+.inspector-marker-picker {
+  display: grid; gap: 8px; padding: 8px; border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control); background: var(--ui-surface-subtle);
+}
+.inspector-quick-emojis { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; padding-bottom: 6px; border-bottom: 1px solid var(--ui-line-subtle); }
+.inspector-emoji-group { display: grid; gap: 3px; }
+.inspector-emoji-group small { color: var(--ui-muted); font-size: 10.5px; font-weight: 600; }
+.inspector-emoji-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
+.inspector-emoji-btn {
+  display: inline-grid; place-items: center; height: 26px; padding: 0; border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm); background: transparent; font-size: 14px; line-height: 1;
+}
+.inspector-emoji-btn:hover:not(:disabled) { background: var(--ui-hover); }
+.inspector-emoji-btn[aria-pressed="true"] { background: var(--ui-selection); border-color: color-mix(in srgb, var(--ui-brand) 36%, transparent); }
+.inspector-emoji-btn:disabled { opacity: .42; }
+.inspector-emoji-custom { display: flex; gap: 5px; }
+.inspector-emoji-custom input {
+  flex: 1; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control); background: var(--ui-paper); color: var(--ui-ink); font-size: 12px;
+}
+.inspector-emoji-custom .button { min-height: 28px; padding: 0 8px; font-size: 11.5px; flex: none; }
+.task-notes { color: var(--ui-ink); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
+.task-link { display: inline-flex; align-items: center; gap: 5px; color: var(--ui-brand); font-size: 12px; }
+.task-notes + .task-link { margin-top: 6px; }
+.task-link:hover { text-decoration: underline; }
+.relations { display: grid; gap: 2px; }
+.relation-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 4px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: 12px;
+}
+.relation-item:hover { background: var(--ui-hover); }
+.relation-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.inspector-actions { display: flex; gap: 2px; }
+.relation-project { display: block; color: var(--ui-muted); font-weight: 400; margin-top: 2px; }
+.relation-status { color: var(--ui-muted); font-size: 11px; white-space: nowrap; }
+.inspector-back-icon { transform: rotate(180deg); }
+.task-notes.editable {
+  cursor: text;
+  border: 1px solid var(--ui-line-subtle);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-surface-subtle);
+  padding: 9px 11px;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.task-notes.editable:hover { background: var(--ui-control); border-color: var(--ui-line); }
+.inspector-add-note { display: inline-flex; align-items: center; gap: 4px; color: var(--ui-muted); }
+.inspector-add-note:hover { color: var(--ui-brand); text-decoration: none; }
+.inspector-note-editor { display: grid; gap: 7px; }
+.inspector-note-editor textarea { width: 100%; min-height: 84px; padding: 8px 10px; border: 1px solid var(--ui-focus); border-radius: var(--ui-radius-control); background: var(--ui-paper); color: var(--ui-ink); font-size: 13px; line-height: 1.6; resize: vertical; }
+.inspector-note-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.inspector-note-actions .button { min-height: 29px; padding: 0 10px; font-size: 12px; }
+.inspector-content[data-direction] { animation: inspector-arrive var(--panel-enter-time) var(--motion-ease); }
+.inspector-content[data-direction="back"] { --inspector-step: -7px; }
+@keyframes inspector-arrive {
+  from { opacity: .45; transform: translateX(var(--inspector-step, 7px)); }
+  to { opacity: 1; transform: translateX(0); }
+}
+[data-motion="reduced"] .inspector-content[data-direction] { animation: none; }
+</style>

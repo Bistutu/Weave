@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { computed, ref } from 'vue'
+import { createBranchFolds } from '../web/src/branchFolds.ts'
+import {
+  alignMotionArrival, beginCanvasMotion, celebrateCompletion, paintFlowStream, paintLeavingLinks, paintTracePulse, planCanvasMotion,
+} from '../web/src/canvasMotion.ts'
+import { completedCollectKey, groupCompletedNodes } from '../web/src/completedGroups.ts'
+import { createFoldViewport } from '../web/src/foldViewport.ts'
+import type { Project, Task } from '../web/src/model.ts'
+import { layoutOutline, outline } from '../web/src/outline.ts'
+
+const projects: Project[] = [{ id: 1, name: '旅行', color: 'blue', version: 1 }]
+const tasks: Task[] = [
+  { id: 1, projectId: 1, parentId: 0, position: 1, title: '出发', status: 'todo', owner: '', version: 1, dependsOn: [] },
+  { id: 2, projectId: 1, parentId: 1, position: 2, title: '机票', status: 'doing', owner: '', version: 1, dependsOn: [] },
+  { id: 3, projectId: 1, parentId: 2, position: 3, title: '值机', status: 'todo', owner: '', version: 1, dependsOn: [] },
+]
+
+test('createBranchFolds persists, reloads, and reveals selected branches in view', () => {
+  const store = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value) },
+  }
+  const graph = outline(projects, tasks)
+  const folds = createBranchFolds(storage, 'folds')
+  folds.set('t1', true)
+  assert.deepEqual([...folds.inView(graph, 'p1')], ['t1'])
+  assert.deepEqual([...folds.inView(graph, 't3')], [])
+  store.set('folds', JSON.stringify(['t2']))
+  folds.reload()
+  assert.deepEqual([...folds.inView(graph, 'p1')], ['t2'])
+})
+
+test('createFoldViewport resets retained room and syncs when commit has no anchor or element', () => {
+  const graph = outline(projects, tasks)
+  const scene = computed(() => layoutOutline(graph, new Set()))
+  const frame = ref({ left: 0, top: 0, width: 300, height: 200 })
+  const zoom = ref(1)
+  const origin = computed(() => ({ x: 0, y: 0 }))
+  const content = computed(() => ({ width: 500, height: 400 }))
+  const viewport = createFoldViewport(scene, frame, zoom, origin, content)
+
+  assert.equal(viewport.commit(), undefined)
+  viewport.hold('t1', { x: 10, y: 10 })
+  assert.equal(viewport.commit(), undefined)
+  viewport.hold('t1', { x: 10, y: 10 })
+  viewport.reset()
+  assert.deepEqual(viewport.extent.value, { width: 500, height: 400 })
+})
+
+test('paints leaving links, trace pulses, completion sparks, and aligns distant arrivals', context => {
+  const graph = outline(projects, tasks)
+  const before = layoutOutline(graph, new Set())
+  const after = layoutOutline(graph, new Set(['t2']), { layout: 'map' })
+  const view = { x: 0, y: 0, width: 1200, height: 900 }
+  const plan = planCanvasMotion(before, after, view, { x: 12, y: 8 }, { ghosts: [] }, 240, () => true)!
+  const running = beginCanvasMotion(plan, 320, 0)
+  running.elapsed = 40
+
+  const ops: string[] = []
+  const ctx = {
+    globalAlpha: 1, strokeStyle: '', lineWidth: 0,
+    save() { ops.push('save') },
+    restore() { ops.push('restore') },
+    translate(x: number, y: number) { ops.push(`translate:${x},${y}`) },
+    setLineDash(dash: number[]) { ops.push('dash:' + dash.join(',')) },
+    stroke() { ops.push('stroke') },
+    createLinearGradient() {
+      return { addColorStop(offset: number, color: string) { ops.push(`stop:${offset}:${color}`) } }
+    },
+  } as unknown as CanvasRenderingContext2D
+
+  const paintedBatches: number[] = []
+  paintLeavingLinks(ctx, running, view, after, new Map(), undefined, [], links => paintedBatches.push(links.length))
+  assert.ok(ops.includes('translate:12,8'))
+  assert.equal(paintedBatches.length, 2)
+  assert.ok(ctx.globalAlpha > 0 && ctx.globalAlpha <= 1)
+
+  const cards = [...before.nodes.values()]
+  const paths = [
+    { path: {} as Path2D, style: 'hierarchy' as const, opacity: 1 },
+    { path: {} as Path2D, style: 'pending' as const, opacity: 0.7 },
+  ]
+  assert.equal(paintTracePulse(ctx, paths, cards, new Set(['t1', 't2']), n => n, view, 620), false)
+  assert.equal(paintTracePulse(ctx, paths, cards, new Set(['t1', 't2']), n => n, view, 120), true)
+  assert.ok(ops.includes('dash:4,4'))
+  // When no traced cards are inside the viewport, falls back to full viewport width.
+  assert.equal(paintTracePulse(ctx, paths, cards, new Set(['t1']), () => ({ x: 5000, y: 5000 }), view, 200), true)
+
+  const listeners = new Map<string, () => void>()
+  let removed = 0
+  let appended: unknown
+  const sparks = {
+    className: '',
+    attrs: new Map<string, string>(),
+    setAttribute(k: string, v: string) { this.attrs.set(k, v) },
+    addEventListener(name: string, fn: () => void) { listeners.set(name, fn) },
+    remove() { removed++ },
+  }
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  let scheduled: (() => void) | undefined
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { setTimeout(fn: () => void) { scheduled = fn; return 1 } },
+  })
+  context.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+  })
+  celebrateCompletion({
+    ownerDocument: { createElement: () => sparks },
+    append(el: unknown) { appended = el },
+  } as unknown as Element)
+  assert.equal(appended, sparks)
+  assert.equal(sparks.className, 'completion-sparks')
+  assert.equal(sparks.attrs.get('aria-hidden'), 'true')
+  listeners.get('animationend')?.()
+  scheduled?.()
+  assert.equal(removed, 2)
+
+  // alignMotionArrival handles visible node (returns false) and offscreen arrival (resets visible poses together).
+  const t1 = before.nodes.get('t1')!
+  const t2 = before.nodes.get('t2')!
+  const poses = new Map([['t1', { x: t1.x, y: t1.y }], ['t2', { x: 4000, y: 4000 }]])
+  assert.equal(alignMotionArrival(running, before, poses, t1, view, false), false)
+  assert.equal(alignMotionArrival(running, before, poses, t2, view, true), true)
+  assert.deepEqual(running.from.get('t2'), { x: t2.x - 22, y: t2.y + 8 })
+  assert.equal(running.entries.get('t2'), 0.18)
+
+  // paintFlowStream renders subtle flowing dual-pass dashes in light and dark themes.
+  const flowOps: string[] = []
+  const flowCtx = {
+    globalAlpha: 1, strokeStyle: '', lineWidth: 0, lineCap: '', lineDashOffset: 0,
+    save() { flowOps.push('save') }, restore() { flowOps.push('restore') },
+    setLineDash(dash: number[]) { flowOps.push('dash:' + dash.join(',')) },
+    stroke() { flowOps.push('stroke:' + this.strokeStyle) },
+  } as unknown as CanvasRenderingContext2D
+  paintFlowStream(flowCtx, paths, 420, false)
+  paintFlowStream(flowCtx, paths, 840, true)
+  assert.ok(flowOps.some(op => op.includes('rgba(82, 110, 195')))
+  assert.ok(flowOps.some(op => op.includes('rgba(182, 212, 255')))
+
+  // celebrateCompletion populates distinct mini firework sparks when DOM creates distinct elements.
+  const children: { className: string; vars: Map<string, string> }[] = []
+  let created = 0
+  const rootSpark = {
+    className: '',
+    setAttribute() {},
+    addEventListener() {},
+    remove() {},
+    append(el: { className: string; vars: Map<string, string> }) { children.push(el) },
+  }
+  celebrateCompletion({
+    ownerDocument: {
+      createElement() {
+        if (created++ === 0) return rootSpark
+        const vars = new Map<string, string>()
+        return { className: '', style: { setProperty: (k: string, v: string) => vars.set(k, v) }, vars }
+      },
+    },
+    append() {},
+  } as unknown as Element)
+  assert.equal(children.length, 9)
+  assert.equal(children[0].className, 'firework-spark')
+  assert.ok(children[0].vars.has('--dx'))
+
+  // completedCollectKey follows hover, then active, then visible, then first member.
+  const doneTasks: Task[] = [
+    { id: 1, projectId: 1, parentId: 0, position: 1, title: '根', status: 'todo', owner: '', version: 1, dependsOn: [] },
+    { id: 2, projectId: 1, parentId: 1, position: 2, title: '完1', status: 'done', owner: '', version: 1, dependsOn: [] },
+    { id: 3, projectId: 1, parentId: 1, position: 3, title: '完2', status: 'done', owner: '', version: 1, dependsOn: [] },
+    { id: 4, projectId: 1, parentId: 1, position: 4, title: '完3', status: 'done', owner: '', version: 1, dependsOn: [] },
+  ]
+  const doneScene = layoutOutline(outline(projects, doneTasks), new Set())
+  const group = groupCompletedNodes(doneScene).byTask.get('t2')!
+  assert.equal(completedCollectKey(group, 't3', 't4', new Set(['t2'])), 't4')
+  assert.equal(completedCollectKey(group, 't3', undefined, new Set(['t2'])), 't3')
+  assert.equal(completedCollectKey(group, 't1', undefined, new Set(['t3'])), 't3')
+  assert.equal(completedCollectKey(group, 't1', undefined, new Set(['t9'])), 't2')
+})
