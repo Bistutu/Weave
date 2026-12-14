@@ -46,6 +46,9 @@ jobs:
       - name: Run frontend unit tests
         run: npm run test:unit
 
+      - name: Syntax-check Python tooling scripts
+        run: python3 -B -m py_compile tools/*.py
+
       - name: Run third-party notice tests
         run: python3 -B tests/package-notices.test.py
 

@@ -21,5 +21,5 @@
 ## Developer Docs
 
 - [Product Specification](./PRODUCT.md) · [Design System](./DESIGN.md) · [Architecture](./architecture.md)
-- [UI Style Guide](./ui-style.md) · [Desktop QA](./desktop-qa.md) · [Agent Technical Reference](./agent.md)
+- [UI Style Guide](./ui-style.md) · [Desktop QA](./desktop-qa.md) · [Release & CI/CD](./release-cicd.md) · [Agent Technical Reference](./agent.md)
 - [Contributing](../.github/CONTRIBUTING.md) · [Security Policy](../.github/SECURITY.md)
