@@ -6,13 +6,26 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
-      dry_run:
-        description: Build and verify all release packages without publishing a GitHub Release
+      publish_release:
+        description: Create or update a GitHub Release after packaging and verification (leave unchecked for dry-run)
         type: boolean
-        default: true
+        default: false
+      prerelease:
+        description: Mark the GitHub Release as a pre-release (used when publish_release is checked)
+        type: boolean
+        default: false
+      tag_name:
+        description: Optional Git tag for manual publish (defaults to v<version>, must match package.json version)
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   NODE_VERSION: '22'
@@ -32,13 +45,21 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       publish: ${{ steps.meta.outputs.publish }}
+      is_tag_push: ${{ steps.meta.outputs.is_tag_push }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
+      - name: Syntax-check Python tooling scripts
+        run: python3 -B -m py_compile tools/*.py
+
       - name: Read and validate package.json version metadata
         id: meta
+        env:
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
         run: |
           python3 - <<'PY'
           import json, os, re
@@ -53,28 +74,48 @@ jobs:
               raise SystemExit(f"Invalid package.json macosBuildVersion: {build!r}")
 
           release_id = f"{version}-{build}"
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
           ref_type = os.environ.get("GITHUB_REF_TYPE", "")
           ref_name = os.environ.get("GITHUB_REF_NAME", "")
-          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
 
-          if ref_type == "tag":
-              # Accept v<major.minor.patch>, v<major.minor.patch>-<build>, or prerelease suffixes.
+          def validate_tag(tag_value: str) -> None:
+              if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", tag_value):
+                  raise SystemExit(f"Invalid tag format: {tag_value!r}")
               base_ok = (
-                  ref_name == f"v{version}"
-                  or ref_name == f"v{release_id}"
-                  or ref_name.startswith(f"v{version}-")
+                  tag_value == f"v{version}"
+                  or tag_value == f"v{release_id}"
+                  or tag_value.startswith(f"v{version}-")
               )
               if not base_ok:
                   raise SystemExit(
-                      f"Tag {ref_name!r} does not match package.json version {version!r} (build {build!r})"
+                      f"Tag {tag_value!r} does not match package.json version {version!r} (build {build!r})"
                   )
+
+          def is_prerelease_tag(tag_value: str) -> bool:
+              lower = tag_value.lower()
+              return any(marker in lower for marker in ("-alpha", "-beta", "-rc", "-preview"))
+
+          if event_name == "push" and ref_type == "tag":
+              validate_tag(ref_name)
               tag = ref_name
-              prerelease = "true" if any(k in ref_name for k in ("-alpha", "-beta", "-rc", "-preview")) else "false"
+              prerelease = "true" if is_prerelease_tag(tag) else "false"
               publish = "true"
+              is_tag_push = "true"
           else:
-              tag = f"v{release_id}"
-              prerelease = "true"
-              publish = "false"
+              publish_requested = os.environ.get("INPUT_PUBLISH_RELEASE", "false").strip().lower() == "true"
+              prerelease_requested = os.environ.get("INPUT_PRERELEASE", "false").strip().lower() == "true"
+              requested_tag = os.environ.get("INPUT_TAG_NAME", "").strip()
+              if requested_tag:
+                  validate_tag(requested_tag)
+                  tag = requested_tag
+              elif ref_type == "tag":
+                  validate_tag(ref_name)
+                  tag = ref_name
+              else:
+                  tag = f"v{version}"
+              prerelease = "true" if (prerelease_requested or is_prerelease_tag(tag)) else "false"
+              publish = "true" if publish_requested else "false"
+              is_tag_push = "true" if (ref_type == "tag" and tag == ref_name) else "false"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"version={version}\n")
@@ -83,6 +124,19 @@ jobs:
               out.write(f"tag={tag}\n")
               out.write(f"prerelease={prerelease}\n")
               out.write(f"publish={publish}\n")
+              out.write(f"is_tag_push={is_tag_push}\n")
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              mode = "Publish GitHub Release" if publish == "true" else "Dry-run (artifacts only)"
+              with open(summary, "a", encoding="utf-8") as handle:
+                  handle.write(
+                      "### Weave Release Plan\n\n"
+                      f"- **Version**: `{version}` (build `{build}`, release ID `{release_id}`)\n"
+                      f"- **Tag**: `{tag}`\n"
+                      f"- **Mode**: {mode}\n"
+                      f"- **Pre-release**: `{prerelease}`\n"
+                  )
           PY
 
   package-macos:
@@ -262,6 +316,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - name: Download all platform release artifacts
         uses: actions/download-artifact@v8
         with:
@@ -269,16 +327,168 @@ jobs:
           merge-multiple: true
           path: dist-release
 
-      - name: Verify per-package checksums and generate SHA256SUMS.txt
-        working-directory: dist-release
+      - name: Verify all 5 packages, checksums, manifest, and release notes
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          COMMIT: ${{ github.sha }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
           set -euo pipefail
-          for sum in *.sha256; do
-            sha256sum --check "$sum"
-          done
-          rm -f *.sha256
-          LC_ALL=C sha256sum *.zip *.deb > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          python3 -B - <<'PY'
+          import hashlib, json, os, runpy, sys
+          from pathlib import Path
+
+          root = Path.cwd()
+          dist = root / "dist-release"
+          metadata = (root / "package.json").read_bytes()
+          version = os.environ["VERSION"]
+          build = os.environ["BUILD"]
+          release_id = os.environ["RELEASE_ID"]
+          tag = os.environ["TAG"]
+          prerelease = os.environ["PRERELEASE"] == "true"
+          commit = os.environ["COMMIT"]
+
+          sys.path.insert(0, str(root / "tools"))
+          stage = runpy.run_path(str(root / "tools" / "stage-site-release.py"))
+
+          expected = [
+              ("macos", "universal", "zip", f"weave-{release_id}-macos-universal-app.zip",
+               "macOS 14+", "Universal (Apple Silicon & Intel)"),
+              ("windows", "amd64", "zip", f"weave-{release_id}-windows-amd64-preview.zip",
+               "Windows", "x64 (Portable)"),
+              ("windows", "arm64", "zip", f"weave-{release_id}-windows-arm64-preview.zip",
+               "Windows", "ARM64 (Portable)"),
+              ("linux", "amd64", "deb", f"weave_{release_id}_amd64.deb",
+               "Linux (Debian 12+ / Ubuntu 24.04+)", "x64 (`.deb`)"),
+              ("linux", "arm64", "deb", f"weave_{release_id}_arm64.deb",
+               "Linux (Debian 12+ / Ubuntu 24.04+)", "ARM64 (`.deb`)"),
+          ]
+
+          expected_files = {item[3] for item in expected}
+          expected_with_receipts = expected_files | {f"{name}.sha256" for name in expected_files}
+          actual_files = {p.name for p in dist.iterdir() if p.is_file()}
+          missing = sorted(expected_with_receipts - actual_files)
+          extra = sorted(actual_files - expected_with_receipts)
+          if missing or extra:
+              raise SystemExit(f"Release artifact set mismatch: missing={missing}, extra={extra}")
+
+          def compute_sha256(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          assets = []
+          table_rows = []
+          minimum_macos = None
+
+          for platform, arch, fmt, name, platform_label, arch_label in expected:
+              pkg = dist / name
+              receipt = dist / f"{name}.sha256"
+              digest = compute_sha256(pkg)
+              receipt_tokens = receipt.read_text(encoding="utf-8").split()
+              if receipt_tokens != [digest, name]:
+                  raise SystemExit(
+                      f"Checksum receipt mismatch for {name}: expected [{digest}, {name}], got {receipt_tokens}"
+                  )
+
+              if platform == "macos":
+                  minimum_macos = stage["check_mac"](pkg, version, build, metadata)
+              elif platform == "windows":
+                  stage["check_windows"](pkg, arch, metadata)
+              elif platform == "linux":
+                  stage["check_linux"](pkg, arch, release_id, metadata)
+
+              receipt.unlink()
+              size_bytes = pkg.stat().st_size
+              assets.append({
+                  "name": name,
+                  "platform": platform,
+                  "architecture": arch,
+                  "format": fmt,
+                  "bytes": size_bytes,
+                  "sha256": digest,
+              })
+              size_mib = f"{size_bytes / (1024 * 1024):.2f} MiB"
+              table_rows.append(f"| {platform_label} | {arch_label} | `{name}` | {size_mib} |")
+              print(f"Verified {platform}/{arch}: {name} ({size_mib}, sha256={digest})")
+
+          sums_lines = [
+              f"{item['sha256']}  {item['name']}\n"
+              for item in sorted(assets, key=lambda entry: entry["name"])
+          ]
+          (dist / "SHA256SUMS.txt").write_text("".join(sums_lines), encoding="utf-8")
+
+          manifest = {
+              "schemaVersion": 1,
+              "product": "Weave",
+              "version": version,
+              "build": build,
+              "releaseId": release_id,
+              "tag": tag,
+              "commit": commit,
+              "prerelease": prerelease,
+              "minimumMacOS": minimum_macos,
+              "assets": assets,
+          }
+          (dist / "release-manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+          )
+
+          notes = "\n".join([
+              f"## Downloads (Weave `{version}` · Build `{build}`)",
+              "",
+              "| Platform | Architecture | Package | Size |",
+              "| --- | --- | --- | --- |",
+              *table_rows,
+              "",
+              "### Installation",
+              "",
+              f"- **macOS ({minimum_macos}+ Universal)**: Unzip `weave-{release_id}-macos-universal-app.zip` and drag `Weave.app` to `/Applications` (`Weave Demo.app` is also included for an isolated sample workspace). Because releases are currently ad-hoc signed, if Gatekeeper prompts on first launch, right-click `Weave.app` → **Open** (or run `xattr -dr com.apple.quarantine /Applications/Weave.app`).",
+              "- **Windows (x64 / ARM64)**: Extract the full portable ZIP keeping `Weave.exe` and `parallel-core.exe` in the same folder, then run `Weave.exe` (requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)).",
+              f"- **Linux (Debian 12+ / Ubuntu 24.04+)**: Install the `.deb` package with `sudo apt install ./weave_{release_id}_amd64.deb` (or `_arm64.deb`).",
+              "",
+              "### Verify Checksums",
+              "",
+              "Download `SHA256SUMS.txt` alongside your package:",
+              "",
+              "```bash",
+              "# macOS",
+              "shasum -a 256 -c SHA256SUMS.txt --ignore-missing",
+              "",
+              "# Linux",
+              "sha256sum -c SHA256SUMS.txt --ignore-missing",
+              "",
+              "# Windows (PowerShell)",
+              f"Get-FileHash .\\weave-{release_id}-windows-amd64-preview.zip -Algorithm SHA256",
+              "```",
+              "",
+              "Machine-readable release metadata is attached in `release-manifest.json`.",
+              "",
+          ])
+          Path(os.environ["NOTES_FILE"]).write_text(notes, encoding="utf-8")
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as handle:
+                  handle.write(
+                      "### Verified Release Packages\n\n"
+                      "| Platform | Architecture | Package | Size |\n"
+                      "| --- | --- | --- | --- |\n"
+                      + "\n".join(table_rows)
+                      + "\n\n"
+                      "```text\n"
+                      + "".join(sums_lines)
+                      + "```\n"
+                  )
+          PY
+          (cd dist-release && sha256sum --check SHA256SUMS.txt)
+          cat dist-release/SHA256SUMS.txt
 
       - name: Upload assembled release bundle (always available for inspection)
         uses: actions/upload-artifact@v7
@@ -293,20 +503,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
-          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          BUILD: ${{ needs.prepare.outputs.build }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          IS_TAG_PUSH: ${{ needs.prepare.outputs.is_tag_push }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
           set -euo pipefail
-          flags=(
-            --title "Weave ${RELEASE_ID}"
-            --generate-notes
-            --verify-tag
-          )
-          if [ "$PRERELEASE" = "true" ]; then
-            flags+=(--prerelease)
-          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-release/* --clobber
           else
+            flags=(
+              --title "Weave ${TAG} (build ${BUILD})"
+              --notes-file "$NOTES_FILE"
+              --generate-notes
+            )
+            if [ "$IS_TAG_PUSH" = "true" ]; then
+              flags+=(--verify-tag)
+            else
+              flags+=(--target "$GITHUB_SHA")
+            fi
+            if [ "$PRERELEASE" = "true" ]; then
+              flags+=(--prerelease)
+            fi
             gh release create "$TAG" dist-release/* "${flags[@]}"
           fi
