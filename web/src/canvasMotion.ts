@@ -207,10 +207,13 @@ export function paintLeavingLinks(ctx: CanvasRenderingContext2D, motion: Running
   paint(departingLinksInMotion(motion, scene, poses, faded, ghosts), box)
 }
 
-export function paintTracePulse(ctx: CanvasRenderingContext2D, paths: Iterable<{ path: Path2D; style: LineStyle; opacity: number }>,
-  cards: MindNode[], traced: ReadonlySet<string>, position: (node: MindNode) => Point, view: Box, elapsed: number) {
-  const duration = 620
-  if (elapsed >= duration) return false
+function tintAlpha(color: string, alpha: number) {
+  const byte = Math.round(Math.min(1, Math.max(0, alpha)) * 255)
+  if (color.startsWith('#') && color.length === 7) return color + byte.toString(16).padStart(2, '0')
+  return color
+}
+
+function traceSpan(cards: MindNode[], traced: ReadonlySet<string>, position: (node: MindNode) => Point, view: Box) {
   let left = view.x + view.width
   let right = view.x
   for (const node of cards) {
@@ -221,62 +224,73 @@ export function paintTracePulse(ctx: CanvasRenderingContext2D, paths: Iterable<{
     left = Math.min(left, Math.max(x, view.x))
     right = Math.max(right, Math.min(x + node.width, view.x + view.width))
   }
-  if (left >= right) { left = view.x; right = view.x + view.width }
-  const band = Math.max(20, Math.min(36, (right - left) * .065))
-  const center = left - band + (right - left + 2 * band) * Math.max(0, elapsed / duration)
+  return left < right ? { left, right } : { left: view.x, right: view.x + view.width }
+}
+
+function paintDirectionalBreath(
+  ctx: CanvasRenderingContext2D,
+  paths: Iterable<{ path: Path2D; style: LineStyle; opacity: number }>,
+  span: { left: number; right: number },
+  progress: number,
+  bandRatio: number,
+  bandMin: number,
+  bandMax: number,
+  peakAlpha: number,
+  color: string,
+) {
+  const width = span.right - span.left
+  const band = Math.max(bandMin, Math.min(bandMax, width * bandRatio))
+  const center = span.left - band + (width + 2 * band) * progress
   const light = ctx.createLinearGradient(center - band, 0, center + band, 0)
-  light.addColorStop(0, '#95ace900')
-  light.addColorStop(.5, '#95ace963')
-  light.addColorStop(1, '#95ace900')
+  light.addColorStop(0, tintAlpha(color, 0))
+  light.addColorStop(.5, tintAlpha(color, peakAlpha))
+  light.addColorStop(1, tintAlpha(color, 0))
   ctx.save()
   ctx.strokeStyle = light
-  ctx.lineWidth = 1.6
+  ctx.lineWidth = 1.45
   for (const { path, style, opacity } of paths) {
-    ctx.globalAlpha = opacity
+    ctx.globalAlpha = Math.sqrt(Math.max(0, opacity))
     ctx.setLineDash(style === 'pending' ? pendingLinkDash : [])
     ctx.stroke(path)
   }
   ctx.restore()
+}
+
+export function paintTracePulse(
+  ctx: CanvasRenderingContext2D,
+  paths: Iterable<{ path: Path2D; style: LineStyle; opacity: number }>,
+  cards: MindNode[],
+  traced: ReadonlySet<string>,
+  position: (node: MindNode) => Point,
+  view: Box,
+  elapsed: number,
+  color = '#dce7f7',
+) {
+  const duration = 620
+  if (elapsed >= duration) return false
+  const progress = Math.max(0, elapsed / duration)
+  const envelope = easeBetween(progress, 0, .12) * (1 - easeBetween(progress, .86, 1))
+  paintDirectionalBreath(ctx, paths, traceSpan(cards, traced, position, view), progress, .065, 20, 36, .32 * envelope, color)
   return true
 }
 
 export function paintFlowStream(
   ctx: CanvasRenderingContext2D,
   paths: Iterable<{ path: Path2D; style: LineStyle; opacity: number }>,
-  time: number,
-  dark: boolean,
+  cards: MindNode[],
+  traced: ReadonlySet<string>,
+  position: (node: MindNode) => Point,
+  view: Box,
+  elapsed: number,
+  color = '#dce7f7',
 ) {
-  const period = 46
-  const offset = -((time * 0.044) % period)
-  ctx.save()
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
-  for (const { path, opacity } of paths) {
-    ctx.globalAlpha = opacity
-    ctx.setLineDash([])
-    ctx.strokeStyle = dark ? 'rgba(116, 174, 255, 0.18)' : 'rgba(82, 110, 195, 0.14)'
-    ctx.lineWidth = 5
-    ctx.stroke(path)
-
-    ctx.strokeStyle = dark ? 'rgba(138, 192, 255, 0.56)' : 'rgba(82, 110, 195, 0.52)'
-    ctx.lineWidth = 2.6
-    ctx.setLineDash([18, period - 18])
-    ctx.lineDashOffset = offset
-    ctx.stroke(path)
-
-    ctx.strokeStyle = dark ? 'rgba(182, 212, 255, 0.92)' : 'rgba(232, 244, 255, 0.92)'
-    ctx.lineWidth = 1.5
-    ctx.setLineDash([7, period - 7])
-    ctx.lineDashOffset = offset - 8
-    ctx.stroke(path)
-
-    ctx.strokeStyle = dark ? 'rgba(182, 212, 255, 0.42)' : 'rgba(122, 158, 232, 0.46)'
-    ctx.lineWidth = 1.6
-    ctx.setLineDash([4, period - 4])
-    ctx.lineDashOffset = offset - period * 0.5
-    ctx.stroke(path)
-  }
-  ctx.restore()
+  const duration = 460
+  if (elapsed >= duration) return false
+  const progress = Math.max(0, elapsed / duration)
+  const eased = 1 - (1 - progress) ** 3
+  const envelope = easeBetween(progress, 0, .15) * (1 - easeBetween(progress, .65, 1))
+  paintDirectionalBreath(ctx, paths, traceSpan(cards, traced, position, view), eased, .14, 28, 46, .24 * envelope, color)
+  return true
 }
 
 const fireworkParticles: readonly [dx: number, dy: number, color: string, delay: number][] = [

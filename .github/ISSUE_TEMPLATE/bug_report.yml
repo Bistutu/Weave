@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve **Weave**! Please search [existing issues](https://github.com/Bistutu/weave/issues) before filing a new report, and never include personal credentials or private workspace databases.
+        Thanks for helping improve **Weave**! Please search [existing issues](https://github.com/Bistutu/Weave/issues) before filing a new report, and never include personal credentials or private workspace databases.
 
   - type: textarea
     id: summary

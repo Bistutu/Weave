@@ -1,14 +1,31 @@
 import { nextTick } from 'vue'
-import type { ComputedRef, Ref } from 'vue'
+import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { ApiError, message } from './api.ts'
+import { inheritsCompletion } from './completion.ts'
 import { tText as t } from './localeText.ts'
 import { parseView } from './model.ts'
-import type { Change, Filter, Project, Task, TaskIndex, TopicMoveGroup, ViewState } from './model.ts'
+import type { Change, Filter, Project, Status, Task, TaskIndex, TopicMoveGroup, ViewState } from './model.ts'
 import { projectKey, topicKey } from './outline.ts'
 import type { Outline } from './outline.ts'
 import type { MainWorkspaceView } from './workspaceViews.ts'
 import type { HistoryCommand, HistoryStep, TaskMarks, TaskUndo, TaskWrite } from './taskUndo.ts'
-import type { CommitTask, createTaskHistoryReplay } from './taskHistoryReplay.ts'
+import type { CommitTask, createTaskHistoryReplay, TaskWriteModule } from './taskHistoryReplay.ts'
+import type { TaskDestination } from './taskCreation.ts'
+import type { TaskDraftSlot } from './taskDraftStorage.ts'
+
+export type ProjectEditorRequest = { type: 'project'; project?: Project; remove?: boolean }
+export type TaskEditorRequest = { type: 'task'; task?: Task; status: Status; projectId?: number }
+export type EditorState = ProjectEditorRequest | (TaskEditorRequest & { destination?: TaskDestination; draft: TaskDraftSlot })
+export type OpenTaskFormFn = (projectId: number | null, branch: Task | undefined, selected: Task | undefined, taskId: number | undefined) => Promise<{ destination?: TaskDestination; draft: TaskDraftSlot }>
+export type TaskCommands = ReturnType<TaskWriteModule['createTaskCommands']>
+export interface WorkspaceWriteState {
+  undoHistory?: ReturnType<TaskWriteModule['createTaskUndoHistory']>
+  historyCutBeforeLoad: number
+  taskCommands?: TaskCommands
+  pendingTaskWrite: ShallowRef<Promise<void> | undefined>
+  applyWorkspaceChange: (change: Change, writes?: readonly Change[], published?: () => void) => Promise<unknown>
+  broadcast: (announcement: unknown) => void
+}
 
 export interface AppActionHost {
   state: ViewState
@@ -16,7 +33,6 @@ export interface AppActionHost {
   scope: ComputedRef<Task[]>
   visible: ComputedRef<Task[]>
   detailsOpen: Ref<boolean>
-  relationsOpen: Ref<boolean>
   searchOpen: Ref<boolean>
   navOpen: Ref<boolean>
   resumed: Ref<boolean>
@@ -35,8 +51,18 @@ export interface AppActionHost {
     focusTopic: (id: number) => boolean
     firstResult: () => number | undefined
     openHelp: () => void
+    activeProjectId?: () => number | undefined
+    finishedTopic?: (id: number) => void
   } | undefined>
   inspector: Ref<{ taskId: number; destinationInDiagram: (branch?: number | null) => Partial<ViewState> | undefined } | undefined>
+  selected?: ComputedRef<Task | undefined>
+  settingsOpen?: Ref<boolean>
+  editor?: ShallowRef<EditorState | undefined>
+  openingEditor?: { value: boolean }
+  rememberDialogFocus?: () => void
+  loadTaskEditor?: () => Promise<{ openTaskForm: OpenTaskFormFn }>
+  loadTaskWrites?: () => Promise<TaskWriteModule>
+  writeState?: WorkspaceWriteState
   isDisposed: () => boolean
   leaveCanvas: () => Promise<boolean> | boolean
   captureViewFocus: () => () => boolean
@@ -208,7 +234,7 @@ export async function runLocateInDiagram(ctx: AppActionHost, id: number) {
 
 export async function runAttachDroppedImages(ctx: AppActionHost, id: number, files: File[]) {
   if (!await ctx.leaveCanvas() || ctx.isDisposed() || !ctx.index.value.tasks.has(id)) return
-  if (ctx.inspector.value?.taskId !== id || ctx.relationsOpen.value) {
+  if (ctx.inspector.value?.taskId !== id) {
     if (ctx.state.view === 'board') ctx.selectTask(id)
     else ctx.inspectMindTask(id)
   }
@@ -320,7 +346,6 @@ export async function runAcceptImages(
 }
 
 export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
-  ctx.relationsOpen.value = false
   if (ctx.state.view === 'board') {
     const task = ctx.state.task
     ctx.selectTask(null)
@@ -432,5 +457,91 @@ export async function runLazyImageDrop(
   const h = await loadingImageDrop
   if (h && !ctx.isDisposed()) {
     h({ type, target, preventDefault() {}, stopPropagation() {}, dataTransfer: { types: ['Files'], files, dropEffect: 'copy' } } as unknown as DragEvent)
+  }
+}
+
+export async function runOpenSettings(ctx: AppActionHost) {
+  if (ctx.openingEditor?.value || ctx.settingsOpen?.value || !await ctx.leaveCanvas()) return
+  const follow = ctx.captureViewFocus()
+  const host = typeof window !== 'undefined' && ('webkit' in window || '_wails' in window)
+    ? await import('./desktopHost.ts').catch(() => undefined) : undefined
+  if (!follow() || ctx.openingEditor?.value || ctx.editor?.value || ctx.settingsOpen?.value) return
+  ctx.rememberDialogFocus?.(); ctx.closePopups()
+  if (!host?.openNativeSettings() && ctx.settingsOpen) ctx.settingsOpen.value = true
+}
+
+export async function runOpenEditor(ctx: AppActionHost, request: ProjectEditorRequest | TaskEditorRequest) {
+  if (ctx.openingEditor?.value || ctx.editor?.value || ctx.settingsOpen?.value) return
+  if (ctx.openingEditor) ctx.openingEditor.value = true
+  try {
+    if (!await ctx.leaveCanvas() || ctx.isDisposed() || ctx.settingsOpen?.value) return
+    let value: EditorState
+    if (request.type === 'task') {
+      const { openTaskForm } = await ctx.loadTaskEditor!()
+      if (ctx.isDisposed() || ctx.settingsOpen?.value) return
+      const pid = request.projectId
+      const form = await openTaskForm(pid ?? ctx.state.project ?? ctx.mind.value?.activeProjectId?.() ?? null,
+        pid ? undefined : ctx.index.value.tasks.get(ctx.state.branch ?? 0),
+        pid ? undefined : ctx.selected?.value, request.task?.id)
+      if (ctx.isDisposed() || ctx.settingsOpen?.value) { form.draft.release(); return }
+      value = { ...request, ...form }
+    } else value = request
+    ctx.rememberDialogFocus?.(); ctx.closePopups(); if (ctx.editor) ctx.editor.value = value
+  } catch (e) { ctx.error.value = message(e) }
+  finally { if (ctx.openingEditor) ctx.openingEditor.value = false }
+}
+
+export async function runChangeTaskStatus(ctx: AppActionHost, task: Task, status: Status) {
+  if (task.status === status || inheritsCompletion(task, ctx.index.value)) return
+  const m = await ctx.loadTaskWrites!()
+  await m.runChangeStatus(() => ctx.writeTask(task, { kind: 'status', value: status }), async (route, focused) => {
+    await nextTick()
+    if (!ctx.visible.value.some(item => item.id === task.id)) await ctx.finishStatusChange(task.id, route, focused)
+    if (status === 'done') ctx.mind.value?.finishedTopic?.(task.id)
+  }, ctx.refresh, text => { ctx.error.value = text })
+}
+
+export async function runAccept(
+  ctx: AppActionHost,
+  change: Change,
+  action?: TaskUndo,
+  text?: string,
+  replay?: HistoryStep,
+  writes?: readonly Change[],
+  published?: () => void,
+) {
+  const ws = ctx.writeState!
+  const shouldPublish = action || replay || !change.replayed
+  if (action && !ws.undoHistory) {
+    const actions = await ctx.loadTaskWrites!()
+    ws.undoHistory ??= actions.createTaskUndoHistory(ws.historyCutBeforeLoad)
+  }
+  const step = action && ws.undoHistory?.record(change, action, replay)
+  // Project metadata and order replies only contain updated project rows.
+  if (shouldPublish && !action && !change.imageChange && (!change.projects || change.tasks || change.reload)) ctx.cutHistory(change.revision)
+  const announcement = await ws.applyWorkspaceChange(change, writes, published)
+  if (shouldPublish && !ctx.isDisposed()) ws.broadcast(announcement)
+  if (text) ctx.notice(text, step && ws.undoHistory?.get(step.command) === step ? step : undefined)
+}
+
+export async function runTaskWrite(
+  ctx: AppActionHost,
+  exec: (commands: TaskCommands) => Promise<Change | undefined>,
+): Promise<Change | undefined> {
+  if (ctx.changing.value) return
+  const ws = ctx.writeState!
+  let release!: () => void
+  ws.pendingTaskWrite.value = new Promise(resolve => { release = resolve })
+  ctx.error.value = ''
+  try {
+    if (!ws.taskCommands) {
+      const actions = await ctx.loadTaskWrites!()
+      ws.taskCommands = actions.createTaskCommands(actions,
+        (change, action, text, replay, published) => runAccept(ctx, change, action, text, replay, undefined, published))
+    }
+    return await exec(ws.taskCommands)
+  } finally {
+    ws.pendingTaskWrite.value = undefined
+    release()
   }
 }

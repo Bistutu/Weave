@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { cardMarkersHeight, cardTitleHeight, hasCardMarkers } from './cardWidths'
 import { firstAtOrAfter } from './layout'
-import { inheritsCompletion, taskState } from './completion'
+import { inheritsCompletion, taskState, toggledCompletion } from './completion'
 import { priorityLabels, statusLabels } from './model'
 import { taskLocation } from './taskLocation'
 import { t } from './locale'
@@ -14,7 +14,7 @@ const props = defineProps<{
   dragging: number | null; busy: boolean; cardFontSize: number
 }>()
 const emit = defineEmits<{
-  select: [number]; start: [number | null]; move: [Task, Status]; add: [Status]; navigate: [Status, -1 | 1, number]
+  select: [number]; start: [number | null]; move: [Task, Status]; add: [Status]; remove: [Task]; navigate: [Status, -1 | 1, number]
 }>()
 const scroller = ref<HTMLElement>()
 const top = ref(0)
@@ -135,6 +135,19 @@ function navigateByKey(event: KeyboardEvent) {
   const row = rowFor(taskId(event.target))
   if (event.target !== el && row < 0) return
   const { cards } = layout.value
+  const currentTask = row >= 0 ? cards[row]?.task : undefined
+  if (currentTask && !props.busy && event.key.toLowerCase() === 'd') {
+    if (!inheritsCompletion(currentTask, props.index)) {
+      event.preventDefault()
+      emit('move', currentTask, toggledCompletion(currentTask.status))
+    }
+    return
+  }
+  if (currentTask && !props.busy && (event.key === 'Delete' || event.key === 'Backspace')) {
+    event.preventDefault()
+    emit('remove', currentTask)
+    return
+  }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault()
     const card = cards[row]
@@ -194,7 +207,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
       <div v-if="tasks.length" class="board-extent" :style="{ height: layout.height + 'px' }">
         <button v-for="{ task, top: cardTop, height, location, color } in visible" :key="task.id" class="board-card" type="button"
           :draggable="!busy && !inheritsCompletion(task, index)"
-          :data-task="task.id" :data-state="taskState(task, index)" :title="task.title" data-testid="board-card" :aria-pressed="selected === task.id"
+          :data-task="task.id" :data-state="taskState(task, index)" :title="inheritsCompletion(task, index) ? task.title + ' · ' + t('随上级任务完成') : task.title" data-testid="board-card" :aria-pressed="selected === task.id"
           :class="{ selected: selected === task.id }" :style="{ top: cardTop + 'px', height: height + 'px' }"
           @click="emit('select', task.id)" @dragstart="startDrag($event, task)" @dragend="emit('start', null)">
           <span v-if="index.pending.has(task.id)" class="task-state"><Icon name="blocked" :size="14" />{{ t('受阻') }}</span>
@@ -213,6 +226,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
           </span>
         </button>
       </div>
+      <p v-else class="board-empty">{{ t('暂无任务') }}</p>
     </div>
   </section>
 </template>

@@ -54,7 +54,14 @@ let previousFocus: HTMLElement | undefined
 const conflict = ref(Boolean(task.value && baseVersion.value !== task.value.version))
 const error = ref(conflict.value ? t('任务已更新。') : '')
 const deleting = ref(false)
-const content = ref<'existing' | 'adding' | undefined>(
+const detailChoices = [
+  { key: 'notes', label: '备注' },
+  { key: 'marks', label: '等级与表情' },
+  { key: 'link', label: '来源链接' },
+  { key: 'dependencies', label: '前置任务' },
+] as const
+type DetailKey = typeof detailChoices[number]['key']
+const content = ref<'existing' | DetailKey | undefined>(
   hasContent(form) || hasContent(original.value) ? 'existing' : undefined,
 )
 const branch = computed(() => branchId ? props.tasks.find(t => t.id === branchId) : undefined)
@@ -136,9 +143,13 @@ function applyReload(current: Task, keepChanges: boolean) {
       <p v-else-if="attempt || recovered" class="draft-restored" role="status">{{ t(attempt ? '上次提交结果未收到' : '已恢复草稿') }}</p>
       <fieldset :disabled="pending || !!attempt">
         <label class="field task-editor-title">
-          <span>{{ t(task ? '任务标题' : '任务标题（每行一项）') }}</span>
+          <span class="task-editor-title-head">
+            <span>{{ t('任务标题') }}</span>
+            <small v-if="!task" class="task-editor-title-hint">{{ t('每行一项，支持批量创建') }}</small>
+          </span>
           <input v-if="task" :value="form.title" required maxlength="140" autofocus @input="form.title = fieldValue($event)">
           <textarea v-else :value="form.title" :rows="Math.min(titleLines.length, 5)"
+            :aria-label="t('任务标题（每行一项）')"
             :placeholder="selectedLocation === (inboxId ?? 0) ? t('例如 买电池') : undefined" required maxlength="56800" autofocus
             @input="form.title = fieldValue($event)"></textarea>
         </label>
@@ -161,12 +172,14 @@ function applyReload(current: Task, keepChanges: boolean) {
           </label>
         </div>
         <small v-if="!target" class="field-hint" role="status">{{ t('请选择新任务的位置。') }}</small>
-        <TaskEditorDetails v-if="content" :form :initial="original" :pick-on-entry="content === 'adding'" :task-id="task?.id" :tasks :projects>
+        <TaskEditorDetails v-if="content" :form :initial="original" :initial-detail="content === 'existing' ? undefined : content" :task-id="task?.id" :tasks :projects>
           <TaskEditorMarksField :form />
         </TaskEditorDetails>
-        <button v-else class="text-button task-add-detail" type="button" aria-expanded="false" @click="content = 'adding'">
-          <Icon name="plus" :size="15" />{{ t('添加内容') }}
-        </button>
+        <div v-else class="task-detail-options" role="group" :aria-label="t('可添加内容')">
+          <button v-for="c in detailChoices" :key="c.key" type="button" class="button quiet task-detail-chip" @click="content = c.key">
+            <Icon name="plus" :size="13" />{{ t(c.label) }}
+          </button>
+        </div>
       </fieldset>
       <TaskEditorConfirmation v-if="deleting" :task :tasks :busy="pending" :remove-task :refresh
         @busy="pending = $event" @deleted="close" @conflict="conflict = true" @failed="error = $event" @keep="deleting = false" />

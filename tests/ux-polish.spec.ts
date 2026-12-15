@@ -199,3 +199,50 @@ test('TaskInspector contains Escape inside marker picker, guards notes IME, and 
   const focusInsideInspector = await inspector.evaluate(el => el.contains(document.activeElement))
   expect(focusInsideInspector).toBe(true)
 })
+
+test('UX overhaul: I toggles Inspector with inline title edit, filter chips clear in 1 click, waiting filter works, and Sidebar hosts Leaves + Settings', async ({ app, page }) => {
+  await openMind(page, app)
+  const sidebar = await openWorkspace(page)
+  await expect(sidebar.locator('.view-switch').getByRole('button', { name: '末端任务' })).toBeVisible()
+  await expect(sidebar.locator('.sidebar-footer').getByRole('button', { name: '设置' })).toBeVisible()
+
+  // Persistent bottom-right zoom & minimap HUD
+  const hud = page.getByRole('group', { name: '画布缩放' })
+  await expect(hud).toBeVisible()
+  await expect(hud.getByRole('button', { name: '小地图' })).toBeVisible()
+
+  // Pressing I opens Inspector and clicking heading edits title inline
+  const card = page.locator('[data-task="2"]')
+  await card.click()
+  await page.keyboard.press('i')
+  const inspector = page.getByRole('complementary', { name: '任务详情' })
+  await expect(inspector).toBeVisible()
+  const titleHeading = inspector.locator('.inspector-bar h2')
+  const originalTitle = (await titleHeading.textContent())?.trim() ?? ''
+  await titleHeading.click()
+  const titleInput = inspector.locator('.inspector-title-input')
+  await expect(titleInput).toBeFocused()
+  await titleInput.fill(originalTitle + '（已优化）')
+  await titleInput.press('Enter')
+  await expect(inspector.locator('.inspector-bar h2')).toHaveText(originalTitle + '（已优化）')
+
+  // Header overflow menu exposes Version history and Delete task
+  await inspector.getByRole('button', { name: '更多任务操作' }).click()
+  await expect(inspector.getByRole('menuitem', { name: '版本历史' })).toBeVisible()
+  await expect(inspector.getByRole('menuitem', { name: '删除任务…' })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // Pressing Escape closes Inspector and returns focus to card
+  await page.keyboard.press('Escape')
+  await expect(inspector).toHaveCount(0)
+
+  // Waiting status filter & 1-click active filter chip clear
+  await page.getByRole('button', { name: '工作区选项', exact: true }).click()
+  const options = page.getByRole('region', { name: '工作区选项' })
+  await options.getByLabel('按状态筛选').selectOption('waiting')
+  await page.keyboard.press('Escape')
+  const chip = page.locator('.filter-chip', { hasText: '等待中' })
+  await expect(chip).toBeVisible()
+  await chip.click()
+  await expect(chip).toHaveCount(0)
+})

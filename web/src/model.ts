@@ -134,10 +134,10 @@ export function indexTasks(tasks: Task[]): TaskIndex {
   return { tasks: byId, completed, dependents, pending }
 }
 
-export const filters = ['all', 'ready', 'blocked', 'doing', 'review', 'done'] as const
+export const filters = ['all', 'ready', 'doing', 'waiting', 'review', 'blocked', 'done'] as const
 export type Filter = typeof filters[number]
 export const filterLabels: Record<Filter, string> = {
-  all: '全部任务', ready: '可开始', blocked: '受阻任务', doing: '进行中', review: '待验收', done: '已完成',
+  all: '全部任务', ready: '可开始', doing: '进行中', waiting: '等待中', review: '待验收', blocked: '受阻任务', done: '已完成',
 }
 
 export function matches(task: Task, filter: Filter, index: TaskIndex) {

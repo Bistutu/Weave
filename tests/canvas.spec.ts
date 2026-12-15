@@ -593,7 +593,7 @@ test('opens the minimap on demand and pans the canvas by drag and keyboard', asy
   const surface = panel.getByRole('group', { name: '小地图导航' })
   await expect(surface).toBeFocused()
   await expect(options).toHaveCount(0)
-  await expect(panel.getByRole('button')).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: '关闭小地图' })).toHaveCount(1)
   await expect(panel).toHaveCSS('transform', 'none')
   const track = (await surface.boundingBox())!
   const bounds = (await view.boundingBox())!
@@ -1562,7 +1562,7 @@ test('aligns compact cards, wraps titles and keeps branch controls outside the c
   const workspaceEdge = (await page.locator('main.main-workspace').boundingBox())!.x
   expect((await stage.boundingBox())!.x).toBe(workspaceEdge)
   await short.click()
-  await expect(page.getByRole('button', { name: '更多主题操作' })).toHaveCount(0)
+  await expect(short.getByRole('button', { name: '更多主题操作' })).toBeVisible()
   await expect(short.getByRole('button', { name: '更改状态 短标题' })).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   const fold = page.getByRole('button', { name: '折叠 短标题' })
   expect((await fold.boundingBox())!.x).toBeGreaterThan(compact.x+compact.width)
@@ -1758,25 +1758,18 @@ test('traces only the lines after a deliberate hover and stays quiet between pul
   await page.clock.resume()
 })
 
-test('reveals zoom controls on demand and hides them after keyboard or wheel zoom', async ({ app, page }, info) => {
-  const scripts: string[] = []
-  page.on('request', request => {
-    if (/\/assets\/CanvasZoomControls-[^/]+\.js$/.test(new URL(request.url()).pathname)) scripts.push(request.url())
-  })
+test('keeps quiet bottom-right zoom HUD accessible and handles keyboard, wheel, and preset zoom', async ({ app, page }, info) => {
   await page.clock.install()
   await openMind(page, app)
   const canvas = page.getByTestId('mind-scroll')
   const zoom = page.getByRole('group', { name: '画布缩放' })
   const percent = zoom.getByLabel('导图缩放比例')
-  await expect(zoom).toHaveCount(0)
-  expect(scripts).toEqual([])
+  await expect(zoom).toBeVisible()
   await canvas.focus()
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
   await page.keyboard.press(mod + '+=')
   await expect(percent).toHaveText('115%')
   await expect(canvas).toBeFocused()
-  await page.clock.runFor(1720)
-  await expect(zoom).toHaveCount(0)
   await canvas.evaluate(el => {
     const box = el.getBoundingClientRect()
     el.dispatchEvent(new WheelEvent('wheel', {
@@ -1787,16 +1780,11 @@ test('reveals zoom controls on demand and hides them after keyboard or wheel zoo
   await page.clock.runFor(48)
   await expect(percent).toBeVisible()
   expect((await canvasPosition(page)).zoom).toBeGreaterThan(1.15)
-  await page.clock.runFor(1720)
-  await expect(zoom).toHaveCount(0)
   await page.clock.resume()
 
-  await openZoomControls(page)
   const picker = zoom.getByRole('button', { name: '选择缩放比例' })
   const presets = zoom.getByRole('group', { name: '常用缩放比例' })
-  await expect(picker).toBeFocused()
-  await page.clock.runFor(1700)
-  await expect(picker).toBeFocused()
+  await picker.focus()
   await expect(presets).toHaveCount(0)
   await picker.press('Enter')
   await expect(presets).toBeVisible()
@@ -1817,21 +1805,16 @@ test('reveals zoom controls on demand and hides them after keyboard or wheel zoo
   await expect(presets).toHaveCount(0)
   await expect(picker).toBeFocused()
   await picker.press('Escape')
-  await expect(zoom).toHaveCount(0)
   await expect(canvas).toBeFocused()
   await page.mouse.move(20, 12)
   await page.keyboard.press(mod + '+1')
   await expect(percent).toHaveText('100%')
   expect((await canvasPosition(page)).zoom).toBe(1)
   await expect(canvas).toBeFocused()
-  await page.clock.runFor(1720)
-  await expect(zoom).toHaveCount(0)
-  await openZoomControls(page)
   await picker.click()
   await expect(presets).toBeVisible()
   await page.mouse.click(832, 20)
-  await expect(zoom).toHaveCount(0)
-  expect(scripts).toHaveLength(1)
+  await expect(presets).toHaveCount(0)
 })
 
 test('coalesces gesture zoom and its controls into one rendered frame', async ({ app, page }, info) => {
@@ -1844,18 +1827,10 @@ test('coalesces gesture zoom and its controls into one rendered frame', async ({
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
   await page.keyboard.press(mod + '+=')
   await expect(percent).toHaveText('115%')
-  await page.clock.runFor(1720)
-  await expect(controls).toHaveCount(0)
 
   const probe = await canvas.evaluateHandle(el => {
-    let hideTimers = 0
     let scrollWrites = 0
-    const setTimeout = window.setTimeout
     const scrollTo = el.scrollTo
-    window.setTimeout = (handler, delay, ...args) => {
-      if (delay === 1500) hideTimers++
-      return setTimeout(handler, delay, ...args)
-    }
     el.scrollTo = new Proxy(scrollTo, {
       apply(target, receiver, args) {
         scrollWrites++
@@ -1876,9 +1851,8 @@ test('coalesces gesture zoom and its controls into one rendered frame', async ({
           await Promise.resolve()
         }
       },
-      read: () => ({ hideTimers, scrollWrites }),
+      read: () => ({ scrollWrites }),
       restore() {
-        window.setTimeout = setTimeout
         el.scrollTo = scrollTo
       },
     }
@@ -1895,12 +1869,10 @@ test('coalesces gesture zoom and its controls into one rendered frame', async ({
     await page.clock.runFor(32)
     const painted = await read()
     await artifact(info, 'gesture-frames.json', JSON.stringify({ pending, painted }, null, 2), 'application/json')
-    expect(pending).toEqual({ hideTimers: 0, scrollWrites: 0, zoom: 1.15, controls: 0 })
-    expect(painted).toMatchObject({ hideTimers: 1, scrollWrites: 1, controls: 1 })
+    expect(pending).toEqual({ scrollWrites: 0, zoom: 1.15, controls: 1 })
+    expect(painted).toMatchObject({ scrollWrites: 1, controls: 1 })
     expect(painted.zoom).toBeCloseTo(1.15 * Math.exp(.24), 4)
     await expect(percent).toHaveText('146%')
-    await page.clock.runFor(1720)
-    await expect(controls).toHaveCount(0)
   } finally {
     await probe.evaluate(value => value.restore())
     await probe.dispose()
@@ -2386,8 +2358,7 @@ test('uses a shared card width after upgrade, resizing and reload', async ({ app
   await openMap(page, app, '?project=1&task=2')
   await expect(parent).toHaveCSS('width', '312px')
   await expect(child).toHaveCSS('width', '312px')
-  await openTopicActions(page)
-  await page.getByRole('button', { name: '恢复默认卡片宽度' }).click()
+  await parent.locator('..').locator('.mind-resize').dblclick()
   await expect.poll(widths).toEqual([176, 176, 176, 176])
   const data = await requestJSON<{ tasks: { id: number; parentId: number }[] }>(request, app, '/api/workspace')
   expect(data.tasks.find(item => item.id === 3)?.parentId).toBe(2)

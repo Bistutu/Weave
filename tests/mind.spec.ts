@@ -1968,7 +1968,7 @@ test('opens task actions with the keyboard and restores focus after dismissal', 
   const topic = await select(page, '实现浏览器翻译入口')
   await page.keyboard.press('Shift+F10')
   const actions = page.getByRole('group', { name: '主题操作' })
-  await expect(actions.getByRole('button', { name: '更改状态' })).toBeFocused()
+  await expect(actions.getByRole('button', { name: '打开任务详情' })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(actions).toHaveCount(0)
   await expect(topic).toBeFocused()
@@ -1986,7 +1986,7 @@ test.describe('touch editing', () => {
     await expect(node(page, 'FluentRead')).toHaveAttribute('aria-level', '1')
     await node(page, 'FluentRead').tap()
     await page.getByRole('button', { name: '更多主题操作' }).tap()
-    await page.getByRole('button', { name: '添加子主题' }).tap()
+    await page.getByRole('button', { name: '添加子任务' }).tap()
     await titleInput(page).fill('移动端输入')
     await page.setViewportSize({ width: 390, height: 490 })
     await expect(titleInput(page)).toBeInViewport({ ratio: .9 })
@@ -2088,7 +2088,7 @@ test('keeps the search after a deletion and restores keyboard focus when it runs
   const card = (id: number) => page.locator(`[data-task="${id}"]`)
   const remove = async (id: number) => {
     await card(id).press('Backspace')
-    await page.getByRole('dialog', { name: '删除主题' }).getByRole('button', { name: '确认删除' }).click()
+    await page.getByRole('dialog', { name: '删除任务' }).getByRole('button', { name: '确认删除' }).click()
     await expect(card(id)).toHaveCount(0)
   }
   await card(first.id).click()
@@ -2216,7 +2216,7 @@ test('recovers lost delete and restore replies with attachments and preserves th
   await page.keyboard.press('d')
   await expect(topic).toHaveAttribute('data-state', 'done')
   await page.keyboard.press('Backspace')
-  await expect(page.getByRole('dialog', { name: '删除主题' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: '删除任务' })).toBeVisible()
   await page.getByRole('button', { name: '取消', exact: true }).click()
   await expect(topic).toBeFocused()
   const endpoint = app + '/api/tasks/3'
@@ -2240,7 +2240,7 @@ test('recovers lost delete and restore replies with attachments and preserves th
   await lostDelete
   expect((await request.get(endpoint)).status()).toBe(404)
   expect((await current()).revision).toBe(revision + 1)
-  await expect(page.getByRole('dialog', { name: '删除主题' })).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: '删除任务' })).toHaveCount(0)
   await expect(topic).toHaveCount(0)
   await expect(node(other, before.title)).toHaveCount(0)
   expect((await request.get(app + imagePath)).status()).toBe(404)

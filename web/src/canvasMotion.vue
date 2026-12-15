@@ -54,22 +54,25 @@ export function paintMotionEffects(
   ctx: CanvasRenderingContext2D,
   traced: Map<string, { path: Path2D; style: import('./outline').LineStyle; opacity: number }>,
   start: number | undefined,
-  streamActive: boolean,
+  flowStart: number | undefined,
   visible: import('./outline').MindNode[],
   traceNodes: ReadonlySet<string>,
   coordinates: (n: import('./outline').MindNode) => Point,
   bounds: Box,
   time: number,
-  dark: boolean,
+  pulseColor: string | undefined,
   front: boolean,
   clearPulse: () => void,
+  clearFlow: () => void,
   schedule: () => void,
 ) {
   if (start !== undefined) {
-    if (traced.size && paintTracePulse(ctx, traced.values(), visible, traceNodes, coordinates, bounds, time - start)) schedule()
+    if (traced.size && paintTracePulse(ctx, traced.values(), visible, traceNodes, coordinates, bounds, time - start, pulseColor)) schedule()
     else { clearPulse(); if (front) schedule() }
+  } else if (flowStart !== undefined) {
+    if (traced.size && paintFlowStream(ctx, traced.values(), visible, traceNodes, coordinates, bounds, time - flowStart, pulseColor)) schedule()
+    else { clearFlow(); if (front) schedule() }
   }
-  if (streamActive && traced.size) { paintFlowStream(ctx, traced.values(), time, dark); schedule() }
 }
 
 export function celebrateCard(viewport: HTMLElement | undefined, key: string) {

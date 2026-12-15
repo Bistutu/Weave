@@ -52,11 +52,11 @@ const props = defineProps<{
   pastePlan: (text: string, projectId: number, parentId?: number) => Promise<void>
 }>()
 const emit = defineEmits<{
-  select: [id: number | null]; branch: [id: number | null]; details: [id: number]
+  select: [id: number | null]; branch: [id: number | null]; details: [id: number]; toggleDetails: [id: number]
   clearFilters: []; createTask: []; editProject: [id: number]; status: [task: Task, status: Status]; marks: [task: Task, marks: TaskMarks]
   returnToMap: []
-  toggleTerminals: []; reviewBranch: [id: number]; locateInDiagram: [id: number]; dependencies: [id: number]
-  cardWidth: [width: number | null]; cardHeight: [height: number | null]; attachImages: [id: number, files: File[]]
+  toggleTerminals: []; reviewBranch: [id: number]; locateInDiagram: [id: number]
+  cardWidth: [width: number | null]; attachImages: [id: number, files: File[]]
 }>()
 
 const emptyFolds = new Set<string>()
@@ -507,6 +507,7 @@ function acceptKey(event: KeyboardEvent) {
       }
     })
   } else if (unmod && task && letter === 'd') run(() => toggleDone(task))
+  else if (unmod && task && letter === 'i') run(() => emit('toggleDetails', task.id))
   else if (unmod && task && letter === 'e' && item) run(() => { void openMarks(key, item) })
   else if (unmod && task && pressed >= '0' && pressed <= '4') run(() => {
     const p: Priority = pressed === '0' ? '' : priorities[+pressed - 1]
@@ -525,24 +526,18 @@ function setStatus(task: Task, status: Status) {
   emit('status', task, status)
 }
 
-const resizeAxes = [['x', 'mind-resize', '宽度'], ['y', 'mind-resize-y', '高度']] as const
-function beginResize(event: PointerEvent, node: MindNode, axis: 'x' | 'y') {
+function beginResize(event: PointerEvent, node: MindNode) {
   if (event.button !== 0 || !node.topic.task || resizing.value) return
   const el = event.currentTarget as HTMLElement
   el.setPointerCapture(event.pointerId)
-  void loadMindAct().then(m => m.runBeginResize(event, el, node, axis, props, zoom, resizing, camera, resizeCard))
+  void loadMindAct().then(m => m.runBeginResize(event, el, node, 'x', props, zoom, resizing, camera, resizeCard))
 }
 
-function resizeCard(axis: 'x' | 'y', key: string, value: number | null) {
-  if (value === (axis === 'x' ? props.cardWidth : props.cardHeight)) return
+function resizeCard(_axis: 'x' | 'y', key: string, value: number | null) {
+  if (value === props.cardWidth) return
   camera.holdPosition(key)
-  if (axis === 'x') emit('cardWidth', value)
-  else emit('cardHeight', value)
+  emit('cardWidth', value)
   void camera.reveal(key)
-}
-
-function createOnBlank(event: MouseEvent) {
-  if (!busy.value && !inline.value && !(event.target as HTMLElement).closest('[data-mind-key],button,form')) emit('createTask')
 }
 
 async function blank(event: MouseEvent) {
@@ -641,7 +636,7 @@ function boxStyle(node: MindNode): CSSProperties {
     pointerEvents: opacity === 0 ? 'none' : undefined,
   }
 }
-function menuEmit<E extends 'locateInDiagram' | 'dependencies' | 'reviewBranch' | 'editProject'>(event: E, id: number) {
+function menuEmit<E extends 'locateInDiagram' | 'reviewBranch' | 'editProject'>(event: E, id: number) {
   closeMenu()
   ;(emit as (e: E, id: number) => void)(event, id)
 }
@@ -732,7 +727,7 @@ defineExpose({
         tabindex="0" role="tree" :aria-multiselectable="!reviewing" :aria-label="t(diagramViewLabels[layout].tree)"
         :aria-owns="cardSlots.treeOrder"
         @keydown="acceptKey" @beforepaste="pasteBranch" @paste="pasteBranch"
-        @click.self="blank" @dblclick="createOnBlank"
+        @click.self="blank"
         @dragover="handleBranchDrag" @dragleave="leaveCanvasDrag" @drop="handleBranchDrag">
         <div class="mind-extent" role="presentation" :style="{ width: extent.width+'px', height: extent.height+'px' }" @click="blank">
           <canvas :ref="connectCanvas" class="mind-ink" aria-hidden="true"></canvas>
@@ -773,8 +768,6 @@ defineExpose({
                 @dblclick.stop.prevent="node.topic.task && (reviewing ? emit('details', node.topic.task.id) : rename(node.topic.task))"
                 @contextmenu.prevent.stop="openActions(node.topic.key, $event)"
                 @dragstart="startDrag($event, node)" @dragend="stopDrag()">
-                <span v-if="flowing && tracedNodes.has(node.topic.key) && node.topic.task" class="flow-sheen"
-                  :style="{ '--flow-delay': (node.rank * 150) + 'ms' }" aria-hidden="true"></span>
                 <span v-if="node.topic.task" class="mind-meta">
                   <span class="mind-status-group" @dblclick.stop>
                     <button type="button" class="mind-check" tabindex="-1"
@@ -802,18 +795,20 @@ defineExpose({
                     @click.stop="openMarks(node.topic.key, $event)">{{ t(priorityLabels[node.topic.task.priority]) }}</button>
                   <span class="mind-meta-end" @dblclick.stop>
                     <span v-if="showOwner && node.topic.task.owner" class="node-owner">{{ node.topic.task.owner }}</span>
-                    <button v-if="!inline && (hoveredTopic || active) === node.topic.key" type="button" class="mind-inspect" tabindex="-1"
-                      :aria-label="inspectLabel" :disabled="busy"
-                      @click.stop="inspectCard(node.topic.task.id)">
-                      <Icon name="panel" :size="13" />
-                    </button>
+                    <template v-if="!inline && (hoveredTopic || active) === node.topic.key">
+                      <button type="button" class="mind-inspect" tabindex="-1" :aria-label="inspectLabel" :title="inspectLabel + ' · I'" :disabled="busy"
+                        @click.stop="inspectCard(node.topic.task.id)"><Icon name="panel" :size="13" /></button>
+                      <button type="button" class="mind-inspect topic-more" tabindex="-1" :aria-label="moreTopicLabel"
+                        :title="moreTopicLabel + ' · ' + shortcutLabel('Shift', 'F10')" :aria-expanded="menuOpen && !menuAnchor?.statusOnly" :disabled="busy"
+                        @click.stop="openActions(node.topic.key, $event)"><Icon name="menu" :size="13" /></button>
+                    </template>
                   </span>
                 </span>
                 <span v-else class="project-glyph"><Icon name="project" :size="14" /></span>
                 <span class="mind-label">{{ topicTitle(node.topic) }}</span>
                 <div v-if="node.topic.task?.markers?.length" class="mind-markers" role="group" :aria-label="t('表情标记')" @dblclick.stop>
                   <button v-for="emoji in node.topic.task.markers" :key="emoji" type="button" class="marker-chip" tabindex="-1"
-                    :disabled="locked" @click.stop="markTask(node.topic.task!, { markers: node.topic.task!.markers!.filter(m => m !== emoji) })">{{ emoji }}</button>
+                    :title="t('管理表情标记')" :disabled="locked" @click.stop="openMarks(node.topic.key, $event)">{{ emoji }}</button>
                   <button v-if="node.topic.task.markers.length < 8" type="button" class="marker-add" tabindex="-1"
                     :aria-label="t('添加表情标记')" :disabled="locked"
                     @click.stop="openMarks(node.topic.key, $event)">+</button>
@@ -831,15 +826,13 @@ defineExpose({
                   {{ results ? t('{count} 项', { count: node.progress.count }) : t('{done} / {count} 完成', { done: node.progress.done, count: node.progress.count }) }}
                 </span>
               </div>
-              <template v-if="!reviewing && !inline && node.topic.task">
-                <button v-for="[axis, cls, label] in resizeAxes" :key="axis" :class="cls" type="button" tabindex="-1"
-                  :aria-label="t('统一调整导图卡片{axis}', { axis: t(label) })" :title="t('拖动调整全部卡片{axis}，双击恢复默认', { axis: t(label) })"
-                  @pointerdown.stop.prevent="beginResize($event, node, axis)"
-                  @dblclick.stop="resizeCard(axis, node.topic.key, null)" />
-              </template>
+              <button v-if="!reviewing && !inline && node.topic.task" class="mind-resize" type="button" tabindex="-1"
+                :aria-label="t('统一调整导图卡片{axis}', { axis: t('宽度') })" :title="t('拖动调整全部卡片{axis}，双击恢复默认', { axis: t('宽度') })"
+                @pointerdown.stop.prevent="beginResize($event, node)"
+                @dblclick.stop="resizeCard('x', node.topic.key, null)" />
               <span v-if="resizing && resizing.id === node.topic.task?.id"
-                :class="resizing.axis === 'x' ? 'mind-width-preview' : 'mind-height-preview'" aria-hidden="true"
-                :style="resizing.axis === 'x' ? { left: resizing.size+'px' } : { top: resizing.size+'px' }"><span>{{ resizing.size }} px</span></span>
+                class="mind-width-preview" aria-hidden="true"
+                :style="{ left: resizing.size+'px' }"><span>{{ resizing.size }} px</span></span>
               <button v-if="!reviewing && !inline && !display.filtered && canFold(node)"
                 class="mind-fold" type="button" tabindex="-1" :class="{ closed: !node.children.length }"
                 :aria-expanded="!!node.children.length"
@@ -857,7 +850,7 @@ defineExpose({
                 :aria-label="inspectLabel" :disabled="busy" @click.stop="inspectCard(node.topic.task.id)">
                 <Icon name="panel" :size="13" />
               </button>
-              <button v-if="!node.completed && !inline && active === node.topic.key" type="button" class="topic-more"
+              <button v-if="!node.topic.task && !node.completed && !inline && active === node.topic.key" type="button" class="topic-more"
                 :aria-label="moreTopicLabel" :title="moreTopicLabel + ' · ' + shortcutLabel('Shift', 'F10')" :aria-expanded="menuOpen && !menuAnchor?.statusOnly"
                 @click.stop="openActions(node.topic.key, $event)">
                 <Icon name="menu" :size="15" />
@@ -873,8 +866,8 @@ defineExpose({
         </div>
       </div>
 
-      <CanvasZoomControls v-if="zoomControlRequest" :zoom :request="zoomControlRequest"
-        @step="zoomBy" @set="zoomTo" @fit="fit" @dismiss="focusViewport" />
+      <CanvasZoomControls :zoom :request="zoomControlRequest" :overview-open="overviewOpen"
+        @step="zoomBy" @set="zoomTo" @fit="fit" @overview="toggleOverview" @dismiss="focusViewport" />
       <Transition name="overview-panel" @before-leave="el => el.setAttribute('inert', '')">
         <CanvasOverview v-if="overviewOpen" :scene :frame :origin :zoom :extent :theme @pan="camera.panTo" @close="closeOverview" />
       </Transition>
@@ -886,17 +879,14 @@ defineExpose({
         <component :is="menuContent" v-if="menuAnchor && activeTopic" :key="String(menuAnchor.statusOnly)"
           :anchor="menuAnchor" :topic="activeTopic" :graph="base" :focused-task="branch" :reviewing
           :branches="moveRoots.length" :changing :inherited="!!activeTask && inheritsCompletion(activeTask, index)"
-          :can-show-dependencies="!!activeTask && (activeTask.dependsOn.length > 0 || index.dependents.has(activeTask.id))"
           :can-fold-completed="!!groupForTask(active)"
-          :custom-width="cardWidth !== null"
           @details="showDetails" @locate="menuEmit('locateInDiagram', $event)"
-          @dependencies="menuEmit('dependencies', $event)"
           @review-branch="menuEmit('reviewBranch', $event)"
           @return-to-diagram="closeMenu(); emit('toggleTerminals')" @move="openMove" @status="setStatus"
           @marks="menuMarks"
-          @fold-completed="foldCompleted" @add="start" @rename="rename()" @focus-branch="focusBranch" @arrange="arrange" @copy="copyBranch"
+          @fold-completed="foldCompleted" @add="start" @rename="rename()" @focus-branch="focusBranch" @copy="copyBranch"
           @edit-project="menuEmit('editProject', $event)"
-          @reset-width="resizeCard('x', active, null); closeActions()" @close="closeActions"
+          @close="closeActions"
           @delete="(task: Task) => { pendingDeletion = task; error = ''; closeMenu() }" />
       </Transition>
       <Transition name="task-menu" @before-leave="hideLeaving">

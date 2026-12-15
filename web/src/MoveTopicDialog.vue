@@ -114,7 +114,7 @@ function confirm() {
         :data-color="row.topic.project?.color"
         :aria-label="row.topic.title" :aria-description="[row.path.full, row.idLabel].filter(Boolean).join(' · ') || undefined"
         :aria-pressed="chosen?.topic.key === row.topic.key" :tabindex="tabStop === row.topic.key ? 0 : -1"
-        @focus="cursor = row.topic.key" @click="pick(row)">
+        @focus="cursor = row.topic.key" @click="pick(row)" @dblclick="picked = row; confirm()">
         <Icon :name="row.topic.task ? 'branch' : 'project'" :size="16" />
         <span class="move-target-text"><strong>{{ row.topic.title }}</strong><small v-if="row.path.label">{{ row.path.label }}</small></span>
         <small v-if="row.idLabel" class="move-target-id">{{ row.idLabel }}</small>

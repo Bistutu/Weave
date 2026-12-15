@@ -46,12 +46,14 @@ test('filters by effective state when an in-progress task still has a prerequisi
   const ready = task(1)
   const blocked = task(2, [1], { status: 'doing' })
   const active = task(3, [], { status: 'doing' })
-  const index = indexTasks([ready, blocked, active])
+  const paused = task(4, [], { status: 'waiting' })
+  const index = indexTasks([ready, blocked, active, paused])
   assert.equal(matches(blocked, 'all', index), true)
   assert.equal(matches(blocked, 'blocked', index), true)
   assert.equal(matches(blocked, 'doing', index), false)
   assert.equal(matches(active, 'doing', index), true)
   assert.equal(matches(active, 'review', index), false)
+  assert.equal(matches(paused, 'waiting', index), true)
   assert.equal(matches(ready, 'ready', index), true)
   assert.deepEqual(workspaceCounts([ready, blocked, active], index), {
     all: 3, ready: 1, blocked: 1, projects: new Map([[1, 3]]),

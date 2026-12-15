@@ -1,76 +1,72 @@
 # User Guide
 
-[Docs Hub](../index.md) · [简体中文](../zh/guide.md)
+[Docs Hub](../index.md) · [Interactive Online Docs](https://bistutu.github.io/Weave/docs.html) · [Keyboard Shortcuts](./shortcuts.md) · [简体中文](../zh/guide.md)
 
-## Getting Started
+## 5-Minute Quick Start
 
-Download prebuilt packages from [GitHub Releases](https://github.com/Bistutu/weave/releases):
+Download prebuilt packages from [GitHub Releases](https://github.com/Bistutu/Weave/releases) — no account required:
 
-- **macOS (14+ Universal)**: Unzip and drag `Weave.app` into `/Applications`. Closing the window or pressing `⌘Q` stops the local service cleanly.
-- **Windows (x64 / ARM64)**: Check your architecture in **Settings → System → About**, unzip keeping `Weave.exe` and `parallel-core.exe` in the same folder, and run `Weave.exe`. Requires [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
-- **Linux / Debian 12 (x64 / ARM64)**: Install with `sudo apt install ./weave_*.deb` and launch **Weave** from your app menu.
+- **macOS (14+ Universal)**: Unzip and drag `Weave.app` into `/Applications`. Closing the window or pressing <kbd>⌘</kbd>+<kbd>Q</kbd> shuts down the local core cleanly.
+- **Windows (x64 / ARM64)**: Verify your architecture in **Settings → System → About**, extract keeping `Weave.exe` beside `parallel-core.exe`, and run `Weave.exe` (requires [Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)).
+- **Linux / Debian 12 (x64 / ARM64)**: Run `sudo apt update && sudo apt install ./weave_*.deb` and launch **Weave** from your application menu.
 
-First launch opens an editable sample workspace. Open **Settings** (`⌘,` / `Ctrl+,`) to switch **English / 简体中文** live, pick **System / Light / Dark** theme, configure **Canvas** background & font size (`13–18 px`), or adjust **Motion** (`Expressive`, `Quiet`, `Reduced`).
+First launch opens an editable sample workspace. Press <kbd>⌘</kbd>+<kbd>,</kbd> / <kbd>Ctrl</kbd>+<kbd>,</kbd> to open **Settings** — switch **English / 简体中文** live, choose **System / Light / Dark** theme, tune canvas background & font size (`13–18 px`), or switch motion presets (`Expressive`, `Quiet`, `Reduced`).
+
+<div align="center">
+  <img src="../../site/dist/assets/overview.png" alt="Weave Desktop Workspace Overview" width="760" />
+</div>
+
+### Profiles & Local Data Paths
 
 | Profile | Database | Desktop Port | macOS / Windows / Linux Path |
 | --- | --- | --- | --- |
 | **Weave** | `workspace.db` | `47633` | `~/Library/Application Support/Parallel/` · `%APPDATA%\Parallel\` · `~/.config/Parallel/` |
 | **Weave Demo** | `demo-v2.db` | `47634` | Same directory (`demo-v2.db`) |
-| **Weave Preview** | `workspace.db` | `47635` | `Weave Preview/` directory |
+| **Weave Preview** | `workspace.db` | `47635` | Isolated `Weave Preview/` directory |
 
-*(Direct CLI runs default to loopback port `47631`; pass `-port 0` for a free port, `-demo` for demo data, `-empty` for a blank workspace, or `-db <path>` for a custom file.)*
-
----
-
-## Views & Canvas
-
-Every task lives in one SQLite workspace and stays in sync across four views:
-
-- **Task Map**: Spatial mind map with projects, progress counts, blue leaf cues, status/priority/emoji markers, and parent completion inheritance.
-- **Dependency Graph**: Inspect upstream prerequisites and downstream follow-ups via right-click or `Shift+F10`; unfinished prerequisites mark tasks **Blocked** automatically.
-- **Terminal Leaves (`L`)**: Flatten actionable leaf tasks in the current scope onto one grid, grouped by project; press `L` or `Esc` to return.
-- **Kanban Board**: Track tasks across `To Do`, `In Progress`, `Waiting`, `In Review`, and `Done` with drag-and-drop and arrow/`Home`/`End` navigation.
-
-### Canvas Controls
-
-- **Focus Branch (`F`)**: Isolate any branch; search and filters scope inside it, and completed items fold into a summary card.
-- **Search (`⌘F` / `⌘K` or `Ctrl+F` / `Ctrl+K`)**: Match titles, owners, emoji markers, priorities, or task IDs (`#123`) while preserving ancestor paths.
-- **Zoom & Minimap**: `⌘+` / `⌘-` (`Ctrl+` / `Ctrl-`), `⌘0` (fit), `⌘1` (`100%`), `⌘/Ctrl + Scroll` (or macOS trackpad pinch), and `M` for Minimap.
-- **Card Width**: Drag any card's right edge to resize all cards uniformly; double-click to reset.
+> Direct CLI runs default to `127.0.0.1:47631`. Flags: `-port 0` (auto free port), `-demo` (sample workspace), `-empty` (blank workspace), `-db <path>` (custom file).
 
 ---
 
-## Keyboard Shortcuts & Editing
+## Core Concepts & Four Synced Views
 
-Press `?` anytime for the in-app shortcut guide.
+Every task lives in one local SQLite workspace and stays in sync across four live views:
 
-| Action | macOS | Windows / Linux |
-| --- | --- | --- |
-| New task (Inbox / active scope) | `⌘N` | `Ctrl+N` |
-| Add sibling below / above | `Enter` / `⇧Enter` | `Enter` / `Shift+Enter` |
-| Add child / Outdent | `Tab` / `⇧Tab` | `Tab` / `Shift+Tab` |
-| Reorder / Outdent / Indent | `⌥ + Arrows` | `Alt + Arrows` |
-| Edit title inline | `F2` / `⌘Enter` / double-click | `F2` / `Ctrl+Enter` / double-click |
-| Mark done or reopen | `D` | `D` |
-| Priority (`1–4`, `0` clear) / Markers | `1–4`, `0` / `E` | `1–4`, `0` / `E` |
-| Expand / collapse · Focus · Leaves · Minimap | `Space` · `F` · `L` · `M` | `Space` · `F` · `L` · `M` |
-| Multi-select | `⌘+Click` or `⇧Space` | `Ctrl+Click` or `Shift+Space` |
-| Copy Markdown / Paste list (up to 200) | `⌘C` / `⌘V` | `Ctrl+C` / `Ctrl+V` |
-| Undo / Redo | `⌘Z` / `⇧⌘Z` | `Ctrl+Z` / `Ctrl+Y` |
-| Topic menu · Settings · Dismiss | `⇧F10` · `⌘,` · `Esc` | `Shift+F10` · `Ctrl+,` · `Esc` |
+- **Left Sidebar**: Houses **Task Map**, **Terminal Leaves (<kbd>L</kbd>)**, **Kanban Board**, and your projects (with hover `⋯` actions), plus footer **Settings (<kbd>⌘</kbd>+<kbd>,</kbd>)** and **Shortcuts (<kbd>?</kbd>)** triggers.
+- **Task Map**: Spatial mind map with progress counters, blue leaf cues, status/priority/emoji marks (clicking an emoji chip safely opens the marker popover), and visible `⋯` + inspect buttons on hover/selected cards.
+- **Dependency Graph**: Right-click or press <kbd>⇧</kbd>+<kbd>F10</kbd> to trace upstream prerequisites and downstream follow-ups; unfinished prerequisites automatically mark tasks **Blocked**.
+- **Terminal Leaves (<kbd>L</kbd>)**: Jump from the sidebar or press <kbd>L</kbd> to flatten actionable leaf nodes in the current scope onto one focused grid; press <kbd>L</kbd> or <kbd>Esc</kbd> to return.
+- **Kanban Board**: Manage work across `To Do`, `In Progress`, `Waiting`, `In Review`, `Blocked`, and `Done` with drag-and-drop, empty-column cues, and <kbd>D</kbd> (done) / <kbd>Delete</kbd> (remove) shortcuts on focused cards.
 
-- **Batch creation & paste**: Paste multi-line checklists or Weave JSON (up to **200 items** per batch); undo reverts the whole batch in one step.
-- **Drag-and-drop**: Drop onto a card's center to nest as child, or top/bottom edge to insert as sibling; hover over folded branches to expand, drag to edges to scroll, press `Esc` to cancel.
-- **Unified Undo & Drafts**: One session undo stack covers creation, moves, edits, deletes, and images (retaining up to **64** recent deletions/undone creations, **256** tasks, and **128 MiB** images). Local form drafts recover per window, and optimistic `version` checks protect cross-window edits.
+<div align="center">
+  <img src="../../site/dist/assets/status.png" alt="Weave Synced Kanban Status Board" width="760" />
+</div>
 
 ---
 
-## Images & Version History
+## Canvas Flow & Fast Editing
 
-- **Task Inspector**: Store status, priority, emoji markers, owner, source link, long-form notes, and dependencies.
-- **Images**: Drag-and-drop, paste screenshots, or click **Add Image** — supports **PNG, JPEG, WebP, GIF** (up to **8 images/task**, **10 MB** and **25 MP** each), stored directly in SQLite with `320 px` thumbnails, keyboard gallery preview (`←` / `→`), and session undo/redo.
-- **Version History**: Every task edit (yours or an AI agent's) saves a snapshot under **Task Details → History**. Restore full versions or choose **Restore content only** when original placement or links no longer exist.
+- **Drag Drop-Zones**: Drop onto a card’s **center** to nest as a child, or onto its **top/bottom edge** to insert as a sibling; hovering a folded branch auto-expands it, dragging near edges auto-scrolls, and <kbd>Esc</kbd> cancels.
+- **Focus Branch (<kbd>F</kbd>)**: Isolate one branch so search and filters stay scoped inside it while completed items fold into a tidy summary pill.
+- **Global Search & Active Filter Chips (<kbd>⌘</kbd>+<kbd>K</kbd> / <kbd>Ctrl</kbd>+<kbd>K</kbd>)**: Live match counters in the top search bar, `Waiting` status filtering, and 1-click dismissible active-filter chips.
+- **Persistent Zoom & Minimap HUD**: Quiet bottom-right HUD (`[−] [100% ▾] [+] | [Minimap]`) paired with <kbd>⌘</kbd>+<kbd>+</kbd>/<kbd>-</kbd>, <kbd>⌘</kbd>+<kbd>0</kbd> (fit), <kbd>⌘</kbd>+<kbd>1</kbd> (100%), scroll/pinch zoom, and <kbd>M</kbd>.
+- **Uniform Card Width**: Drag any card’s right edge to resize all cards uniformly (`128–388 px`); double-click to reset.
+- **1-Click Task Fields, Batch Paste & 5s Undo**: Task Editor provides 1-click direct field chips (`+ Note`, `+ Priority & Emoji`, `+ Source URL`, `+ Prerequisites`) and multi-line batch paste (up to **200 items**). Undo toasts stay visible for **5 seconds** across creates, moves, edits, deletes, and images (**64** destructive ops, **256** tasks, **128 MiB** images).
+
+See the full **[Keyboard Shortcuts Cheat Sheet](./shortcuts.md)** (or press <kbd>?</kbd> anytime inside Weave).
 
 ---
 
-Next: [AI Agents & MCP →](./agent.md) · [Backup, Privacy & FAQ →](./faq.md)
+## Details, Images & Version History
+
+<div align="center">
+  <img src="../../site/dist/assets/details.png" alt="Weave Task Map with Right-Hand Inspector" width="760" />
+</div>
+
+- **Task Inspector (shortcut <kbd>I</kbd>)**: Opens on demand beside the canvas with inline title editing, a compact quick-emoji bar (plus expandable catalog), and a header `⋯` menu for **Version History** and **Delete Task**.
+- **Local Image Attachments**: Drag, paste screenshots, or upload **PNG, JPEG, WebP, or GIF** (up to **8 per task**, **10 MB / 25 MP** each), stored directly in SQLite with `320 px` thumbnails, keyboard gallery preview (<kbd>←</kbd> / <kbd>→</kbd>), and original download.
+- **Version History**: Every manual or AI Agent edit writes a pre-change snapshot under **Task Details → History**. Restore full versions in one click, or pick **Restore content only** when original placement no longer exists.
+
+---
+
+Next: [Keyboard Shortcuts →](./shortcuts.md) · [AI Agents & MCP →](./agent.md) · [Backup, Privacy & FAQ →](./faq.md)

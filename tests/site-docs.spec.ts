@@ -55,7 +55,7 @@ test('site/dist/assets/ui-tokens.css is 100% byte-identical to web/src/ui-tokens
   expect(siteTokens.equals(appTokens)).toBe(true)
 })
 
-test('simplified official site supports EN/ZH toggle, Light/Dark theme, live canvas demo, and mobile layout', async ({ siteOrigin, page }, info) => {
+test('official site supports EN/ZH toggle, Light/Dark theme, live canvas + 4-view showcase, and mobile layout', async ({ siteOrigin, page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(siteOrigin + '/index.html')
 
@@ -78,12 +78,24 @@ test('simplified official site supports EN/ZH toggle, Light/Dark theme, live can
   })
   expect(brokenImages).toEqual([])
 
-  // Live EN toggle + interactive canvas demo translation + persistence across reload
+  // Interactive 4-View Sync Showcase on homepage
+  const viewsDemo = page.locator('#views [data-weave-demo="views-sync"]')
+  await expect(viewsDemo).toBeVisible()
+  await viewsDemo.locator('[data-view-tab="dep"]').click()
+  await expect(viewsDemo.locator('.wv-dep-grid')).toBeVisible()
+  await viewsDemo.locator('[data-view-tab="leaves"]').click()
+  await expect(viewsDemo.locator('.wv-leaves-grid')).toBeVisible()
+  await viewsDemo.locator('[data-view-tab="board"]').click()
+  await expect(viewsDemo.locator('.wv-mini-board')).toBeVisible()
+  await viewsDemo.locator('[data-view-tab="map"]').click()
+
+  // Live EN toggle + interactive canvas & showcase translation + persistence across reload
   await page.locator('[data-lang-toggle]').click()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Weave your work')
   await expect(page.locator('.demo-root')).toHaveText('Weekend Trip')
   await expect(page.locator('#preview')).toContainText('Plan 2-day route')
+  await expect(viewsDemo).toContainText('Kanban Board')
 
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
@@ -109,19 +121,19 @@ test('simplified official site supports EN/ZH toggle, Light/Dark theme, live can
   await artifact(info, 'site-zh-mobile-390.png', await page.screenshot({ fullPage: true, animations: 'disabled' }), 'image/png')
 })
 
-test('3-guide bilingual docs portal supports navigation, keyboard search, EN/ZH, Dark mode, and mobile drawer', async ({ siteOrigin, page, context }, info) => {
+test('8-chapter bilingual docs portal supports interactive HTML diagrams, keyboard search, EN/ZH, Dark mode, and mobile drawer', async ({ siteOrigin, page, context }, info) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(siteOrigin + '/docs.html')
 
   // Default ZH docs render and zero horizontal overflow
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
-  await expect(page.locator('[data-docs-article] h1')).toHaveText('快速开始与使用指南')
+  await expect(page.locator('[data-docs-article] h1')).toHaveText('快速开始')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440)
 
-  // Navigate through all 3 consolidated guides in sidebar
-  const expectedGuideIds = ['guide', 'agent', 'faq']
-  await expect(page.locator('[data-guide-id]')).toHaveCount(3)
+  // Navigate through all 8 categorized chapters in sidebar
+  const expectedGuideIds = ['guide', 'views', 'canvas', 'shortcuts', 'details', 'backup', 'agent', 'faq']
+  await expect(page.locator('[data-guide-id]')).toHaveCount(8)
   for (const id of expectedGuideIds) {
     await page.locator(`[data-guide-id="${id}"]`).click()
     await expect(page.locator(`[data-guide-id="${id}"]`)).toHaveAttribute('aria-current', 'page')
@@ -129,9 +141,24 @@ test('3-guide bilingual docs portal supports navigation, keyboard search, EN/ZH,
     await expect(page.locator('[data-docs-toc] a').first()).toBeVisible()
   }
 
-  // Deep-link hash navigation to Agent guide + code copy button
+  // Verify interactive HTML visuals render cleanly inside docs chapters
+  await page.locator('[data-guide-id="views"]').click()
+  await expect(page.locator('[data-weave-demo="views-sync"]')).toBeVisible()
+  await expect(page.locator('[data-weave-demo="status-anatomy"] .wv-task-card')).toHaveCount(6)
+
+  await page.locator('[data-guide-id="canvas"]').click()
+  await expect(page.locator('[data-weave-demo="drop-zone"]')).toBeVisible()
+
+  await page.locator('[data-guide-id="shortcuts"]').click()
+  await expect(page.locator('[data-weave-demo="shortcuts-sheet"] kbd').first()).toBeVisible()
+
+  await page.locator('[data-guide-id="backup"]').click()
+  await expect(page.locator('[data-weave-demo="local-arch"] .wv-flow-node')).toHaveCount(4)
+
+  // Deep-link hash navigation to Agent guide + interactive boundary + code copy button
   await page.goto(siteOrigin + '/docs.html#agent')
   await expect(page.locator('[data-docs-article] h1')).toHaveText('连接 AI Agent（MCP）')
+  await expect(page.locator('[data-weave-demo="mcp-boundary"]')).toBeVisible()
   await page.locator('[data-docs-article] .copy-btn').first().click()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('WEAVE_AGENT_TOKEN')
 
@@ -150,11 +177,11 @@ test('3-guide bilingual docs portal supports navigation, keyboard search, EN/ZH,
   await page.locator('[data-lang-toggle]').click()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await page.locator('[data-guide-id="guide"]').click()
-  await expect(page.locator('[data-docs-article] h1')).toHaveText('User Guide')
+  await expect(page.locator('[data-docs-article] h1')).toHaveText('Quick Start')
   await searchInput.fill('VACUUM')
-  await expect(page.locator('.docs-search-item').first()).toContainText('Backup')
+  await expect(page.locator('.docs-search-item').first()).toContainText('Backups')
   await page.locator('.docs-search-item').first().click()
-  await expect(page.locator('[data-docs-article] h1')).toHaveText('Backup, Privacy & FAQ')
+  await expect(page.locator('[data-docs-article] h1')).toHaveText('Local Data, Backups & Privacy')
 
   // Dark theme toggle on docs portal
   await page.locator('[data-theme-toggle]').click()

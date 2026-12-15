@@ -10,7 +10,7 @@ Weave is designed to be **100% local-first**:
 
 ## Supported Versions
 
-Security fixes are applied to the latest minor release on the `main` branch. Users are encouraged to stay on the most recent release from [GitHub Releases](https://github.com/Bistutu/weave/releases).
+Security fixes are applied to the latest minor release on the `main` branch. Users are encouraged to stay on the most recent release from [GitHub Releases](https://github.com/Bistutu/Weave/releases).
 
 | Version | Supported |
 | --- | --- |
@@ -23,7 +23,7 @@ Security fixes are applied to the latest minor release on the `main` branch. Use
 
 Instead, please report them privately through GitHub's built-in private vulnerability reporting:
 
-- **[Submit a Private Security Advisory](https://github.com/Bistutu/weave/security/advisories/new)**
+- **[Submit a Private Security Advisory](https://github.com/Bistutu/Weave/security/advisories/new)**
 
 When submitting a report, please include as much of the following as possible:
 

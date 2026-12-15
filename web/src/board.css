@@ -53,6 +53,13 @@
 }
 .board-col-scroll:focus-visible { outline-offset: -2px; }
 .board-extent { position: relative; }
+.board-empty {
+  margin: 18px 8px;
+  text-align: center;
+  color: var(--ui-muted);
+  font-size: 12px;
+  opacity: .72;
+}
 .board-card {
   position: absolute;
   width: 100%;

@@ -37,8 +37,7 @@ export async function runOpenMenu(
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
-import { placement } from './topicPlacement'
-import type { Outline, Topic, TopicAction } from './outline'
+import type { Outline, Topic } from './outline'
 import { statuses, statusLabels } from './model'
 import type { Status, Task } from './model'
 import type { PlanFormat } from './branchClipboard'
@@ -55,25 +54,16 @@ const props = defineProps<{
   changing: boolean
   inherited: boolean
   canFoldCompleted: boolean
-  canShowDependencies: boolean
-  customWidth: boolean
 }>()
 const emit = defineEmits<{
   close: []
-  details: []; locate: [id: number]; dependencies: [id: number]; reviewBranch: [id: number]; returnToDiagram: []; move: []
+  details: []; locate: [id: number]; reviewBranch: [id: number]; returnToDiagram: []; move: []
   status: [task: Task, status: Status]; marks: []; foldCompleted: []; add: [action: 'after' | 'child']
-  rename: []; focusBranch: []; editProject: [id: number]; resetWidth: []
+  rename: []; focusBranch: []; editProject: [id: number]
   copy: [format: PlanFormat]
-  arrange: [action: TopicAction]; delete: [task: Task]
+  delete: [task: Task]
 }>()
 
-const movements: [TopicAction, string, ...string[]][] = [
-  ['up', '同级上移', 'Alt', '↑'],
-  ['down', '同级下移', 'Alt', '↓'],
-  ['outdent', '提升一级', 'Shift', 'Tab'],
-  ['indent', '降一级', 'Alt', '→'],
-]
-const availableMovements = computed(() => movements.filter(([action]) => placement(props.graph, props.topic.key, action)))
 const task = computed(() => props.topic.task)
 const panel = ref<HTMLElement>()
 const choosingStatus = ref(props.anchor.statusOnly)
@@ -91,6 +81,11 @@ watch(choosingStatus, placeMenu, { flush: 'post' })
 
 function chooseWithArrow(e: KeyboardEvent) {
   const k = e.key
+  if (k === 'ArrowLeft' && choosingStatus.value && !props.anchor.statusOnly) {
+    e.preventDefault()
+    choosingStatus.value = false
+    return
+  }
   if (k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'Home' && k !== 'End') return
   const list = [...panel.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []]
   if (!list.length) return
@@ -104,6 +99,10 @@ function chooseWithArrow(e: KeyboardEvent) {
   <div ref="panel" class="mind-menu-list" :class="{ 'mind-status-menu': choosingStatus }" role="group"
     :aria-label="t(choosingStatus ? '任务状态' : '主题操作')" @keydown.esc.stop.prevent="emit('close')" @keydown="chooseWithArrow">
     <template v-if="choosingStatus && task">
+      <button v-if="!anchor.statusOnly" type="button" class="menu-back" @click="choosingStatus = false">
+        <Icon name="back" :size="14" /><span>{{ t('返回菜单') }}</span>
+      </button>
+      <div v-if="!anchor.statusOnly" class="menu-rule"></div>
       <button v-for="status in statuses" :key="status" type="button" :data-state="status" :aria-pressed="task.status === status"
         :disabled="changing || inherited" @click="emit('status', task, status)">
         <Icon :name="status" :size="15" /><span>{{ t(statusLabels[status]) }}</span>
@@ -114,52 +113,54 @@ function chooseWithArrow(e: KeyboardEvent) {
       <Icon name="branch" :size="16" /><span>{{ t('移动所选分支（{count}）…', { count: branches }) }}</span>
     </button>
     <template v-else>
-      <button v-if="task && !inherited" type="button" :disabled="changing" @click="choosingStatus = true">
-        <Icon name="doing" :size="16" /><span>{{ t('更改状态') }}</span><Icon name="chevron" :size="13" />
-      </button>
-      <button v-if="task" type="button" :disabled="changing" @click="emit('marks')">
-        <Icon name="smile" :size="16" /><span>{{ t('等级与表情标记') }}</span><kbd>E</kbd>
-      </button>
       <template v-if="reviewing">
         <template v-if="task">
-          <button type="button" @click="emit('details')"><Icon name="panel" :size="16" /><span>{{ t('打开任务详情') }}</span></button>
-          <button v-if="canShowDependencies" type="button" @click="emit('dependencies', task.id)">
-            <Icon name="map" :size="16" /><span>{{ t('查看依赖关系') }}</span>
+          <button type="button" @click="emit('details')"><Icon name="panel" :size="16" /><span>{{ t('打开任务详情') }}</span><kbd aria-hidden="true">I</kbd></button>
+          <button v-if="!inherited" type="button" :disabled="changing" @click="choosingStatus = true">
+            <Icon name="doing" :size="16" /><span>{{ t('更改状态') }}</span><Icon name="chevron" :size="13" />
           </button>
+          <button type="button" :disabled="changing" @click="emit('marks')">
+            <Icon name="smile" :size="16" /><span>{{ t('等级与表情标记') }}</span><kbd aria-hidden="true">E</kbd>
+          </button>
+          <div class="menu-rule"></div>
           <button type="button" @click="emit('locate', task.id)"><Icon name="focus" :size="16" /><span>{{ t('在导图中定位') }}</span></button>
         </template>
         <button v-else type="button" @click="emit('returnToDiagram')"><Icon name="back" :size="16" /><span>{{ t('返回导图') }}</span></button>
       </template>
       <template v-else>
-        <button v-if="canFoldCompleted" type="button" @click="emit('foldCompleted')">
-          <Icon name="done" :size="16" /><span>{{ t('收起同级已完成') }}</span>
+        <template v-if="task">
+          <button type="button" @click="emit('details')"><Icon name="panel" :size="16" /><span>{{ t('打开任务详情') }}</span><kbd aria-hidden="true">I</kbd></button>
+          <button type="button" @click="emit('rename')"><Icon name="edit" :size="16" /><span>{{ t('编辑标题') }}</span><kbd aria-hidden="true">F2</kbd></button>
+          <button v-if="!inherited" type="button" :disabled="changing" @click="choosingStatus = true">
+            <Icon name="doing" :size="16" /><span>{{ t('更改状态') }}</span><Icon name="chevron" :size="13" />
+          </button>
+          <button type="button" :disabled="changing" @click="emit('marks')">
+            <Icon name="smile" :size="16" /><span>{{ t('等级与表情标记') }}</span><kbd aria-hidden="true">E</kbd>
+          </button>
+          <div class="menu-rule"></div>
+        </template>
+        <button type="button" @click="emit('add', 'child')">
+          <Icon name="branch" :size="16" /><span>{{ t('添加子任务') }}</span><kbd aria-hidden="true" :title="shortcutName('Tab')">{{ shortcutLabel('Tab') }}</kbd>
         </button>
         <button v-if="task && task.id !== focusedTask" type="button" @click="emit('add', 'after')">
-          <Icon name="sibling" :size="16" /><span>{{ t('添加同级主题') }}</span><kbd :title="shortcutName('Enter')">{{ shortcutLabel('Enter') }}</kbd>
-        </button>
-        <button type="button" @click="emit('add', 'child')">
-          <Icon name="branch" :size="16" /><span>{{ t('添加子主题') }}</span><kbd :title="shortcutName('Tab')">{{ shortcutLabel('Tab') }}</kbd>
+          <Icon name="sibling" :size="16" /><span>{{ t('添加同级任务') }}</span><kbd aria-hidden="true" :title="shortcutName('Enter')">{{ shortcutLabel('Enter') }}</kbd>
         </button>
         <template v-if="task">
-          <button type="button" @click="emit('rename')"><Icon name="edit" :size="16" /><span>{{ t('编辑标题') }}</span><kbd>F2</kbd></button>
-          <button type="button" @click="emit('details')"><Icon name="panel" :size="16" /><span>{{ t('打开任务详情') }}</span></button>
-          <button v-if="canShowDependencies" type="button" @click="emit('dependencies', task.id)">
-            <Icon name="map" :size="16" /><span>{{ t('查看依赖关系') }}</span>
+          <button v-if="task.id !== focusedTask" type="button" @click="emit('focusBranch')">
+            <Icon name="focus" :size="16" /><span>{{ t('聚焦分支') }}</span><kbd aria-hidden="true">F</kbd>
           </button>
           <button v-if="topic.children.length" type="button" @click="emit('reviewBranch', task.id)">
             <Icon name="branch" :size="16" /><span>{{ t('查看分支末端任务') }}</span>
           </button>
-          <button v-if="task.id !== focusedTask" type="button" @click="emit('focusBranch')">
-            <Icon name="focus" :size="16" /><span>{{ t('聚焦分支') }}</span><kbd>F</kbd>
+          <button v-if="canFoldCompleted" type="button" @click="emit('foldCompleted')">
+            <Icon name="done" :size="16" /><span>{{ t('收起同级已完成') }}</span>
           </button>
           <div class="menu-rule"></div>
-          <button v-if="customWidth" type="button" @click="emit('resetWidth')"><span>{{ t('恢复默认卡片宽度') }}</span></button>
-          <button v-for="[action, label, ...keys] in availableMovements" :key="action" type="button" @click="emit('arrange', action)">
-            <span>{{ t(label) }}</span><kbd :title="shortcutName(...keys)">{{ shortcutLabel(...keys) }}</kbd>
-          </button>
           <button type="button" @click="emit('move')"><span>{{ t('移动到…') }}</span></button>
+          <button type="button" @click="emit('copy', 'markdown')"><span>{{ t('复制 Markdown') }}</span><kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'C')">{{ shortcutLabel('CmdOrCtrl', 'C') }}</kbd></button>
+          <div class="menu-rule"></div>
           <button type="button" class="danger-text" @click="emit('delete', task)">
-            <span>{{ t(graph.topics.get(topic.key)?.children.length ? '删除分支…' : '删除主题…') }}</span>
+            <span>{{ t(graph.topics.get(topic.key)?.children.length ? '删除分支…' : '删除任务…') }}</span>
           </button>
         </template>
         <button v-else type="button" @click="emit('editProject', topic.projectId)">
@@ -167,10 +168,9 @@ function chooseWithArrow(e: KeyboardEvent) {
         </button>
       </template>
     </template>
-    <template v-if="!choosingStatus && !reviewing && branches">
+    <template v-if="!choosingStatus && !reviewing && branches > 1">
       <div class="menu-rule"></div>
       <button type="button" @click="emit('copy', 'markdown')"><span>{{ t('复制 Markdown') }}</span></button>
-      <button type="button" @click="emit('copy', 'json')"><span>{{ t('复制 Weave JSON') }}</span></button>
     </template>
   </div>
 </template>

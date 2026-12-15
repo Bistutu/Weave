@@ -112,12 +112,7 @@ test('animates the compact task editor and restores focus with each motion prefe
   await expect(editor).toHaveCSS('animation-duration', '0.26s')
   await expect.poll(async () => Number(await editor.getAttribute('data-intermediate-frames'))).toBeGreaterThan(1)
   const top = (await editor.boundingBox())!.y
-  const more = editor.getByRole('button', { name: '添加内容', exact: true })
-  await more.press('Enter')
-  await expect(editor.getByRole('button', { name: '等级与表情', exact: true })).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(more).toHaveAttribute('aria-expanded', 'false')
-  await expect(more).toBeFocused()
+  await expect(editor.getByRole('button', { name: '等级与表情', exact: true })).toBeVisible()
   await addTaskField(editor, '备注')
   await expect(editor.getByLabel('备注', { exact: true })).toBeFocused()
   const noteField = editor.locator('[data-detail="notes"]')

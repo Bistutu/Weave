@@ -15,7 +15,7 @@ test('settings section registry validates IDs, metadata, and resettable sections
   assert.equal(canResetPreferences('general'), true)
   assert.equal(canResetPreferences('canvas'), true)
   assert.equal(canResetPreferences('motion'), true)
-  assert.equal(canResetPreferences('shortcuts'), true)
+  assert.equal(canResetPreferences('shortcuts'), false)
   assert.equal(canResetPreferences('data'), false)
   assert.equal(canResetPreferences('trash'), false)
   assert.equal(canResetPreferences('agent'), false)

@@ -1,10 +1,22 @@
 # AI Agents & MCP
 
-[Docs Hub](../index.md) · [简体中文](../zh/agent.md) · [Technical Reference](../agent.md)
+[Docs Hub](../index.md) · [Interactive Online Guide](https://bistutu.github.io/Weave/docs.html#agent) · [简体中文](../zh/agent.md) · [Technical Reference](../agent.md)
 
 Weave includes an optional, **local-only stdio MCP server** so AI clients (Codex, Claude Desktop, Cursor, etc.) can read or update a single authorized project while your workspace stays 100% on your device.
 
-## Security Defaults
+## Security Boundary
+
+```mermaid
+flowchart LR
+  Client["Local AI Client<br/>Codex / Claude / Cursor"]
+  MCP["parallel-core agent<br/>stdio MCP + Ephemeral WEAVE_AGENT_TOKEN"]
+  Allow["✓ Single Authorized Project<br/>Read-Only Default · Opt-in Writes<br/>Auto Version History Before Edits"]
+  Deny["✕ Always App-Only<br/>Other Projects · Images · Backups · Trash"]
+
+  Client <--> MCP
+  MCP --> Allow
+  MCP -. Strictly Blocked .-x Deny
+```
 
 - **Off by default** and scoped to **one project at a time**.
 - **Read-only by default**; write tools require explicitly enabling **Allow creating and editing**.
@@ -49,4 +61,4 @@ Agent changes appear live in your open Weave window. Every agent edit records th
 
 ---
 
-← [User Guide](./guide.md) · Next: [Backup, Privacy & FAQ →](./faq.md)
+← [Keyboard Shortcuts](./shortcuts.md) · Next: [Backup, Privacy & FAQ →](./faq.md)
