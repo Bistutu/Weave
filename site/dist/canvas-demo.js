@@ -92,6 +92,8 @@
   let undo
   let frame = 0
   let animationEnd = 0
+  let flowStart = 0
+  const FLOW_DURATION = 460
   let hasCustomNotice = false
 
   function dict() { return LOCALE[lang] || LOCALE.zh }
@@ -167,7 +169,19 @@
     context.clearRect(0, 0, bounds.width, bounds.height)
     context.lineWidth = 1.3
 
-    function connect(from, to, color) {
+    const styles = getComputedStyle(graph)
+    const itineraryColor = styles.getPropertyValue('--page-link-itinerary').trim() || '#a6addf'
+    const departureColor = styles.getPropertyValue('--page-link-departure').trim() || '#93b9b2'
+    const activeHierarchy = styles.getPropertyValue('--ui-ink-hierarchy-active').trim() || '#5d76a3'
+    const activeResolved = styles.getPropertyValue('--ui-ink-resolved-active').trim() || '#478578'
+    const pulseInk = styles.getPropertyValue('--ui-ink-pulse').trim() || '#dce7f7'
+    const now = performance.now()
+    const flowElapsed = flowStart ? now - flowStart : FLOW_DURATION + 1
+    const flowActive = !reducedMotion.matches && selected && flowElapsed >= 0 && flowElapsed < FLOW_DURATION
+    const flowProgress = flowActive ? 1 - Math.pow(1 - flowElapsed / FLOW_DURATION, 3) : 0
+    const flowAlpha = flowActive ? Math.sin(Math.PI * (flowElapsed / FLOW_DURATION)) * 0.24 : 0
+
+    function connect(from, to, color, active, glide) {
       const a = from.getBoundingClientRect()
       const b = to.getBoundingClientRect()
       const x = a.right - bounds.left
@@ -175,23 +189,42 @@
       const endX = b.left - bounds.left
       const endY = b.top + b.height / 2 - bounds.top
       const middle = (x + endX) / 2
+      context.save()
+      context.lineWidth = active ? 1.45 : 1.15
       context.strokeStyle = color
       context.beginPath()
       context.moveTo(x, y)
       context.bezierCurveTo(middle, y, middle, endY, endX, endY)
       context.stroke()
+      if (glide && flowActive && flowAlpha > 0.005) {
+        const grad = context.createLinearGradient(x, y, endX, endY)
+        const c = Math.max(0.06, Math.min(0.94, flowProgress))
+        const span = 0.22
+        grad.addColorStop(Math.max(0, c - span), 'transparent')
+        grad.addColorStop(c, pulseInk)
+        grad.addColorStop(Math.min(1, c + span), 'transparent')
+        context.globalAlpha = flowAlpha
+        context.lineWidth = 1.45
+        context.strokeStyle = grad
+        context.stroke()
+      }
+      context.restore()
     }
 
-    const styles = getComputedStyle(graph)
-    const itineraryColor = styles.getPropertyValue('--page-link-itinerary').trim() || '#a6addf'
-    const departureColor = styles.getPropertyValue('--page-link-departure').trim() || '#93b9b2'
+    const selectedBranch = selected?.parentElement?.dataset?.demoList
     for (const branch of branches) {
       const key = branch.dataset.demoBranch
-      const color = key === 'departure' ? departureColor : itineraryColor
-      if (root.offsetWidth) connect(root, branch, color)
-      for (const task of lists.get(key).children) connect(branch, task, color)
+      const baseColor = key === 'departure' ? departureColor : itineraryColor
+      const activeColor = key === 'departure' ? activeResolved : activeHierarchy
+      const branchHit = selectedBranch === key
+      if (root.offsetWidth) connect(root, branch, branchHit ? activeColor : baseColor, branchHit, branchHit)
+      for (const task of lists.get(key).children) {
+        const taskHit = task === selected
+        connect(branch, task, taskHit ? activeColor : baseColor, taskHit, taskHit)
+      }
     }
-    if (performance.now() < animationEnd) scheduleDraw()
+    if (now < animationEnd || flowActive) scheduleDraw()
+    else flowStart = 0
   }
 
   function scheduleDraw() {
@@ -279,6 +312,7 @@
       return
     }
     selected = selected === task ? undefined : task
+    flowStart = selected && !reducedMotion.matches ? performance.now() : 0
     renderDetail()
   })
   closeButton.addEventListener('click', closeDetail)

@@ -35,8 +35,9 @@ async function remove() {
 </script>
 
 <template>
-  <EditorDialog :title="t(descendants.length ? '删除分支' : '删除主题')" :busy @close="emit('close')" @submit="remove">
-    <p style="overflow-wrap:anywhere;margin:0 0 10px">{{ descendants.length ? t('「{title}」及其 {count} 项子任务', { title: task.title, count: descendants.length }) : t('「{title}」', { title: task.title }) }}</p>
+  <EditorDialog :title="t(descendants.length ? '删除分支' : '删除任务')" :busy @close="emit('close')" @submit="remove">
+    <p style="overflow-wrap:anywhere;margin:0 0 8px">{{ descendants.length ? t('「{title}」及其 {count} 项子任务', { title: task.title, count: descendants.length }) : t('「{title}」', { title: task.title }) }}</p>
+    <p style="margin:0 0 10px;font-size:12px;color:var(--ui-muted)">{{ t('删除后可按 ⌘Z 撤销，或在设置 → 回收站中恢复。') }}</p>
     <div v-if="error" class="form-error" role="alert">{{ error }}</div>
     <template #submit><button class="button danger" type="submit" :disabled="busy || stale">{{ t('确认删除') }}</button></template>
   </EditorDialog>

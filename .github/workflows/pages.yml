@@ -1,10 +1,27 @@
-name: Deploy Weave Website to GitHub Pages
+name: Deploy Website & Docs (GitHub Pages)
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'docs/**'
+      - 'web/src/ui-tokens.css'
+      - 'web/public/brand.svg'
+      - 'tools/check-site.mjs'
+      - 'tests/site-docs.spec.ts'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
+    inputs:
+      custom_domain:
+        description: Optional custom domain override for CNAME (defaults to repository variable SITE_CNAME if configured)
+        type: string
+        required: false
+        default: ''
+      skip_browser_smoke:
+        description: Skip Playwright Chromium smoke test before deploying (static integrity checks still run)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,24 +32,118 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  NODE_VERSION: '22'
+
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+  build:
+    name: Verify & Stage Website Bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      cname: ${{ steps.stage.outputs.cname }}
+      file_count: ${{ steps.stage.outputs.file_count }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Verify integrity and stage GitHub Pages artifact
+        id: stage
+        env:
+          SITE_CNAME: ${{ inputs.custom_domain || vars.SITE_CNAME || '' }}
+        run: |
+          set -euo pipefail
+          node tools/check-site.mjs --require-pages-files --stage _site
+          file_count=$(find _site -type f | wc -l | tr -d ' ')
+          cname=""
+          if [ -f _site/CNAME ]; then
+            cname=$(tr -d '\r\n' < _site/CNAME)
+          fi
+          printf 'file_count=%s\n' "$file_count" >> "$GITHUB_OUTPUT"
+          printf 'cname=%s\n' "$cname" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies for Playwright smoke test
+        if: ${{ inputs.skip_browser_smoke != true }}
+        run: npm ci
+
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        if: ${{ inputs.skip_browser_smoke != true }}
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium system dependencies
+        if: ${{ inputs.skip_browser_smoke != true }}
+        run: npx playwright install-deps chromium
+
+      - name: Install Playwright Chromium browser
+        if: ${{ inputs.skip_browser_smoke != true && steps.playwright-cache.outputs.cache-hit != 'true' }}
+        run: npx playwright install chromium
+
+      - name: Smoke-test staged website & docs in Chromium
+        if: ${{ inputs.skip_browser_smoke != true }}
+        env:
+          PARALLEL_SITE_DIST: _site
+        run: npx playwright test tests/site-docs.spec.ts --workers=1 --retries=0
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload static site artifact
+      - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: site/dist
+          path: _site
 
-      - name: Deploy to GitHub Pages
+      - name: Write staging summary
+        env:
+          FILE_COUNT: ${{ steps.stage.outputs.file_count }}
+          CNAME_DOMAIN: ${{ steps.stage.outputs.cname }}
+        run: |
+          {
+            echo "### Website Artifact Staged"
+            echo ""
+            echo "- **Source**: \`site/dist/\` (\`${FILE_COUNT}\` files, \`.nojekyll\` enabled)"
+            echo "- **Custom Domain (CNAME)**: \`${CNAME_DOMAIN:-none (default GitHub Pages URL)}\`"
+            echo "- **Commit**: \`${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy artifact to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Write deployment summary
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          CNAME_DOMAIN: ${{ needs.build.outputs.cname }}
+        run: |
+          {
+            echo "### Weave Website Published"
+            echo ""
+            echo "- **Landing Page**: ${PAGE_URL}"
+            echo "- **Online Docs**: ${PAGE_URL}docs.html"
+            if [ -n "$CNAME_DOMAIN" ]; then
+              echo "- **Configured CNAME**: \`${CNAME_DOMAIN}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

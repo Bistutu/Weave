@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Weave aims to stay calm, fast, keyboard-first, and local-first. Please check [existing issues](https://github.com/Bistutu/weave/issues) and [PRODUCT.md](https://github.com/Bistutu/weave/blob/main/docs/PRODUCT.md) before opening a new proposal.
+        Weave aims to stay calm, fast, keyboard-first, and local-first. Please check [existing issues](https://github.com/Bistutu/Weave/issues) and [PRODUCT.md](https://github.com/Bistutu/Weave/blob/main/docs/PRODUCT.md) before opening a new proposal.
 
   - type: textarea
     id: problem

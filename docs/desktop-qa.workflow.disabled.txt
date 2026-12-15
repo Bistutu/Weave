@@ -1,0 +1,151 @@
+# 历史配置。Weave 的测试在本机 Mac 运行。
+name: Desktop QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Remote desktop target
+        required: true
+        default: windows-x64
+        type: choice
+        options:
+          - windows-x64
+          - windows-arm64
+          - linux-x64
+          - linux-arm64
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    if: startsWith(inputs.target, 'windows-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TARGET_ARCH: ${{ inputs.target == 'windows-arm64' && 'arm64' || 'amd64' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - name: Prepare Zig
+        run: |
+          archive="$RUNNER_TEMP/zig.tar.xz"
+          curl --fail --silent --show-error --location --retry 2 -o "$archive" \
+            https://ziglang.org/download/0.15.1/zig-x86_64-linux-0.15.1.tar.xz
+          printf '%s  %s\n' c61c5da6edeea14ca51ecd5e4520c6f4189ef5250383db33d01848293bfafe05 \
+            "$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/zig" --strip-components=1
+          printf '%s\n' "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - run: npm ci
+      - name: Build Windows release and inspection bundles
+        run: |
+          ./tools/build-portable.sh windows "$TARGET_ARCH" desktop-output/release
+          ./tools/build-portable.sh windows "$TARGET_ARCH" desktop-output/qa --qa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.target }}-bundles
+          path: desktop-output/
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-windows:
+    needs: build-windows
+    runs-on: ${{ inputs.target == 'windows-arm64' && 'windows-11-arm' || 'windows-2025' }}
+    timeout-minutes: 12
+    env:
+      EXPECTED_ARCH: ${{ inputs.target == 'windows-arm64' && 'Arm64' || 'X64' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.target }}-bundles
+          path: desktop-output
+      - name: Check Windows runner and WebView2
+        shell: pwsh
+        run: |
+          $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+          if ($architecture -ne $env:EXPECTED_ARCH) {
+            throw "Expected $env:EXPECTED_ARCH but the runner is $architecture"
+          }
+          $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+          $roots = @($env:ProgramFiles, $programFilesX86, $env:LOCALAPPDATA) |
+            Where-Object { $_ } | Select-Object -Unique
+          $runtime = foreach ($root in $roots) {
+            Get-ChildItem -Path (Join-Path $root 'Microsoft\EdgeWebView\Application\*\msedgewebview2.exe') -ErrorAction SilentlyContinue
+          }
+          if (!$runtime) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+              throw 'Microsoft WebView2 installer signature is invalid'
+            }
+            $setup = Start-Process $installer -ArgumentList '/silent','/install' -PassThru -Wait
+            if ($setup.ExitCode -ne 0) { throw "WebView2 installation failed: $($setup.ExitCode)" }
+          }
+      - name: Launch release build
+        shell: pwsh
+        run: ./tools/verify-windows.ps1 -PackageDirectory desktop-output/release -EvidenceDirectory verification/windows-release -LaunchOnly
+      - name: Verify native settings, motion and completion
+        shell: pwsh
+        run: ./tools/verify-windows.ps1 -PackageDirectory desktop-output/qa -EvidenceDirectory verification/windows-qa
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ inputs.target }}-evidence
+          path: verification/
+          retention-days: 7
+
+  verify-linux:
+    if: startsWith(inputs.target, 'linux-')
+    runs-on: ${{ inputs.target == 'linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    env:
+      TARGET_ARCH: ${{ inputs.target == 'linux-arm64' && 'arm64' || 'amd64' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - name: Prepare WebKitGTK and a remote test display
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install --no-install-recommends \
+            build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+            dbus-x11 xvfb xauth xdotool imagemagick fonts-noto-cjk
+      - run: npm ci
+      - run: ./tools/build-portable.sh linux "$TARGET_ARCH" desktop-output/linux
+      - name: Verify Linux native windows
+        run: |
+          GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1440x1000x24" dbus-run-session -- \
+            ./tools/verify-linux.sh desktop-output/linux verification/linux
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ inputs.target }}-evidence
+          path: verification/
+          retention-days: 7

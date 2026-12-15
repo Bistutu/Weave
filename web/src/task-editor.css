@@ -54,28 +54,34 @@
 .editor-marker-custom .button { flex: none; min-height: 30px; padding: 0 10px; font-size: 12px; }
 .task-editor-note textarea { line-height: 1.5; }
 
-.task-detail-actions, .task-detail-options {
+.task-editor-title-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.task-editor-title-hint {
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--ui-muted);
+}
+.task-detail-options {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
-.task-add-detail {
+.task-detail-chip {
   display: inline-flex;
   align-items: center;
-  justify-self: start;
-  gap: 5px;
-  min-height: 30px;
-  padding-inline: 5px;
-  margin-left: -5px;
-}
-
-.task-detail-options .button {
+  gap: 4px;
   min-height: 28px;
-  padding: 3px 7px;
+  padding: 3px 9px;
   font-size: 12px;
+  color: var(--ui-muted);
 }
+.task-detail-chip:hover:not(:disabled) { color: var(--ui-brand); }
 
 .task-detail-enter-active, .task-detail-leave-active {
   transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);

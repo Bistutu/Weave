@@ -4,8 +4,8 @@ Thank you for your interest in contributing to **Weave**! We welcome bug reports
 
 ## Ways to Contribute
 
-- **Report a bug**: Open a [Bug Report](https://github.com/Bistutu/weave/issues/new?template=bug_report.yml) with clear reproduction steps and OS/app details.
-- **Request a feature**: Open a [Feature Request](https://github.com/Bistutu/weave/issues/new?template=feature_request.yml) explaining the workflow or problem you want to solve.
+- **Report a bug**: Open a [Bug Report](https://github.com/Bistutu/Weave/issues/new?template=bug_report.yml) with clear reproduction steps and OS/app details.
+- **Request a feature**: Open a [Feature Request](https://github.com/Bistutu/Weave/issues/new?template=feature_request.yml) explaining the workflow or problem you want to solve.
 - **Improve documentation or translations**: Fix typos, clarify guides, or refine English / Simplified Chinese copy.
 - **Submit code changes**: Fix issues, improve accessibility or keyboard navigation, or add well-scoped features.
 
@@ -20,7 +20,7 @@ Thank you for your interest in contributing to **Weave**! We welcome bug reports
 ### Clone, Build, and Run
 
 ```bash
-git clone https://github.com/Bistutu/weave.git
+git clone https://github.com/Bistutu/Weave.git
 cd weave
 npm ci
 npm run build

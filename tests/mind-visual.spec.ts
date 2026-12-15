@@ -89,7 +89,7 @@ test('pinned-sidebar-and-edge-to-edge-canvas', async ({ app, page }, info) => {
   await capture(page, info, 'desktop-pinned-sidebar.png')
   const options = await openOptions(page)
   await expect(options.getByLabel('按负责人筛选')).toBeVisible()
-  await expect(options.getByRole('button', { name: '画布缩放', exact: true })).toBeVisible()
+  await expect(page.getByRole('group', { name: '画布缩放' })).toBeVisible()
   const sidebarBox = (await navigation.boundingBox())!
   const panelBox = (await options.boundingBox())!
   expect(panelBox.x).toBeGreaterThan(sidebarBox.x + sidebarBox.width)

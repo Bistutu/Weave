@@ -14,9 +14,10 @@ const outlineRows = [
 ]
 const editTitle = { label: '编辑标题', keys: ['F2'], alternative: ['CmdOrCtrl', 'Enter'] }
 const toggleStatus = { label: '标记完成或重新打开', keys: ['D'] }
+const inspectTask = { label: '查看或关闭任务详情', keys: ['I'] }
 const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[]>(() => [
-  ...(props.layout === 'leaves' ? [{ label: '打开任务详情', keys: ['Enter'] }, editTitle, toggleStatus] : [
-    ...outlineRows, editTitle, { label: '折叠或展开子任务', keys: ['空格'] }, toggleStatus,
+  ...(props.layout === 'leaves' ? [{ label: '打开任务详情', keys: ['Enter'], alternative: ['I'] }, editTitle, toggleStatus] : [
+    ...outlineRows, inspectTask, editTitle, { label: '折叠或展开子任务', keys: ['空格'] }, toggleStatus,
     { label: '等级与表情标记', keys: ['E'] }, { label: '快速设置 / 清除重要等级', keys: ['1-4'], alternative: ['0'] },
     { label: '聚焦分支', keys: ['F'] }, { label: '多选卡片', keys: ['CmdOrCtrl', '点击'], alternative: ['Shift', '空格'] },
   ]),
@@ -61,9 +62,9 @@ const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[
   --key-rail: var(--ui-line);
   display: grid;
   grid-template: auto auto auto / repeat(3, minmax(0, 1fr));
-  gap: 6px 12px;
-  margin: 0 0 8px;
-  padding: 7px 9px;
+  gap: 5px 12px;
+  margin: 0 0 6px;
+  padding: 6px 9px;
   border: 1px solid var(--ui-line-subtle);
   border-radius: var(--ui-radius-card);
   background: var(--ui-surface-subtle);
@@ -96,7 +97,7 @@ const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[
 .shortcut-map .shortcut-east { grid-area: 2 / 3; }
 .shortcut-map .shortcut-south { grid-area: 3 / 2; }
 .shortcut-map span::after { position: absolute; content: ''; background: var(--key-rail); }
-.shortcut-north::after, .shortcut-south::after { width: 1px; height: 7px; left: 50%; }
+.shortcut-north::after, .shortcut-south::after { width: 1px; height: 6px; left: 50%; }
 .shortcut-north::after { top: 100%; }
 .shortcut-south::after { bottom: 100%; }
 .shortcut-west::after, .shortcut-east::after { width: 13px; height: 1px; top: 50%; }
@@ -109,7 +110,7 @@ const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[
   gap: 10px;
   align-items: center;
   border-bottom: 1px solid var(--ui-line-subtle);
-  padding: 3.5px 2px;
+  padding: 2.5px 2px;
   font-size: 12px;
 }
 .shortcut-list > div:last-child { border-bottom: 0; }

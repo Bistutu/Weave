@@ -226,12 +226,14 @@ test('toggles completion from the card and updates dependent tasks, project prog
   await expect(page.locator('[data-sidebar-toggle]:visible')).toBeFocused()
 })
 
-test('double-clicks empty canvas to add a task card and saves it to the chosen project', async ({ app, page }) => {
+test('double-clicking empty canvas does not pop a surprise modal; New Task saves to the chosen project', async ({ app, page }) => {
   await openMap(page, app, '?project=2')
   const viewport = page.getByTestId('mind-scroll')
   const box = (await viewport.boundingBox())!
   await viewport.dblclick({ position: { x: 9, y: box.height-24 } })
   const dialog = page.getByRole('dialog', { name: '新建任务' })
+  await expect(dialog).toHaveCount(0)
+  await page.getByRole('group', { name: '工作区工具' }).getByRole('button', { name: '新建任务', exact: true }).click()
   await expect(dialog.getByLabel('项目')).toHaveValue('2')
   await dialog.getByLabel('任务标题（每行一项）').fill('补充验收卡片')
   await dialog.getByRole('button', { name: '创建任务', exact: true }).click()
@@ -441,7 +443,7 @@ test('keeps a cleared detail visible in a recovered edit and hides it after savi
   await openEditor()
   await expect(form.getByLabel('任务标题', { exact: true })).toBeFocused()
   await expect(notes).toHaveCount(0)
-  await expect(form.getByRole('button', { name: '添加内容', exact: true })).toBeVisible()
+  await expect(form.getByRole('button', { name: '备注', exact: true })).toBeVisible()
 })
 
 test('asks before discarding task edits and returns focus when editing continues', async ({ app, page }) => {
@@ -575,7 +577,6 @@ test.describe('narrow task creation', () => {
     const statusWidth = (await dialog.getByRole('combobox', { name: '状态', exact: true }).boundingBox())!.width
     expect(locationWidth).toBeGreaterThan(statusWidth * 1.8)
     await artifact(info, 'narrow-branch-form.png', await page.screenshot({ animations: 'disabled' }), 'image/png')
-    await dialog.getByRole('button', { name: '添加内容', exact: true }).tap()
     await dialog.getByRole('button', { name: '来源链接', exact: true }).tap()
     await expect(dialog.getByLabel('来源链接', { exact: true })).toBeFocused()
     await expect(dialog.getByLabel('备注', { exact: true })).toHaveCount(0)

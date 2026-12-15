@@ -51,16 +51,8 @@ test('任务导图: zero hover/edit jitter, adjustable height, multi-sibling col
   await page.keyboard.press('Escape')
   await expect(inlineForm).toBeHidden()
 
-  // 4. Adjustable card height via bottom resize handle (.mind-resize-y) + double-click reset
-  const resizeY = mark1.locator('.mind-resize-y')
-  const gripBox = await resizeY.boundingBox()
-  await page.mouse.move(gripBox!.x + gripBox!.width / 2, gripBox!.y + gripBox!.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(gripBox!.x + gripBox!.width / 2, gripBox!.y + gripBox!.height / 2 + 24, { steps: 6 })
-  await page.mouse.up()
-  await expect.poll(async () => (await card1.boundingBox())!.height).toBeGreaterThanOrEqual(beforeHover!.height + 20)
-  await resizeY.dblclick()
-  await expect.poll(async () => Math.abs((await card1.boundingBox())!.height - beforeHover!.height)).toBeLessThanOrEqual(1)
+  // 4. Global card height handle (.mind-resize-y) removed to prevent accidental drag interference
+  await expect(mark1.locator('.mind-resize-y')).toHaveCount(0)
 
   // 5. Drag 3rd sibling onto 2nd sibling's left edge -> reorders to 2nd position
   const card2 = page.locator(`[data-mind-key="t${sub2.id}"]`)
@@ -139,15 +131,16 @@ test.describe('motion and rich preview', () => {
     await openMind(page, app, `project=${project.id}`)
     const viewport = page.getByTestId('mind-scroll')
 
-    // 1. Clicking leaf activates flowing stream across entire chain including intermediate node
+    // 1. Clicking leaf highlights the calm traced chain with zero spinning .flow-sheen border
     const leafCard = page.locator(`[data-mind-key="t${leaf.id}"]`)
     const midCard = page.locator(`[data-mind-key="t${mid.id}"]`)
     const rootCard = page.locator(`[data-mind-key="t${r1.id}"]`)
     await leafCard.click()
-    await expect(viewport).toHaveAttribute('data-flowing', 'true')
-    await expect(leafCard.locator('.flow-sheen')).toBeVisible()
-    await expect(midCard.locator('.flow-sheen')).toBeVisible()
-    await expect(rootCard.locator('.flow-sheen')).toBeVisible()
+    await expect(leafCard).toHaveAttribute('data-in-flow', 'true')
+    await expect(midCard).toHaveAttribute('data-in-flow', 'true')
+    await expect(rootCard).toHaveAttribute('data-in-flow', 'true')
+    await expect(leafCard.locator('.flow-sheen')).toHaveCount(0)
+    await expect(viewport).not.toHaveAttribute('data-flowing', 'true', { timeout: 2000 })
 
     // 2. Clicking complete triggers subtle mini fireworks below the card and cleans up
     await leafCard.locator('.mind-check').click()
@@ -158,7 +151,7 @@ test.describe('motion and rich preview', () => {
 
     // 3. Inline note edit via quick details button + compact 1-line preview on card
     await midCard.click()
-    await midCard.locator('..').locator('.mind-inspect').click()
+    await midCard.getByRole('button', { name: '查看详情与备注' }).click()
     await expect(page.getByRole('button', { name: '添加备注' })).toBeVisible()
     await page.getByRole('button', { name: '添加备注' }).click()
     await page.getByLabel('快速编辑备注').fill('这里有很多详细设计要点与接口说明，卡片只展示精简一行摘要保持紧凑。')

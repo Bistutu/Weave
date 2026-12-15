@@ -81,7 +81,7 @@
   --ui-drop-bg: #dce8fa;
   --ui-drop-border: #7796c9;
   --ui-drop-line: #5c80b8;
-  --ui-in-flow: #b8c7dd99;
+  --ui-in-flow: #9eb2cf55;
   --ui-fold-bg: #f5f8fc;
   --ui-fold-border: #c6d5e6;
   --ui-fold-closed: #eaf1fb;
@@ -109,12 +109,13 @@
   --ui-marker-hover: var(--ui-hover);
 
   /* Canvas 2D Connector Ink */
-  --ui-ink-hierarchy: #879ab8;
-  --ui-ink-resolved: #88a59c;
-  --ui-ink-pending: #b48160;
-  --ui-ink-hierarchy-active: #526ec3;
-  --ui-ink-resolved-active: #337d70;
-  --ui-ink-pending-active: #a76336;
+  --ui-ink-hierarchy: #a8b7cc;
+  --ui-ink-resolved: #96b3a9;
+  --ui-ink-pending: #c49577;
+  --ui-ink-hierarchy-active: #5d76a3;
+  --ui-ink-resolved-active: #478578;
+  --ui-ink-pending-active: #b0734d;
+  --ui-ink-pulse: #dce7f7;
   --ui-preview-link: #7190bc;
 
   /* Motion */
@@ -200,7 +201,7 @@
   --ui-drop-bg: #1f3352;
   --ui-drop-border: #6d95d4;
   --ui-drop-line: #7aa2e3;
-  --ui-in-flow: #53719e88;
+  --ui-in-flow: #5e7aa647;
   --ui-fold-bg: #1c222e;
   --ui-fold-border: #334157;
   --ui-fold-closed: #212d42;
@@ -228,12 +229,13 @@
   --ui-marker-hover: var(--ui-hover);
 
   /* Canvas 2D Connector Ink */
-  --ui-ink-hierarchy: #5d7294;
-  --ui-ink-resolved: #588074;
-  --ui-ink-pending: #9c6c4e;
-  --ui-ink-hierarchy-active: #84a8e8;
-  --ui-ink-resolved-active: #6ec498;
-  --ui-ink-pending-active: #e09873;
+  --ui-ink-hierarchy: #485973;
+  --ui-ink-resolved: #496d62;
+  --ui-ink-pending: #8a6046;
+  --ui-ink-hierarchy-active: #7a9acf;
+  --ui-ink-resolved-active: #62ab89;
+  --ui-ink-pending-active: #cf8f6d;
+  --ui-ink-pulse: #cfe0fa;
   --ui-preview-link: #6e92c9;
 }
 

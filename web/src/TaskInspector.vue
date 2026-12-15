@@ -15,13 +15,17 @@ import { isSaveShortcut } from './shortcuts'
 import { t } from './locale'
 
 const TaskVersionDialog = defineAsyncComponent(() => import('./TaskVersionDialog.vue'))
+const DeleteTopicDialog = defineAsyncComponent(() => import('./DeleteTopicDialog.vue'))
 
 const props = defineProps<{
   anchor: Task; projects: ReadonlyMap<number, Project>; index: TaskIndex; busy: boolean; apply: ApplyImages; imagesRevision: number
-  relationsOnly?: boolean; locateInMap?: boolean
+  locateInMap?: boolean
   saveDetails?: (task: Task, details: TaskDetails) => Promise<unknown>
+  allTasks?: Task[]
+  writeTask?: (task: Task, mutation: import('./taskUndo').TaskWrite) => Promise<import('./model').Change | undefined>
+  refresh?: () => Promise<void>
 }>()
-const emit = defineEmits<{ close: []; locate: [number]; details: []; edit: [Task]; status: [Task, Status]; marks: [Task, TaskMarks]; ready: [] }>()
+const emit = defineEmits<{ close: []; locate: [number]; edit: [Task]; status: [Task, Status]; marks: [Task, TaskMarks]; ready: [] }>()
 onMounted(() => { void nextTick(() => emit('ready')) })
 
 const trail = shallowRef<number[]>([])
@@ -47,11 +51,7 @@ const completionSource = computed(() => {
   return id ? props.index.tasks.get(id) : undefined
 })
 const waiting = computed(() => props.index.pending.get(taskId.value)?.length ?? 0)
-const upstream = computed(() => {
-  const tasks = task.value.dependsOn.flatMap(id => props.index.tasks.get(id) ?? [])
-  if (props.relationsOnly) tasks.sort((a, b) => Number(props.index.completed.has(a.id)) - Number(props.index.completed.has(b.id)))
-  return tasks
-})
+const upstream = computed(() => task.value.dependsOn.flatMap(id => props.index.tasks.get(id) ?? []))
 const downstream = computed(() => props.index.dependents.get(taskId.value) ?? [])
 const relationLists = computed(() => [
   { label: '前置任务', tasks: upstream.value },
@@ -60,23 +60,41 @@ const relationLists = computed(() => [
   label: list.label,
   items: list.tasks.map(related => ({
     task: related, state: taskState(related, props.index),
-    location: props.relationsOnly ? taskLocation(related, props.index, props.projects.get(related.projectId), task.value.projectId) : '',
+    location: taskLocation(related, props.index, props.projects.get(related.projectId), task.value.projectId),
   })),
 })))
 const canEdit = computed(() => info.value?.id === taskId.value && info.value.version >= task.value.version && !failed.value && !props.busy)
 const versionsOpen = ref(false)
-const historyButton = ref<HTMLButtonElement>()
+const deletingTask = shallowRef<Task>()
+const deletingBusy = ref(false)
+const moreOpen = ref(false)
+const moreButton = ref<HTMLButtonElement>()
+const editingTitle = ref(false)
+const titleDraft = ref('')
+const titleInput = ref<HTMLInputElement>()
+const savingTitle = ref(false)
 const editingNotes = ref(false)
 const noteDraft = ref('')
 const noteInput = ref<HTMLTextAreaElement>()
 const savingNotes = ref(false)
 const markerPickerOpen = ref(false)
+const markerCatalogOpen = ref(false)
 const markerAddButton = ref<HTMLButtonElement>()
 const notesTrigger = ref<HTMLElement>()
 const customMarker = ref('')
 const taskMarkers = computed(() => task.value.markers ?? [])
 const markerSet = computed(() => new Set(taskMarkers.value))
 const atMarkerLimit = computed(() => taskMarkers.value.length >= maxTaskMarkers)
+const linkDisplay = computed(() => {
+  const raw = info.value?.link
+  if (!raw) return ''
+  try {
+    const url = new URL(raw)
+    const path = url.pathname === '/' ? '' : url.pathname
+    const text = url.host + path
+    return text.length > 42 ? text.slice(0, 41) + '…' : text
+  } catch { return raw }
+})
 
 function changePriority(event: Event) {
   const select = event.target as HTMLSelectElement
@@ -103,6 +121,7 @@ function addInspectorCustomMarker() {
 
 function closeMarkerPicker() {
   markerPickerOpen.value = false
+  markerCatalogOpen.value = false
   void nextTick(() => markerAddButton.value?.focus({ preventScroll: true }))
 }
 
@@ -111,6 +130,50 @@ function markerPickerKeydown(event: KeyboardEvent) {
   event.preventDefault()
   event.stopPropagation()
   closeMarkerPicker()
+}
+
+function startTitleEdit() {
+  if (!info.value || !canEdit.value || !props.saveDetails) return
+  titleDraft.value = info.value.title
+  editingTitle.value = true
+  void nextTick(() => {
+    titleInput.value?.focus()
+    titleInput.value?.select()
+  })
+}
+
+async function commitTitleEdit() {
+  if (!editingTitle.value || savingTitle.value) return
+  const current = info.value
+  const next = titleDraft.value.trim()
+  if (!current || !props.saveDetails || !next || next === current.title) {
+    editingTitle.value = false
+    void nextTick(() => heading.value?.focus({ preventScroll: true }))
+    return
+  }
+  savingTitle.value = true
+  try {
+    await props.saveDetails(current, {
+      title: next, projectId: current.projectId, owner: current.owner,
+      status: current.status, priority: current.priority ?? '', markers: current.markers ?? [],
+      notes: current.notes ?? '', link: current.link ?? '', dependsOn: current.dependsOn,
+    })
+    editingTitle.value = false
+    void nextTick(() => heading.value?.focus({ preventScroll: true }))
+  } finally {
+    savingTitle.value = false
+  }
+}
+
+function cancelTitleEdit() {
+  editingTitle.value = false
+  void nextTick(() => heading.value?.focus({ preventScroll: true }))
+}
+
+function titleKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelTitleEdit() }
+  else if (event.key === 'Enter') { event.preventDefault(); void commitTitleEdit() }
 }
 
 function restoreNotesFocus() {
@@ -163,8 +226,40 @@ function cancelNotesEdit() {
 
 function closeVersions() {
   versionsOpen.value = false
-  void nextTick(() => historyButton.value?.focus({ preventScroll: true }))
+  void nextTick(() => moreButton.value?.focus({ preventScroll: true }))
 }
+
+function openHistory() {
+  moreOpen.value = false
+  versionsOpen.value = true
+}
+
+function requestDelete() {
+  moreOpen.value = false
+  deletingTask.value = task.value
+}
+
+function closeMoreMenu(focus = false) {
+  if (!moreOpen.value) return
+  moreOpen.value = false
+  if (focus) void nextTick(() => moreButton.value?.focus({ preventScroll: true }))
+}
+
+function moreMenuKeydown(event: KeyboardEvent) {
+  if (!moreOpen.value || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeMoreMenu(true)
+}
+
+watch(moreOpen, (open, _, onCleanup) => {
+  if (!open) return
+  const dismiss = (event: PointerEvent) => {
+    if (event.target instanceof Node && !panel.value?.querySelector('.inspector-more-wrap')?.contains(event.target)) moreOpen.value = false
+  }
+  window.addEventListener('pointerdown', dismiss, true)
+  onCleanup(() => window.removeEventListener('pointerdown', dismiss, true))
+})
 
 function resetTrail() {
   if (!trail.value.length && !direction.value) return
@@ -203,15 +298,16 @@ watch(() => props.index.tasks, tasks => {
   }
 })
 watch(taskId, id => {
+  editingTitle.value = false
   editingNotes.value = false
   markerPickerOpen.value = false
+  markerCatalogOpen.value = false
+  moreOpen.value = false
   customMarker.value = ''
   uploadingImages.value = isUploadingImages(id)
   scroll.value?.scrollTo(0, 0)
 }, { flush: 'post' })
-watch(() => props.relationsOnly ? undefined : [taskId.value, task.value.version, props.imagesRevision, reload.value], async (request, _, onCleanup) => {
-  if (!request) return
-  const [id] = request
+watch(() => [taskId.value, task.value.version, props.imagesRevision, reload.value] as const, async ([id], _, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   if (info.value?.id !== id) info.value = undefined
@@ -273,17 +369,30 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 </script>
 
 <template>
-  <aside ref="panel" class="inspector" :data-state="currentState" :data-attachment-task="relationsOnly ? undefined : taskId"
-    :aria-label="t(relationsOnly ? '任务依赖关系' : '任务详情')" tabindex="-1"
+  <aside ref="panel" class="inspector" :data-state="currentState" :data-attachment-task="taskId"
+    :aria-label="t('任务详情')" tabindex="-1"
     @beforepaste="pasteImages" @paste="pasteImages">
     <div class="inspector-bar">
       <button v-if="previousTask" type="button" class="icon-button" :aria-label="t('返回上一项任务')"
         :title="t('返回') + ' ' + previousTask.title" @click="follow(previousTask.id)"><Icon name="chevron" class="inspector-back-icon" :size="16" /></button>
-      <h2 ref="heading" tabindex="-1" :title="task.title">{{ task.title }}</h2>
+      <input v-if="editingTitle" ref="titleInput" v-model="titleDraft" class="inspector-title-input" maxlength="140"
+        :aria-label="t('任务标题')" :disabled="savingTitle" @keydown="titleKeydown" @blur="commitTitleEdit">
+      <h2 v-else ref="heading" tabindex="-1" :class="{ editable: canEdit && !!saveDetails }"
+        :title="canEdit && saveDetails ? t('点击编辑标题') : task.title" @click="startTitleEdit">{{ task.title }}</h2>
       <div class="inspector-actions">
         <button v-if="locateInMap || previousTask" type="button" class="icon-button"
           :aria-label="t(locateInMap ? '在导图中定位' : '定位任务')" :title="t(locateInMap ? '在导图中定位' : '定位任务')"
-          @click="emit('locate', taskId)"><Icon name="fit" :size="16" /></button>
+          @click="emit('locate', taskId)"><Icon name="focus" :size="15" /></button>
+        <div class="inspector-more-wrap" @keydown="moreMenuKeydown">
+          <button ref="moreButton" type="button" class="icon-button" :aria-label="t('更多任务操作')" :title="t('更多任务操作')"
+            :aria-expanded="moreOpen" :disabled="busy" @click="moreOpen = !moreOpen"><Icon name="menu" :size="16" /></button>
+          <Transition name="task-menu" @before-leave="el => el.setAttribute('inert', '')">
+            <div v-if="moreOpen" class="inspector-more-menu" role="menu" :aria-label="t('更多任务操作')">
+              <button type="button" role="menuitem" :disabled="busy" @click="openHistory">{{ t('版本历史') }}</button>
+              <button type="button" role="menuitem" class="danger-text" :disabled="busy" @click="requestDelete">{{ t('删除任务…') }}</button>
+            </div>
+          </Transition>
+        </div>
         <button ref="closeButton" type="button" class="icon-button" :aria-label="t('关闭任务详情')" :title="t('关闭任务详情')" @click="emit('close')"><Icon name="close" :size="17" /></button>
       </div>
     </div>
@@ -294,33 +403,18 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           <span v-if="project && task.owner" aria-hidden="true">·</span>
           <span v-if="task.owner" :title="task.owner"><span class="sr-only">{{ t('负责人') }} </span>{{ task.owner }}</span>
         </div>
-        <div v-if="relationsOnly" class="inspector-controls">
-          <span class="task-state" :data-state="currentState"><Icon :name="currentState" :size="15" />{{ t(statusLabels[currentState]) }}</span>
-          <button type="button" class="text-button" @click="emit('details'); focusClose()">{{ t('打开任务详情') }}</button>
-        </div>
-        <div v-else class="inspector-controls">
-          <label class="status-select" :data-state="currentState"
-            :title="completionSource && t('随「{title}」完成', { title: completionSource.title })">
-            <Icon :name="currentState" :size="15" />
-            <select :value="currentState" :aria-label="t('更新状态')" :disabled="busy || !!completionSource"
-              :aria-description="completionSource && t('随上级任务完成')" @change="changeStatus">
-              <option v-if="currentState === 'blocked'" disabled value="blocked">{{ t(statusLabels.blocked) }}</option>
-              <option v-for="status in statuses" :key="status" :value="status">{{ t(statusLabels[status]) }}</option>
-            </select>
-            <Icon name="down" :size="12" />
-          </label>
-          <div class="inspector-actions">
-            <button ref="historyButton" type="button" class="text-button" :aria-label="t('版本历史')"
-              :disabled="busy" @click="versionsOpen = true">{{ t('历史') }}</button>
-            <button type="button" class="text-button inspector-edit" :aria-label="t('编辑任务')"
-              :disabled="!canEdit" @click="info && emit('edit', info)">
-              <Icon name="edit" :size="15" />{{ t('编辑') }}
-            </button>
-          </div>
-        </div>
-        <p v-if="waiting" class="inspector-blocker">{{ t('{count} 项前置任务未完成', { count: waiting }) }}</p>
-        <div v-if="!relationsOnly" class="inspector-marks" @keydown="markerPickerKeydown">
-          <div class="inspector-marks-bar">
+        <div class="inspector-controls">
+          <div class="inspector-primary-props">
+            <label class="status-select" :data-state="currentState"
+              :title="completionSource && t('随「{title}」完成', { title: completionSource.title })">
+              <Icon :name="currentState" :size="15" />
+              <select :value="currentState" :aria-label="t('更新状态')" :disabled="busy || !!completionSource"
+                :aria-description="completionSource && t('随上级任务完成')" @change="changeStatus">
+                <option v-if="currentState === 'blocked'" disabled value="blocked">{{ t(statusLabels.blocked) }}</option>
+                <option v-for="status in statuses" :key="status" :value="status">{{ t(statusLabels[status]) }}</option>
+              </select>
+              <Icon name="down" :size="12" />
+            </label>
             <label class="priority-select" :data-priority="task.priority || 'none'">
               <select :value="task.priority ?? ''" :aria-label="t('重要等级')" :disabled="busy" @change="changePriority">
                 <option value="">{{ t('无等级') }}</option>
@@ -328,39 +422,57 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               </select>
               <Icon name="down" :size="11" />
             </label>
+          </div>
+          <button type="button" class="text-button inspector-edit" :aria-label="t('编辑任务')"
+            :disabled="!canEdit" @click="info && emit('edit', info)">
+            <Icon name="edit" :size="15" />{{ t('编辑') }}
+          </button>
+        </div>
+        <p v-if="waiting" class="inspector-blocker">{{ t('{count} 项前置任务未完成', { count: waiting }) }}</p>
+        <div class="inspector-marks" @keydown="markerPickerKeydown">
+          <div class="inspector-marks-bar">
             <div class="inspector-markers" role="group" :aria-label="t('表情标记')">
               <button v-for="emoji in taskMarkers" :key="emoji" type="button" class="inspector-marker-chip"
                 :disabled="busy" :title="t('点击移除') + ' ' + emoji" @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
               <button ref="markerAddButton" type="button" class="inspector-marker-add" :aria-expanded="markerPickerOpen"
                 :disabled="busy" :aria-label="t('添加表情标记')" :title="t('添加表情标记')"
-                @click="markerPickerOpen = !markerPickerOpen">
+                @click="markerPickerOpen = !markerPickerOpen; if (!markerPickerOpen) markerCatalogOpen = false">
                 <Icon name="smile" :size="13" /><span>{{ taskMarkers.length ? '+' : t('加表情') }}</span>
               </button>
             </div>
           </div>
           <div v-if="markerPickerOpen" class="inspector-marker-picker" role="group" :aria-label="t('选择表情标记')">
-            <div class="inspector-quick-emojis">
-              <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="inspector-emoji-btn"
-                :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
-                @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
-            </div>
-            <div v-for="group in markerGroups" :key="group.label" class="inspector-emoji-group">
-              <small>{{ t(group.label) }}</small>
-              <div class="inspector-emoji-grid">
-                <button v-for="emoji in group.items" :key="emoji" type="button" class="inspector-emoji-btn"
+            <div class="inspector-quick-bar">
+              <div class="inspector-quick-emojis">
+                <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="inspector-emoji-btn"
                   :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
                   @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
               </div>
+              <button type="button" class="inspector-emoji-more" :aria-expanded="markerCatalogOpen"
+                :title="t(markerCatalogOpen ? '收起更多表情' : '更多表情')" :aria-label="t(markerCatalogOpen ? '收起更多表情' : '更多表情')"
+                @click="markerCatalogOpen = !markerCatalogOpen">
+                <Icon name="down" :size="12" :class="{ rotated: markerCatalogOpen }" />
+              </button>
             </div>
-            <form class="inspector-emoji-custom" @submit.prevent="addInspectorCustomMarker">
-              <input v-model="customMarker" type="text" maxlength="16" :aria-label="t('自定义表情')"
-                :placeholder="t('自定义表情…')" :disabled="busy">
-              <button type="submit" class="button quiet"
-                :disabled="busy || !normalizeMarker(customMarker) || (!markerSet.has(normalizeMarker(customMarker)) && atMarkerLimit)">{{ t('添加') }}</button>
-            </form>
+            <template v-if="markerCatalogOpen">
+              <div v-for="group in markerGroups" :key="group.label" class="inspector-emoji-group">
+                <small>{{ t(group.label) }}</small>
+                <div class="inspector-emoji-grid">
+                  <button v-for="emoji in group.items" :key="emoji" type="button" class="inspector-emoji-btn"
+                    :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
+                    @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
+                </div>
+              </div>
+              <form class="inspector-emoji-custom" @submit.prevent="addInspectorCustomMarker">
+                <input v-model="customMarker" type="text" maxlength="16" :aria-label="t('自定义表情')"
+                  :placeholder="t('自定义表情…')" :disabled="busy">
+                <button type="submit" class="button quiet"
+                  :disabled="busy || !normalizeMarker(customMarker) || (!markerSet.has(normalizeMarker(customMarker)) && atMarkerLimit)">{{ t('添加') }}</button>
+              </form>
+            </template>
           </div>
         </div>
-        <div v-if="!relationsOnly && (info || failed)" class="inspector-notes">
+        <div v-if="info || failed" class="inspector-notes">
           <p v-if="failed" class="dim" role="status">{{ failed }} <button class="text-button" @click="reload++">{{ t('重试') }}</button></p>
           <div v-if="editingNotes" class="inspector-note-editor">
             <textarea ref="noteInput" v-model="noteDraft" :aria-label="t('快速编辑备注')" rows="4" maxlength="4000"
@@ -378,9 +490,11 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
             <button v-else-if="info && canEdit && saveDetails" ref="notesTrigger" type="button" class="text-button inspector-add-note"
               @click="startNotesEdit"><Icon name="plus" :size="14" />{{ t('添加备注') }}</button>
           </template>
-          <a v-if="info?.link" class="task-link" :href="info.link" target="_blank" rel="noopener noreferrer"><Icon name="external" :size="15" />{{ t('打开任务来源') }}</a>
+          <a v-if="info?.link" class="task-link" :href="info.link" target="_blank" rel="noopener noreferrer" :title="info.link">
+            <Icon name="external" :size="14" /><span>{{ linkDisplay }}</span>
+          </a>
         </div>
-        <TaskImages v-if="info && !relationsOnly" ref="images" :task-id="taskId" :images="info.images ?? noImages" :uploading="uploadingImages" :apply
+        <TaskImages v-if="info" ref="images" :task-id="taskId" :images="info.images ?? noImages" :uploading="uploadingImages" :apply
           @changed="refreshImages" />
         <section v-for="list in relationLists" :key="list.label" class="inspector-section">
           <h3>{{ t(list.label) }}</h3>
@@ -392,15 +506,15 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               </span>
               <span class="relation-text">{{ relation.task.title }}<small v-if="relation.location"
                 class="relation-project">{{ relation.location }}</small></span>
-              <span v-if="relationsOnly" class="relation-status">{{ t(statusLabels[relation.state]) }}</span>
               <Icon name="chevron" :size="14" />
             </button>
           </div>
         </section>
-        <p v-if="relationsOnly && !relationLists.length" class="dim">{{ t('暂无依赖关系') }}</p>
       </div>
     </div>
     <TaskVersionDialog v-if="versionsOpen" :key="taskId" :task :tasks="index.tasks" :projects @close="closeVersions" />
+    <DeleteTopicDialog v-if="deletingTask && allTasks && writeTask && refresh" v-model:busy="deletingBusy"
+      :task="deletingTask" :tasks="allTasks" :write-task :refresh @deleted="deletingTask = undefined" @close="deletingTask = undefined" />
   </aside>
 </template>
 
@@ -439,7 +553,68 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding: 12px 18px 20px; }
 .inspector-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ui-muted); }
 .inspector-meta > span { min-width: 0; overflow-wrap: anywhere; }
-.inspector-controls { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 12px 0 14px; }
+.inspector-bar h2.editable { cursor: text; border-radius: var(--ui-radius-xs); transition: background-color .14s ease; }
+.inspector-bar h2.editable:hover { background: var(--ui-hover); }
+.inspector-title-input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--ui-focus);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font-size: 16px;
+  font-weight: 660;
+  line-height: 1.38;
+}
+.inspector-more-wrap { position: relative; }
+.inspector-more-menu {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 132px;
+  padding: 5px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: var(--ui-paper);
+  box-shadow: var(--ui-shadow-menu);
+  display: grid;
+  gap: 2px;
+}
+.inspector-more-menu button {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: 12px;
+  text-align: left;
+}
+.inspector-more-menu button:hover:not(:disabled) { background: var(--ui-hover); }
+.inspector-more-menu button.danger-text { color: var(--ui-danger); }
+.inspector-primary-props { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.inspector-quick-bar { display: flex; align-items: center; gap: 3px; }
+.inspector-quick-emojis { flex: 1; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; }
+.inspector-emoji-more {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted);
+}
+.inspector-emoji-more:hover { background: var(--ui-hover); color: var(--ui-ink); }
+.inspector-emoji-more svg { transition: transform var(--status-time) var(--motion-ease); }
+.inspector-emoji-more svg.rotated { transform: rotate(180deg); }
+.inspector-controls { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 12px 0 12px; }
 .inspector-edit { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .status-select {
   display: inline-flex;
@@ -503,8 +678,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   display: grid; gap: 8px; padding: 8px; border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control); background: var(--ui-surface-subtle);
 }
-.inspector-quick-emojis { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; padding-bottom: 6px; border-bottom: 1px solid var(--ui-line-subtle); }
-.inspector-emoji-group { display: grid; gap: 3px; }
+.inspector-emoji-group { display: grid; gap: 3px; padding-top: 6px; border-top: 1px solid var(--ui-line-subtle); }
 .inspector-emoji-group small { color: var(--ui-muted); font-size: 10.5px; font-weight: 600; }
 .inspector-emoji-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
 .inspector-emoji-btn {

@@ -156,7 +156,7 @@ async function copy(kind: CopyKind) {
         <option value="json">MCP · JSON</option>
       </select>
     </label>
-    <p class="settings-note">{{ t('关闭 MCP 或退出 Weave 后，连接凭证会失效。') }}</p>
+    <p class="settings-note">{{ t('关闭 MCP 后可修改项目与权限，退出后凭证将失效。') }}</p>
     <div class="agent-config-actions">
       <button type="button" class="button primary" :aria-disabled="copying || undefined"
         @click="copy('prompt')">{{ t('复制接入提示词') }}</button>

@@ -26,7 +26,7 @@ function setMotion(event: Event) {
       <label for="canvas-paper">{{ t('画布背景') }}</label>
       <select id="canvas-paper" :value="preferences.background"
         @change="emit('change', { background: ($event.target as HTMLSelectElement).value === 'dots' ? 'dots' : 'plain' })">
-        <option value="plain">{{ t('纯白') }}</option>
+        <option value="plain">{{ t('纯色') }}</option>
         <option value="dots">{{ t('点阵') }}</option>
       </select>
     </div>

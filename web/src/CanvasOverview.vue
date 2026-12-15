@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import Icon from './Icon.vue'
 import type { Point } from './layout'
 import type { ProjectColor } from './model'
 import type { MindScene } from './outline'
@@ -50,8 +51,8 @@ function draw() {
   const { zoom } = props
   const palette = projectInk[props.theme === 'dark' ? 'dark' : 'light']
   if (linkable.size) {
-    context.strokeStyle = getComputedStyle(ink).getPropertyValue('--ui-ink-hierarchy').trim() || '#879ab8'
-    context.globalAlpha = .48
+    context.strokeStyle = getComputedStyle(ink).getPropertyValue('--ui-ink-hierarchy').trim() || '#a8b7cc'
+    context.globalAlpha = .42
     context.lineWidth = .7
     context.beginPath()
     for (const { from, to, points } of props.scene.links) {
@@ -167,6 +168,8 @@ onBeforeUnmount(() => cancelAnimationFrame(scheduled))
       <canvas ref="canvas" aria-hidden="true"></canvas>
       <div ref="viewfinder" class="overview-viewport" :style="marker" aria-hidden="true"></div>
     </div>
+    <button type="button" class="icon-button overview-close" :aria-label="t('关闭小地图')" :title="t('关闭小地图') + ' · M'"
+      @click="emit('close')"><Icon name="close" :size="12" /></button>
   </section>
 </template>
 
@@ -195,6 +198,20 @@ onBeforeUnmount(() => cancelAnimationFrame(scheduled))
   user-select: none;
 }
 .overview-surface.dragging { cursor: grabbing; }
+.overview-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--ui-radius-xs);
+  background: color-mix(in srgb, var(--ui-paper) 88%, transparent);
+  color: var(--ui-muted);
+  opacity: 0;
+  transition: opacity .14s ease, background-color .14s ease;
+}
+.canvas-overview:hover .overview-close, .overview-close:focus-visible { opacity: 1; }
+.overview-close:hover { background: var(--ui-hover); color: var(--ui-ink); }
 .canvas-overview:has(.overview-surface:focus-visible) { border-color: var(--ui-focus); }
 .overview-surface:focus-visible { outline: none; }
 .overview-surface canvas { width: 100%; height: 100%; display: block; }

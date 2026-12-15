@@ -21,7 +21,7 @@ env:
 
 jobs:
   frontend:
-    name: Frontend (Typecheck, Build, Unit Tests)
+    name: Frontend (Typecheck, Build, Coverage, Site Check)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -40,11 +40,34 @@ jobs:
       - name: Typecheck (vue-tsc)
         run: npx vue-tsc --noEmit
 
-      - name: Build frontend and enforce startup gzip budget
-        run: node tools/build-frontend.mjs
+      - name: Build frontend and enforce 65 KiB startup gzip budget
+        run: |
+          node tools/build-frontend.mjs
+          node tools/build-frontend.mjs --check-startup
 
-      - name: Run frontend unit tests
-        run: npm run test:unit
+      - name: Run frontend unit tests with line coverage
+        run: |
+          set -euo pipefail
+          npm run test:coverage | tee "$RUNNER_TEMP/ts-coverage.log"
+          python3 - "$RUNNER_TEMP/ts-coverage.log" <<'PY'
+          import os, re, sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          totals = re.search(r"(?m)^#\s+all files\s+\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)", log)
+          if summary and totals:
+              with open(summary, "a", encoding="utf-8") as fh:
+                  fh.write(
+                      "### TypeScript Unit Test Coverage\n\n"
+                      f"- **Lines**: `{totals.group(1)}%`\n"
+                      f"- **Branches**: `{totals.group(2)}%`\n"
+                      f"- **Functions**: `{totals.group(3)}%`\n"
+                  )
+          PY
+
+      - name: Verify website & docs static bundle integrity
+        run: node tools/check-site.mjs --require-pages-files
 
       - name: Syntax-check Python tooling scripts
         run: python3 -B -m py_compile tools/*.py
@@ -59,6 +82,56 @@ jobs:
           path: web/dist/
           if-no-files-found: error
           retention-days: 1
+
+  site-smoke:
+    name: Website & Docs Smoke (Playwright)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify and stage static site bundle
+        run: node tools/check-site.mjs --require-pages-files --stage "$RUNNER_TEMP/site-stage"
+
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium system dependencies
+        run: npx playwright install-deps chromium
+
+      - name: Install Playwright Chromium browser
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Run website & docs Playwright smoke tests
+        env:
+          PARALLEL_SITE_DIST: ${{ runner.temp }}/site-stage
+        run: npx playwright test tests/site-docs.spec.ts --workers=1 --retries=0
+
+      - name: Upload Playwright diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: site-smoke-diagnostics
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
 
   go-test:
     name: Go Tests (${{ matrix.os }})
@@ -95,12 +168,12 @@ jobs:
             build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
             libx11-dev libsqlite3-dev
 
-      - name: Vet and test root Go module
+      - name: Vet and test root Go module (with coverage)
         env:
           CGO_ENABLED: '1'
         run: |
           go vet ./...
-          go test -race -count=1 ./...
+          go test -race -cover -count=1 ./...
 
       - name: Vet and test desktop Go module (Linux)
         if: runner.os == 'Linux'
@@ -109,14 +182,14 @@ jobs:
           CGO_ENABLED: '1'
         run: |
           go vet -tags gtk3 ./...
-          go test -race -tags gtk3 -count=1 ./...
+          go test -race -cover -tags gtk3 -count=1 ./...
 
       - name: Vet and test desktop Go module (macOS / Windows)
         if: runner.os != 'Linux'
         working-directory: desktop
         run: |
           go vet ./...
-          go test -race -count=1 ./...
+          go test -race -cover -count=1 ./...
 
       - name: Run macOS native menu unit tests
         if: runner.os == 'macOS'

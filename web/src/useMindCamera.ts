@@ -48,7 +48,9 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
   const canvas = ref<HTMLCanvasElement>()
   const initialPosition = positions.get(scope.value)
   const zoom = ref(initialPosition?.zoom ?? 1)
-  const pulseStart = shallowRef<number>()
+  const hoverPulse = shallowRef<number>()
+  const flowStart = shallowRef<number>()
+  const pulseStart = computed(() => hoverPulse.value ?? flowStart.value)
   let pulseTimer = 0
   let lastPulse = -Infinity
   const camera = shallowRef<CameraFrame>({ left: 0, top: 0, width: 0, height: 0 })
@@ -76,11 +78,11 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
   const visibleTop = computed(() => Math.floor((viewportY.value - 44) / visibleRowStep) * visibleRowStep)
   const traceKey = computed(() => controls.hover() ?? selected.value)
   const trace = computed(() => traceLinks(scene.value, traceKey.value))
-  const flowing = computed(() => Boolean(scene.value.nodes.get(selected.value)?.topic.task) &&
+  const canFlow = computed(() => Boolean(scene.value.nodes.get(selected.value)?.topic.task) &&
     (!controls.hover() || controls.hover() === selected.value) &&
-    trace.value.links.length > 0 && motion() !== 'reduced' && !dragging.value && !controls.dragSource())
+    trace.value.links.length > 0 && motion() === 'expressive' && !dragging.value && !controls.dragSource())
   const inkInputs = computed<InkInputs>(() => [scene.value, origin.value, zoom.value, canvas.value])
-  const tracePaths = computed(() => linkPaths(movingLinks(trace.value.links, scene.value), bounds.value))
+  const tracePaths = computed(() => linkPaths(tracedLinks(trace.value.links, traceKey.value, scene.value), bounds.value))
   function originFor(target: MindScene): Point {
     return { x: horizontalCanvasOrigin(target.width * zoom.value, cameraWidth.value, target.columns.length),
       y: Math.max(0, 51*(1-zoom.value), Math.min(54, (cameraHeight.value - target.height*zoom.value)*.35)) }
@@ -258,7 +260,7 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     const [data, offset, magnification] = inputs
     if (!data.links.length && !transition && !preview) {
       retainedInk = undefined
-      pulseStart.value = undefined
+      hoverPulse.value = flowStart.value = undefined
       dropTools?.releaseInkOverlay(surface)
       releaseInkSurface(surface)
       markReady(el)
@@ -268,8 +270,9 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     const density = Math.min(2, devicePixelRatio || 1)
     const traceState = trace.value
     const tracedBranch = traceState.links.length ? traceState : undefined
-    const start = pulseStart.value
-    const streamActive = flowing.value && !document.hidden && !transition && Boolean(tracedBranch) && Boolean(animator)
+    const start = hoverPulse.value
+    const streamActive = flowStart.value !== undefined && canFlow.value && !document.hidden && !transition && Boolean(tracedBranch) && Boolean(animator)
+    if (!streamActive && flowStart.value !== undefined) flowStart.value = undefined
     const moving = start !== undefined || preview || streamActive
     const dense = data.links.length > motionLimit
     const stable = !transition
@@ -324,17 +327,24 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
       retainedInk = retain ? { area, raster, inputs, highlight, density } : undefined
     }
     if (!ctx) return
-    const traced = traceClip ? linkPaths(movingLinks(traceState.links, data), traceClip) : tracePaths.value
+    const traced = traceClip ? linkPaths(tracedLinks(traceState.links, traceKey.value, data), traceClip) : tracePaths.value
     paintLinkPaths(ctx, traced, true)
     ctx.globalAlpha = 1
-    animator?.paintMotionEffects(ctx, traced, start, streamActive, visible.value, traceState.nodes,
-      coordinates, bounds.value, time, theme() === 'dark', Boolean(front), () => { pulseStart.value = undefined }, schedule)
+    animator?.paintMotionEffects(ctx, traced, start, streamActive ? flowStart.value : undefined, visible.value, traceState.nodes,
+      coordinates, bounds.value, time, inkColor('pulse') || undefined, Boolean(front),
+      () => { hoverPulse.value = undefined }, () => { flowStart.value = undefined }, schedule)
     if (preview) dropTools?.paintDragAt(ctx, el, offset, magnification, data, controls.dragSource(), preview, coordinates, theme() === 'dark')
     markReady(el)
   }
 
-  function movingLinks(links: FlowLink[], data = scene.value) {
+  function movingLinks(links: FlowLink[], data = scene.value): PaintedLink[] {
     return poses.value && animator ? animator.movingLinks(links, data, poses.value, faded.value) : links
+  }
+  function tracedLinks(links: FlowLink[], key: string, data = scene.value): PaintedLink[] {
+    return movingLinks(links, data).map(link => ({
+      ...link,
+      opacity: (link.opacity ?? 1) * (link.from.topic.key === key || link.to.topic.key === key ? .94 : .56),
+    }))
   }
 
   function linkPaths(links: PaintedLink[], box: Box) {
@@ -365,10 +375,10 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
   }
 
   let inkColors: Record<string, string> | undefined
-  function paintLinkGroup(ctx: CanvasRenderingContext2D, style: LineStyle, path: Path2D, tips: Path2D, emphasized = false) {
-    const key = style + (emphasized ? '-active' : '')
-    ctx.strokeStyle = ctx.fillStyle = (inkColors ??= {})[key] ||= getComputedStyle(viewport.value!).getPropertyValue('--ui-ink-' + key).trim()
-    ctx.lineWidth = emphasized ? 1.8 : 1.25
+  const inkColor = (key: string) => (inkColors ??= {})[key] ||= getComputedStyle(viewport.value!).getPropertyValue('--ui-ink-' + key).trim()
+  function paintLinkGroup(ctx: CanvasRenderingContext2D, style: LineStyle, path: Path2D, tips: Path2D, emphasized = false, weight = 1.15) {
+    ctx.strokeStyle = ctx.fillStyle = inkColor(style + (emphasized ? '-active' : ''))
+    ctx.lineWidth = weight
     ctx.setLineDash(style === 'pending' ? pendingLinkDash : [])
     ctx.stroke(path)
     ctx.fill(tips)
@@ -379,7 +389,7 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     const layerOpacity = ctx.globalAlpha
     for (const { style, opacity, path, tips } of groups.values()) {
       ctx.globalAlpha = layerOpacity*opacity
-      paintLinkGroup(ctx, style, path, tips, emphasized)
+      paintLinkGroup(ctx, style, path, tips, emphasized, emphasized ? (opacity < .75 ? 1.25 : 1.45) : 1.15)
     }
     ctx.globalAlpha = layerOpacity
     ctx.setLineDash([])
@@ -540,25 +550,33 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
   })
   function clearLinkPulse() {
     clearTimeout(pulseTimer)
-    pulseStart.value = undefined
+    hoverPulse.value = flowStart.value = undefined
   }
   function playLinks() {
     if (!animator) return
     lastPulse = animator.tryPulseLinks(
       Boolean(viewport.value && !document.hidden && !dragging.value && !controls.dragSource() && motion() === 'expressive' && trace.value.links.length),
-      performance.now(), lastPulse, pulseInterval, pulseStart, schedule,
+      performance.now(), lastPulse, pulseInterval, hoverPulse, schedule,
     )
   }
   function celebrateTopic(key: string) {
-    if (motion() === 'reduced') return
+    if (motion() !== 'expressive') return
     if (animator) animator.celebrateCard(viewport.value, key)
     else void prepareMotion()?.then(() => animator?.celebrateCard(viewport.value, key))
   }
-  watch([selected, controls.hover, flowing], ([, hovered], [, previous]) => {
-    if (hovered && hovered === previous && !flowing.value) return
+  watch([selected, controls.hover, canFlow], ([sel, hovered], [prevSel, previous]) => {
+    if (hovered && hovered === previous && sel === prevSel && !canFlow.value) return
     if (hovered !== previous) {
+      clearTimeout(pulseTimer)
+      hoverPulse.value = undefined
+      if (hovered) {
+        flowStart.value = undefined
+        if (motion() === 'expressive') pulseTimer = setTimeout(playLinks, pulseDwell)
+      }
+    }
+    if (sel !== prevSel) {
       clearLinkPulse()
-      if (hovered && motion() === 'expressive') pulseTimer = setTimeout(playLinks, pulseDwell)
+      if (canFlow.value && !document.hidden && !transition && animator) lastPulse = flowStart.value = performance.now()
     }
     schedule()
   }, { flush: 'post' })
@@ -600,7 +618,7 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     dropTools?.releaseInkOverlay(canvas.value)
   })
   return { viewport, canvas, visible, viewportX, viewportY, viewportWidth, bounds, dragging, zoom, origin, extent, poses, ghosts, faded,
-    pulseStart, flowing, coordinates, cardBox, schedule, movingLinks,
+    pulseStart, flowing: computed(() => flowStart.value !== undefined), coordinates, cardBox, schedule, movingLinks,
     ghostLayer: () => animator?.default,
     tracedNodes: computed(() => trace.value.nodes), playLinks, celebrateTopic, prepareDrop, dropTools: () => dropTools,
     frame: camera, panTo: (left: number, top: number) => {

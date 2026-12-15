@@ -217,7 +217,6 @@ export async function openOptions(page: Page) {
 }
 
 export async function openZoomControls(page: Page) {
-  await (await openOptions(page)).getByRole('button', { name: '画布缩放', exact: true }).click()
   return page.getByRole('group', { name: '画布缩放' })
 }
 
@@ -250,7 +249,6 @@ export async function artifact(info: TestInfo,
 }
 
 export async function addTaskField(editor: Locator, name: '备注' | '来源链接' | '前置任务') {
-  await editor.getByRole('button', { name: '添加内容', exact: true }).click()
   await editor.getByRole('group', { name: '可添加内容' }).getByRole('button', { name, exact: true }).click()
 }
 

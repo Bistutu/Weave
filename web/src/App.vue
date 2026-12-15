@@ -12,22 +12,19 @@ import { useThemePreference } from './useThemePreference'
 import { t } from './locale'
 import { useCanvasFolds } from './useCanvasFolds'
 import { createCanvasPositions } from './canvasPositions'
-import type { HistoryCommand, HistoryStep, TaskDetails, TaskUndo, TaskWrite } from './taskUndo'
+import type { HistoryCommand, HistoryStep, TaskDetails, TaskWrite } from './taskUndo'
 import type { createTaskHistoryReplay } from './taskHistoryReplay'
 import type { CommitTask, TaskWriteModule } from './taskHistoryReplay'
-import type { TaskDestination } from './taskCreation'
-import type { TaskDraftSlot } from './taskDraftStorage'
 import { isWorkspaceCommand, shortcutCommand } from './workspaceCommands'
 import type { WorkspaceCommand } from './workspaceCommands'
 import { readTextPaste } from './clipboardInput'
 import { api, message, workspaceResourceURL } from './api'
-import { inheritsCompletion } from './completion'
 import { scopedOutline, topicsInScope } from './outline'
 import type { Outline } from './outline'
 import { isComposing, isEditingTarget, shortcutLabel } from './shortcuts'
 import { filterLabels, indexTasks, matches, matchesPriority, parseView, priorityLabels, taskQuery, viewQuery, workspaceCounts } from './model'
 import type { Change, Project, Snapshot, Status, Task, TaskBatch, TopicMoveGroup, ViewState } from './model'
-import type { AppActionHost } from './workspaceActions'
+import type { AppActionHost, EditorState, TaskCommands, WorkspaceWriteState } from './workspaceActions'
 
 const WorkspaceSettingsDialog = defineAsyncComponent(() => import('./WorkspaceSettingsDialog.vue'))
 const WorkspaceOptions = defineAsyncComponent(() => import('./WorkspaceOptions.vue'))
@@ -65,17 +62,19 @@ function readWorkspace(revision?: number) {
 }
 const { snapshot, loading, refresh, receive, accept: applyWorkspaceChange, adoptSnapshot } =
   useWorkspaceSync(readWorkspace, text => { error.value = text })
-let undoHistory: ReturnType<TaskWriteModule['createTaskUndoHistory']> | undefined
-let historyCutBeforeLoad = -1
 let replayHistory: { fn?: ReturnType<typeof createTaskHistoryReplay> } = {}
 let taskWritesMod: TaskWriteModule | undefined
 const loadTaskWrites = async () => taskWritesMod ??= await import('./taskWrites')
-type TaskCommands = ReturnType<TaskWriteModule['createTaskCommands']>
-let taskCommands: TaskCommands | undefined
 const canvasPositions = createCanvasPositions(localStorage)
 // Undefined is the unopened notice. Null lets a mounted notice finish leaving.
 const toast = shallowRef<{ text: string; step?: HistoryStep } | null>()
 const pendingTaskWrite = shallowRef<Promise<void>>()
+const writeState: WorkspaceWriteState = {
+  historyCutBeforeLoad: -1,
+  pendingTaskWrite,
+  applyWorkspaceChange,
+  broadcast: announcement => channel?.postMessage(announcement),
+}
 const changing = computed(() => pendingTaskWrite.value !== undefined)
 const navOpen = ref(false)
 const canDockSidebar = useMediaQuery('(min-width: 820px)')
@@ -104,7 +103,6 @@ watch(board, view => {
 const leaveCanvas = () => mind.value?.beforeLeave() ?? true
 const inspector = ref<InstanceType<typeof TaskInspector>>()
 const detailsOpen = ref(false)
-const relationsOpen = ref(false)
 const imagesRevision = ref(0)
 const settingsOpen = ref(false)
 const quickLinks = [
@@ -113,12 +111,9 @@ const quickLinks = [
 const projectDragType = 'application/x-weave-project'
 let projectTools: typeof import('./projectOrder') | undefined
 async function loadProjectTools() { return projectTools ??= await import('./projectOrder') }
-type ProjectEditorRequest = { type: 'project'; project?: Project; remove?: boolean }
-type TaskEditorRequest = { type: 'task'; task?: Task; status: Status; projectId?: number }
-type EditorState = ProjectEditorRequest | (TaskEditorRequest & { destination?: TaskDestination; draft: TaskDraftSlot })
 const editor = shallowRef<EditorState>()
 const projectMenu = shallowRef<{ project: Project; e: MouseEvent | KeyboardEvent }>()
-let openingEditor = false
+const openingEditor = { value: false }
 let disposed = false
 let dialogFocus: HTMLElement | 'navigation' | 'selection' | undefined
 let channel: BroadcastChannel | undefined
@@ -277,11 +272,23 @@ function pickMindTask(id: number | null) {
   const task = id ? index.value.tasks.get(id) : undefined
   navigate({ task: id, project: state.project && task ? task.projectId : state.project }, true)
 }
-function inspectMindTask(id: number, relations = false) {
+function inspectMindTask(id: number) {
   pickMindTask(id)
-  relationsOpen.value = relations
   detailsOpen.value = true
   void nextTick(focusMindInspector)
+}
+function toggleMindDetails(id: number) {
+  if (detailsOpen.value && state.task === id) closeInspector()
+  else inspectMindTask(id)
+}
+const activeFilterChips = computed(() => ([
+  state.filter !== 'all' ? ['filter', t(filterLabels[state.filter])] as const : null,
+  state.priority ? ['priority', state.priority === 'any' ? t('已设等级') : t(priorityLabels[state.priority])] as const : null,
+  state.owner ? ['owner', state.owner] as const : null,
+]).filter((x): x is readonly ['filter' | 'priority' | 'owner', string] => x !== null))
+const clearFilterChip = (key: 'filter' | 'priority' | 'owner') => {
+  detailsOpen.value = false
+  navigate({ [key]: key === 'filter' ? 'all' : '', task: null }, true)
 }
 let imageDropHandler: ((event: DragEvent) => void) | undefined
 function imageDrop(event: DragEvent) {
@@ -309,9 +316,9 @@ function queryChanged(event: Event) {
 }
 function runCommand(command: WorkspaceCommand, target: EventTarget | null, repeat = false) {
   const modal = openDialog()
-  const modalOpen = openingEditor || editor.value || settingsOpen.value || mind.value?.helpOpen || modal
+  const modalOpen = openingEditor.value || editor.value || settingsOpen.value || mind.value?.helpOpen || modal
   if (command === 'undo' || command === 'redo') {
-    const action = undoHistory?.get(command)
+    const action = writeState.undoHistory?.get(command)
     const imagePreview = action?.kind === 'images' && action.id === inspector.value?.taskId &&
       modal?.matches('.image-preview:not([aria-busy="true"])')
     if ((modalOpen && !imagePreview) || !action || isEditingTarget(target) || mind.value?.inlineOpening) return false
@@ -342,7 +349,7 @@ function keyboard(event: KeyboardEvent) {
     if (runCommand(command, event.target, event.repeat)) event.preventDefault()
     return
   }
-  if (openingEditor || editor.value || openDialog()) return
+  if (openingEditor.value || editor.value || openDialog()) return
   const key = event.key
   if (settingsOpen.value || mind.value?.helpOpen) {
     if (key === 'Escape') { event.preventDefault(); settingsOpen.value ? closeSettings() : mind.value?.closeHelp() }
@@ -366,15 +373,7 @@ function pendingPanelKey(event: KeyboardEvent) {
     event.stopPropagation()
   }
 }
-async function openSettings() {
-  if (openingEditor || settingsOpen.value || !await leaveCanvas()) return
-  const follow = captureViewFocus()
-  const host = 'webkit' in window || '_wails' in window
-    ? await import('./desktopHost').catch(() => undefined) : undefined
-  if (!follow() || openingEditor || editor.value || settingsOpen.value) return
-  rememberDialogFocus(); closePopups()
-  if (!host?.openNativeSettings()) settingsOpen.value = true
-}
+const openSettings = act('runOpenSettings')
 const closeSettings = () => { settingsOpen.value = false; restoreDialogFocus() }
 const closeEditor = () => { editor.value = undefined; restoreDialogFocus() }
 const notice = (text: string, step?: HistoryStep) => { toast.value = { text, step } }
@@ -389,80 +388,24 @@ const finishStatusChange = act('runFinishStatusChange')
 watch(snapshot, () => {
   if (state.task && !changing.value && filtering.value) void run('runCheckPeerFilter', state.task, document.activeElement, location.search)
 })
-const replayTaskChange = (command: HistoryCommand) => { if (undoHistory && !changing.value) void run('runReplayTaskChange', undoHistory, command, replayHistory) }
+const replayTaskChange = (command: HistoryCommand) => { if (writeState.undoHistory && !changing.value) void run('runReplayTaskChange', writeState.undoHistory, command, replayHistory) }
 
 function cutHistory(revision: number) {
-  if (undoHistory) undoHistory.cut(revision)
-  else historyCutBeforeLoad = Math.max(historyCutBeforeLoad, revision)
+  if (writeState.undoHistory) writeState.undoHistory.cut(revision)
+  else writeState.historyCutBeforeLoad = Math.max(writeState.historyCutBeforeLoad, revision)
   const step = toast.value?.step
   if (step && step.revision <= revision) toast.value = null
 }
-async function accept(change: Change, action?: TaskUndo, text?: string, replay?: HistoryStep, writes?: readonly Change[],
-  published?: () => void) {
-  const shouldPublish = action || replay || !change.replayed
-  if (action && !undoHistory) {
-    const actions = await loadTaskWrites()
-    undoHistory ??= actions.createTaskUndoHistory(historyCutBeforeLoad)
-  }
-  const step = action && undoHistory?.record(change, action, replay)
-  // Project metadata and order replies only contain updated project rows.
-  if (shouldPublish && !action && !change.imageChange && (!change.projects || change.tasks || change.reload)) cutHistory(change.revision)
-  const announcement = await applyWorkspaceChange(change, writes, published)
-  if (shouldPublish && !disposed) channel?.postMessage(announcement)
-  if (text) notice(text, step && undoHistory?.get(step.command) === step ? step : undefined)
-}
+const accept = act('runAccept')
 const acceptImages = (change: Change, writes?: readonly Change[]) => run('runAcceptImages', () => pendingTaskWrite.value, change, writes)
-async function runTaskAction(run: (commands: TaskCommands) => Promise<Change | undefined>) {
-  if (changing.value) return
-  let release!: () => void
-  pendingTaskWrite.value = new Promise(resolve => { release = resolve })
-  error.value = ''
-  try {
-    if (!taskCommands) {
-      const actions = await loadTaskWrites()
-      taskCommands = actions.createTaskCommands(actions,
-        (change, action, text, replay, published) => accept(change, action, text, replay, undefined, published))
-    }
-    return await run(taskCommands)
-  } finally {
-    pendingTaskWrite.value = undefined
-    release()
-  }
-}
+const runTaskAction = (exec: (commands: TaskCommands) => Promise<Change | undefined>): Promise<Change | undefined> =>
+  (actionsMod ? Promise.resolve(actionsMod) : loadActions()).then(m => m.runTaskWrite(actionHost, exec))
 const commitTask: CommitTask = (...args) => runTaskAction(c => c.commit(...args))
 const writeTask = (task: Task, mutation: TaskWrite, replay?: HistoryStep) => runTaskAction(c => c.writeTask(task, mutation, replay))
 const writeTopicGroups = (moves: TopicMoveGroup[], id: number, replay?: HistoryStep) => runTaskAction(c => c.writeTopicGroups(moves, id, replay))
-async function changeStatus(task: Task, status: Status) {
-  if (task.status === status || inheritsCompletion(task, index.value)) return
-  const m = taskWritesMod ?? await loadTaskWrites()
-  await m.runChangeStatus(() => writeTask(task, { kind: 'status', value: status }), async (route, focused) => {
-    await nextTick()
-    if (!visible.value.some(item => item.id === task.id)) await finishStatusChange(task.id, route, focused)
-    if (status === 'done') mind.value?.finishedTopic(task.id)
-  }, refresh, text => { error.value = text })
-}
+const changeStatus = act('runChangeTaskStatus')
 const changeMarks = act('runChangeMarks')
-
-async function openEditor(request: ProjectEditorRequest | TaskEditorRequest) {
-  if (openingEditor || editor.value || settingsOpen.value) return
-  openingEditor = true
-  try {
-    if (!await leaveCanvas() || disposed || settingsOpen.value) return
-    let value: EditorState
-    if (request.type === 'task') {
-      const { openTaskForm } = await loadTaskEditor()
-      if (disposed || settingsOpen.value) return
-      const pid = request.projectId
-      const form = await openTaskForm(pid ?? state.project ?? mind.value?.activeProjectId() ?? null,
-        pid ? undefined : index.value.tasks.get(state.branch ?? 0),
-        pid ? undefined : selected.value, request.task?.id)
-      if (disposed || settingsOpen.value) { form.draft.release(); return }
-      value = { ...request, ...form }
-    } else value = request
-    rememberDialogFocus(); closePopups(); editor.value = value
-  } catch (e) { error.value = message(e) }
-  finally { openingEditor = false }
-}
+const openEditor = act('runOpenEditor')
 const addTask = (status: Status = 'todo') => { void openEditor({ type: 'task', status }) }
 const editTask = (task: Task) => openEditor({ type: 'task', status: task.status, task })
 function rememberDialogFocus() {
@@ -480,7 +423,7 @@ const pastePlan = act('runPastePlan')
 function pasteOverview(event: Event) {
   const target = event.target
   if ((target !== document.body && !(target instanceof Element && target.closest('.empty-view'))) ||
-      event.defaultPrevented || !snapshot.value || changing.value || editor.value || openingEditor || settingsOpen.value ||
+      event.defaultPrevented || !snapshot.value || changing.value || editor.value || openingEditor.value || settingsOpen.value ||
       sidebarOverlay.value || openDialog() || isEditingTarget(target) ||
       state.view === 'board' || state.view === 'leaves' || state.project || state.branch || state.task) return
   const text = readTextPaste(event)
@@ -491,8 +434,9 @@ function saveTaskDetails(task: Task, details: TaskDetails) {
 }
 
 const actionHost = {
-  state, graph, scope, visible, detailsOpen, relationsOpen, searchOpen, navOpen, resumed, sidebarDocked, canDockSidebar,
-  error, changing, index, projectIndex, search, board, mind, inspector,
+  state, graph, scope, visible, detailsOpen, searchOpen, navOpen, resumed, sidebarDocked, canDockSidebar,
+  error, changing, index, projectIndex, search, board, mind, inspector, selected, settingsOpen, editor, openingEditor,
+  rememberDialogFocus, loadTaskEditor, loadTaskWrites, writeState,
   isDisposed: () => disposed,
   leaveCanvas, captureViewFocus, canRestoreFocus,
   loadOutlineProjections, hasTerminals: () => Boolean(terminals.value), loadTerminals, reviewOrigin, rememberLeavingView, previousView, switchView, reviewingRelatedTask, navigate, navigateScope,
@@ -545,8 +489,11 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       <nav class="sidebar-scroll">
         <div class="menu-section view-switch" :aria-label="t('视图')">
           <button v-for="(label, view) in mainWorkspaceViews" :key="view" type="button" class="nav-item"
-            :aria-pressed="view === 'board' ? state.view === 'board' : state.view !== 'board'" @click="switchView(view)">
+            :aria-pressed="view === 'board' ? state.view === 'board' : state.view !== 'board' && state.view !== 'leaves'" @click="switchView(view)">
             <Icon :name="view" :size="17" /><span>{{ t(label) }}</span>
+          </button>
+          <button type="button" class="nav-item" :aria-pressed="state.view === 'leaves'" aria-keyshortcuts="L" @click="switchView('leaves')">
+            <Icon name="branch" :size="17" /><span>{{ t('末端任务') }}</span><kbd aria-hidden="true">L</kbd>
           </button>
         </div>
         <div class="nav-group">
@@ -564,20 +511,31 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             <h2>{{ t('项目') }}</h2>
             <button class="icon-button" :aria-label="t('新建项目')" :title="t('新建项目')" :disabled="!snapshot" @click="editProject()"><Icon name="plus" :size="17" /></button>
           </div>
-          <button v-for="p in projects" :key="p.id" class="nav-item project-item" type="button" draggable="true"
-            aria-keyshortcuts="F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown" :title="t('{name} · 拖动排序，右键菜单', { name: p.name })"
-            :aria-current="project?.id === p.id ? 'page' : undefined" @click="navigateScope('all', p.id)"
-            @contextmenu.prevent="openProjectMenu(p, $event)" @keydown.shift.f10.stop.prevent="openProjectMenu(p, $event)" @keydown.f2.stop.prevent="editProject(p)"
-            @keydown.alt.up.exact.prevent="moveProject(p.id, undefined, false)"
-            @keydown.alt.down.exact.prevent="moveProject(p.id, undefined, true)"
-            @dragstart="startProjectDrag($event, p.id)" @dragover="projectDrop($event, p.id)"
-            @dragleave="projectTools?.clearProjectHint($event)" @drop="projectDrop($event, p.id)">
-            <span class="project-glyph" :data-color="p.color"><Icon name="project" :size="13" /></span>
-            <span :title="p.name">{{ p.name }}</span>
-            <small>{{ counts.projects.get(p.id) ?? 0 }}</small>
-          </button>
+          <div v-for="p in projects" :key="p.id" class="project-row">
+            <button class="nav-item project-item" type="button" draggable="true"
+              aria-keyshortcuts="F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown" :title="t('{name} · 拖动排序，右键菜单', { name: p.name })"
+              :aria-current="project?.id === p.id ? 'page' : undefined" @click="navigateScope('all', p.id)"
+              @contextmenu.prevent="openProjectMenu(p, $event)" @keydown.shift.f10.stop.prevent="openProjectMenu(p, $event)" @keydown.f2.stop.prevent="editProject(p)"
+              @keydown.alt.up.exact.prevent="moveProject(p.id, undefined, false)"
+              @keydown.alt.down.exact.prevent="moveProject(p.id, undefined, true)"
+              @dragstart="startProjectDrag($event, p.id)" @dragover="projectDrop($event, p.id)"
+              @dragleave="projectTools?.clearProjectHint($event)" @drop="projectDrop($event, p.id)">
+              <span class="project-glyph" :data-color="p.color"><Icon name="project" :size="13" /></span>
+              <span :title="p.name">{{ p.name }}</span>
+              <small>{{ counts.projects.get(p.id) ?? 0 }}</small>
+            </button>
+            <button type="button" class="icon-button project-row-more" :aria-label="t('项目操作')"
+              :title="t('项目操作')" @click.stop="openProjectMenu(p, $event)"><Icon name="menu" :size="14" /></button>
+          </div>
         </div>
       </nav>
+      <div class="sidebar-footer">
+        <button type="button" class="nav-item" @click="openSettings">
+          <Icon name="settings" :size="16" /><span>{{ t('设置') }}</span>
+        </button>
+        <button v-if="mind" type="button" class="icon-button sidebar-help" :aria-label="t('导图快捷键')" :title="t('导图快捷键') + ' · ?'"
+          @click="run('runOpenHelp')"><Icon name="keys" :size="16" /></button>
+      </div>
       </aside>
     </Transition>
 
@@ -595,7 +553,11 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             :title="t('编辑项目') + ' · ' + project.name" @click="editProject(project)">
             <span>{{ project.name }}</span><Icon name="edit" :size="12" />
           </button>
-          <span v-else-if="scopeLabel" class="document-scope" :title="scopeLabel">{{ scopeLabel }}</span>
+          <span v-else-if="scopeLabel && (state.view !== 'board' || filtering || state.branch)" class="document-scope" :title="scopeLabel">{{ scopeLabel }}</span>
+          <button v-for="[key, label] in activeFilterChips" :key="key" type="button" class="filter-chip"
+            :aria-label="t('清除筛选') + ' ' + label" :title="t('清除筛选')" @click="clearFilterChip(key)">
+            <span>{{ label }}</span><Icon name="close" :size="11" />
+          </button>
           <button v-if="state.view === 'leaves' || state.branch" type="button" class="mind-back"
             @click="state.view === 'leaves' ? toggleTerminalView() : returnToMap()">
             <Icon name="back" :size="14" />{{ t(state.view === 'leaves' ? '返回导图' : '返回全图') }}
@@ -615,17 +577,17 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
               <Icon name="search" :size="16" />
               <input ref="search" :aria-label="t('搜索任务')" type="search" :value="state.query" maxlength="140" :placeholder="t('搜索任务')"
                 @input="queryChanged" @keydown.enter="searchConfirm">
+              <span v-if="state.query" class="search-count">{{ visible.length }}</span>
               <button class="icon-button" type="button" :aria-label="t('关闭搜索')" @click="closeSearch"><Icon name="close" :size="15" /></button>
             </form>
           </Transition>
           <Transition name="task-menu" @before-leave="hideLeavingPanel">
             <WorkspaceOptions v-if="optionsOpen" :filter="state.filter" :priority="state.priority" :owner="state.owner" :tasks="scope"
               :filtered="filtering" :visible-count="visible.length"
-              :can-export="!!snapshot" :overview-open="mind?.overviewOpen" :can-review-terminals="state.view !== 'leaves'"
+              :overview-open="mind?.overviewOpen"
               @filter="(e, f) => run('runScopeFilterChanged', e, f)" @reset="resetFilters"
               @overview="mind?.toggleOverview(); closeOptions()"
-              @zoom="closeOptions(true); nextTick(() => mind?.showZoom(captureViewFocus()))"
-              @help="run('runOpenHelp')" @settings="openSettings" @export="closeOptions(true)" @terminals="toggleTerminalView" />
+              @help="run('runOpenHelp')" @settings="openSettings" />
           </Transition>
         </div>
       </header>
@@ -652,7 +614,11 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             </template>
             <template v-else>
               <h2>{{ t(projects.length ? '这里还没有任务' : '还没有任务') }}</h2>
-              <button ref="emptyAdd" class="button primary" @click="addTask()"><Icon name="plus" :size="16" />{{ t('新建任务') }}</button>
+              <p class="empty-hint">{{ t('新建任务，或直接粘贴缩进清单开始规划') }}</p>
+              <div class="empty-actions">
+                <button ref="emptyAdd" class="button primary" @click="addTask()"><Icon name="plus" :size="16" />{{ t('新建任务') }}</button>
+                <button v-if="!projects.length" type="button" class="button quiet" @click="editProject()">{{ t('新建项目') }}</button>
+              </div>
             </template>
           </div>
           <MindMap v-if="state.view !== 'board' && (!emptyView || canvas && (projectionPending || searchHasFocus()))" ref="canvas" :hidden="emptyView"
@@ -665,25 +631,23 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             :toolbar="workspaceOverlay" :tools="workspaceActions" :inspecting="Boolean(showInspector)"
             :create="saveNewTasks" :paste-plan="pastePlan" :write-task="writeTask" :write-topic-groups="writeTopicGroups"
             :capture-view-focus="captureViewFocus" :refresh
-            @select="pickMindTask" @branch="focusMindBranch" @return-to-map="returnToMap" @details="inspectMindTask"
+            @select="pickMindTask" @branch="focusMindBranch" @return-to-map="returnToMap" @details="inspectMindTask" @toggle-details="toggleMindDetails"
             @toggle-terminals="toggleTerminalView" @review-branch="id => switchView('leaves', id)" @locate-in-diagram="id => run('runLocateInDiagram', id)"
-            @dependencies="inspectMindTask($event, true)"
             @status="changeStatus" @marks="changeMarks" @create-task="addTask()" @clear-filters="clearMindFilters"
             @card-width="cardWidth => updatePreferences({ cardWidth })"
-            @card-height="cardHeight => updatePreferences({ cardHeight })"
             @attach-images="(id, files) => run('runAttachDroppedImages', id, files)"
             @edit-project="id => editProject(projectIndex.get(id))" />
-          <TaskBoard v-else-if="!emptyView" ref="board" :key="project?.id ?? 0" :tasks="visible" :projects="projectIndex" :project-id="project?.id" :index :selected="state.task" :busy="changing"
-            :card-font-size="preferences.cardFontSize"
+          <TaskBoard v-else-if="!emptyView" ref="board" :key="project?.id ?? 0" :tasks="visible" :all-tasks="allTasks" :projects="projectIndex" :project-id="project?.id" :index :selected="state.task" :busy="changing"
+            :card-font-size="preferences.cardFontSize" :write-task :refresh
             @select="selectTask" @move="changeStatus" @add="addTask" />
           <Transition name="overlay-fade" @before-leave="hideLeavingPanel">
             <button v-if="showInspector" class="inspector-scrim" :aria-label="t('收起详情')" @click="closeInspector"></button>
           </Transition>
           <Transition name="inspector-panel" @before-leave="hideLeavingPanel">
             <TaskInspector v-if="showInspector" ref="inspector" :anchor="showInspector" :projects="projectIndex" :index="index" :busy="changing" :apply="acceptImages" :images-revision="imagesRevision"
-              :relations-only="state.view !== 'board' && relationsOpen" :locate-in-map="state.view === 'board' || state.view === 'leaves'"
-              :save-details="saveTaskDetails"
-              @close="closeInspector" @locate="id => run('runLocateInDiagram', id)" @details="relationsOpen = false"
+              :locate-in-map="state.view === 'board' || state.view === 'leaves'"
+              :save-details="saveTaskDetails" :all-tasks="allTasks" :write-task :refresh
+              @close="closeInspector" @locate="id => run('runLocateInDiagram', id)"
               @edit="editTask" @status="changeStatus" @marks="changeMarks" @ready="focusMindInspector" />
           </Transition>
         </div>
@@ -697,7 +661,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       :draft-slot="editor.draft" :default-status="editor.status" :projects :tasks="allTasks"
       :create="saveNewTasks" :update="saveTaskDetails" :refresh
       :remove-task="(task, descendants) => writeTask(task, { kind: 'delete', descendants })"
-      @close="closeEditor" @saved="(c, f) => run('runSavedTask', c, f, undoHistory?.get('undo'))" />
+      @close="closeEditor" @saved="(c, f) => run('runSavedTask', c, f, writeState.undoHistory?.get('undo'))" />
     <ProjectEditor v-else-if="editor?.type === 'project'" :project="editor.project" :start-deleting="editor.remove"
       :task-count="counts.projects.get(editor.project?.id ?? 0) ?? 0" :refresh :adopt-snapshot="adoptSnapshot"
       @saved="(c, f, u) => run('runSavedProject', c, f, u)" @close="closeEditor" />

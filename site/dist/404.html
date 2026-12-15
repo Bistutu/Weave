@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#324e78">
+  <title>404 · Weave</title>
+  <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
+  <script>
+    (() => {
+      try {
+        const theme = localStorage.getItem('weave.site.theme')
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+        const savedLang = localStorage.getItem('weave.site.lang')
+        if (savedLang === 'en') {
+          document.documentElement.dataset.lang = 'en'
+          document.documentElement.lang = 'en'
+        } else {
+          document.documentElement.dataset.lang = 'zh'
+        }
+      } catch {}
+    })()
+  </script>
+  <link rel="stylesheet" href="assets/ui-tokens.css">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body class="docs-page">
+  <header class="top">
+    <div class="measure top-inner">
+      <a class="wordmark" href="./index.html" aria-label="Weave 首页">
+        <img width="30" height="30" src="assets/brand.svg" alt="">
+        <strong>Weave</strong>
+      </a>
+      <nav aria-label="网站导航">
+        <a href="./index.html" data-404-home>首页</a>
+        <a href="./docs.html" data-404-docs>文档</a>
+        <a href="https://github.com/Bistutu/Weave/releases" target="_blank" rel="noopener">Releases</a>
+      </nav>
+    </div>
+  </header>
+  <main class="measure not-found">
+    <span class="not-found-code">404</span>
+    <h1 data-404-title>未找到该页面</h1>
+    <p data-404-desc>你访问的路径可能已移动或不存在。可以从首页开始，或直接查阅在线使用文档。</p>
+    <div class="hero-actions">
+      <a class="primary" href="./index.html" data-404-back>返回官网首页</a>
+      <a class="secondary" href="./docs.html" data-404-read>浏览在线文档</a>
+    </div>
+  </main>
+  <script>
+    if (document.documentElement.dataset.lang === 'en') {
+      document.title = '404 · Weave'
+      const set = (sel, txt) => { const el = document.querySelector(sel); if (el) el.textContent = txt }
+      set('[data-404-home]', 'Home')
+      set('[data-404-docs]', 'Docs')
+      set('[data-404-title]', 'Page not found')
+      set('[data-404-desc]', 'The page you requested may have moved or does not exist. Head back to the Weave homepage or open the documentation.')
+      set('[data-404-back]', 'Back to Home')
+      set('[data-404-read]', 'Open Docs')
+    }
+  </script>
+</body>
+</html>

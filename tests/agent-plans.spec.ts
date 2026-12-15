@@ -359,10 +359,11 @@ test('refreshes history after a concurrent Agent edit and recovers the branch', 
     const edited = await agent.call<Change>('parallel_update_task', {
       id: root.id, version: root.version, requestId: randomUUID(), title: '整理所有书架', notes: 'Agent 加的备注',
     })
-    await expect(card(root.id)).toHaveAttribute('title', '整理所有书架')
+    await expect(card(root.id)).toHaveAttribute('aria-label', '整理所有书架')
     await card(root.id).click()
     await inspectSelected(page)
-    await page.getByRole('button', { name: '版本历史', exact: true }).click()
+    await page.getByRole('button', { name: '更多任务操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '版本历史', exact: true }).click()
     const versions = page.getByRole('dialog', { name: '版本历史' })
     await versions.getByRole('button', { name: /版本 1 · Agent 修改前/ }).click()
     await expect(versions.getByRole('heading', { name: root.title })).toBeVisible()
@@ -370,7 +371,7 @@ test('refreshes history after a concurrent Agent edit and recovers the branch', 
     await agent.call<Change>('parallel_update_task', {
       id: root.id, version: edited.tasks![0].version, requestId: randomUUID(), title: '整理书架和书桌', notes: 'Agent 的追加备注',
     })
-    await expect(card(root.id)).toHaveAttribute('title', '整理书架和书桌')
+    await expect(card(root.id)).toHaveAttribute('aria-label', '整理书架和书桌')
     diagnostics.expected(app + '/api/tasks/' + root.id + '/versions/1/restore', 409)
     await versions.getByRole('button', { name: '恢复此版本' }).click()
     await expect(versions.getByRole('alert')).toHaveText('任务已更新，历史版本已刷新。请重新选择要恢复的版本。')
@@ -383,7 +384,7 @@ test('refreshes history after a concurrent Agent edit and recovers the branch', 
     await versions.getByRole('button', { name: /版本 3 · 恢复前/ }).click()
     await expect(versions.getByText('Agent 的追加备注')).toBeVisible()
     await versions.getByRole('button', { name: '完成', exact: true }).click()
-    await expect(card(root.id)).toHaveAttribute('title', root.title)
+    await expect(card(root.id)).toHaveAttribute('aria-label', root.title)
     await page.getByRole('button', { name: '编辑任务', exact: true }).click()
     const editor = page.getByRole('dialog', { name: '编辑任务' })
     await editor.getByRole('button', { name: '删除任务', exact: true }).click()
@@ -446,9 +447,10 @@ test('recovers historical content when an Agent plan has lost its former parent'
 
   await gotoPage(page, app + '/?view=mind&project=' + task.projectId + '&task=' + task.id)
   const card = page.locator('[data-task="' + task.id + '"]')
-  await expect(card).toHaveAttribute('title', '整理整套房子')
+  await expect(card).toHaveAttribute('aria-label', '整理整套房子')
   await inspectSelected(page)
-  await page.getByRole('button', { name: '版本历史', exact: true }).click()
+  await page.getByRole('button', { name: '更多任务操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '版本历史', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '版本历史' })
   await dialog.getByRole('button', { name: /版本 1 · Agent 修改前/ }).click()
   await expect(dialog.getByText('记录书架尺寸')).toBeVisible()
@@ -465,7 +467,7 @@ test('recovers historical content when an Agent plan has lost its former parent'
   await dialog.getByRole('button', { name: /版本 2 · 恢复前/ }).click()
   await expect(dialog.getByText('列出全部家具')).toBeVisible()
   await dialog.getByRole('button', { name: '完成', exact: true }).click()
-  await expect(card).toHaveAttribute('title', task.title)
+  await expect(card).toHaveAttribute('aria-label', task.title)
   expect(await requestJSON<Task>(request, app, taskPath)).toMatchObject({
     parentId: current.id, version: 3, title: task.title, notes: task.notes,
   })
@@ -541,7 +543,7 @@ test('applies Agent plans and updates without reloading the workspace and recove
     await page.keyboard.press('F2')
     await page.getByRole('textbox', { name: '主题标题' }).fill('入住后检查')
     await page.keyboard.press('Enter')
-    await expect(card(check.id)).toHaveAttribute('title', '入住后检查')
+    await expect(card(check.id)).toHaveAttribute('aria-label', '入住后检查')
     const saved = await agent.call<Task>('parallel_get_task', { id: check.id })
     expect(saved).toMatchObject({ projectId: move, parentId: branch.id, dependsOn: [pack.id], title: '入住后检查' })
     if (process.env.PARALLEL_EVIDENCE) {

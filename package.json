@@ -1,9 +1,7 @@
 {
   "name": "parallel-workspace",
-  "version": "0.7.9",
-  "macosBuildVersion": "39",
-  "license": "MIT",
-  "repository": "https://github.com/Bistutu/weave",
+  "version": "0.8.0",
+  "macosBuildVersion": "40",
   "private": true,
   "type": "module",
   "engines": { "node": "^22.12.0 || >=24.0.0" },
@@ -15,7 +13,9 @@
     "test:e2e": "playwright test",
     "test:experience": "playwright test experience.spec.ts canvas.spec.ts settings-motion.spec.ts task-actions.spec.ts task-images.spec.ts mind.spec.ts terminal-tasks.spec.ts creation-undo.spec.ts workspace-authoring.spec.ts",
     "test:visual": "playwright test visual.spec.ts mind-visual.spec.ts",
-    "test:perf": "playwright test performance.spec.ts mind-performance.spec.ts"
+    "test:perf": "playwright test performance.spec.ts mind-performance.spec.ts",
+    "site:check": "node tools/check-site.mjs",
+    "site:preview": "node tools/check-site.mjs --serve"
   },
   "dependencies": { "vue": "3.5.45" },
   "devDependencies": {

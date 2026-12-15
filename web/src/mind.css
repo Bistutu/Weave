@@ -121,6 +121,29 @@
 .document-project span { overflow: hidden; text-overflow: ellipsis; }
 .document-project svg { flex: none; color: var(--ui-muted); }
 .mind-back { min-height: 30px; color: var(--ui-muted); font-size: 12px; }
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-selection);
+  color: var(--ui-brand);
+  font-size: 11.5px;
+  font-weight: 580;
+  white-space: nowrap;
+  transition: background-color .14s ease;
+}
+.filter-chip:hover { background: var(--ui-brand-wash-hover); }
+.search-count {
+  flex: none;
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .workspace-overlay .document-search {
   width: min(270px, calc(100vw - 24px));
   min-width: 0;
@@ -298,46 +321,11 @@
 [data-theme="dark"] .mind-node:not(.group) {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, #ffffff 7%, transparent);
 }
-@property --flow-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
 .flow-sheen {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  overflow: hidden;
   pointer-events: none;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-brand) 22%, transparent);
-}
-.flow-sheen::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  padding: 1.8px;
-  border-radius: inherit;
-  background: conic-gradient(
-    from var(--flow-angle),
-    transparent 0deg,
-    color-mix(in srgb, var(--ui-ink-hierarchy-active) 58%, transparent) 38deg,
-    var(--ui-ink-hierarchy-active) 72deg,
-    color-mix(in srgb, var(--ui-ink-hierarchy-active) 36%, transparent) 108deg,
-    transparent 150deg,
-    transparent 180deg,
-    color-mix(in srgb, var(--ui-ink-hierarchy-active) 52%, transparent) 218deg,
-    var(--ui-ink-hierarchy-active) 252deg,
-    color-mix(in srgb, var(--ui-ink-hierarchy-active) 30%, transparent) 288deg,
-    transparent 330deg
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: node-flow-border 2.8s linear var(--flow-delay, 0ms) infinite;
-}
-[data-motion="quiet"] .flow-sheen::before { animation-duration: 4s; opacity: .68; }
-@keyframes node-flow-border {
-  to { --flow-angle: 360deg; }
 }
 .mind-node[data-task] { cursor: grab; }
 .mind-node[data-task]:active, .mind-node.being-dragged { cursor: grabbing; }
@@ -384,7 +372,7 @@
 }
 @keyframes firework-pop {
   0% { opacity: 0; transform: translate(0, 0) scale(.35); }
-  22% { opacity: .9; }
+  22% { opacity: .68; }
   100% { opacity: 0; transform: translate(var(--dx, 0), var(--dy, 18px)) scale(.85); }
 }
 .app-shell[data-motion="reduced"] .completion-sparks { visibility: hidden; }
@@ -424,11 +412,11 @@
 .mind-node.context { color: var(--ui-card-context-ink); background: var(--ui-card-context); }
 .mind-node.current {
   background: var(--ui-selection);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-brand) 48%, transparent), 0 3px 12px color-mix(in srgb, var(--ui-brand) 10%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-brand) 38%, transparent), 0 2px 8px color-mix(in srgb, var(--ui-brand) 7%, transparent);
 }
 .mind-node.current[data-state="done"] {
   background: var(--ui-done-selected);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-done) 48%, transparent), 0 3px 12px color-mix(in srgb, var(--ui-done) 10%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-done) 38%, transparent), 0 2px 8px color-mix(in srgb, var(--ui-done) 7%, transparent);
 }
 .mind-scroll [data-in-flow]:not(.current) { box-shadow: inset 0 0 0 1px var(--ui-in-flow); }
 .app-shell .mind-node:focus-visible { outline: 1.5px solid var(--ui-focus); outline-offset: -1px; }
@@ -570,7 +558,7 @@
   font-weight: 600;
   opacity: 0;
 }
-.mind-markers:hover .marker-add, .marker-add:focus-visible { opacity: 1; }
+.mind-mark:hover .marker-add, .mind-markers:hover .marker-add, .marker-add:focus-visible { opacity: 1; }
 .mind-label {
   display: block;
   flex: none;
@@ -649,7 +637,7 @@
 .mind-first-task { display: inline-flex; align-items: center; flex: none; gap: 4px; padding: 4px 7px; border-radius: var(--ui-radius-sm); white-space: nowrap; }
 .mind-first-task:hover:not(:disabled) { background: var(--ui-hover); text-decoration: none; }
 .lane-rule { flex: 1; align-self: center; height: 1px; margin-left: 3px; background: var(--ui-rule); }
-.mind-fold, .topic-more, .mind-resize, .mind-resize-y {
+.mind-fold, .mind-mark > .topic-more, .mind-resize {
   position: absolute;
   display: grid;
   place-content: center;
@@ -724,8 +712,8 @@
   margin: 0;
   opacity: .85;
 }
-@media (hover: none) { .mind-inspect { display: none; } }
-.mind-lane .mind-fold, .mind-lane .topic-more { position: static; flex: none; transform: none; }
+.mind-meta-end .topic-more { position: static; width: 20px; height: 20px; }
+.mind-lane .mind-fold, .mind-lane > .topic-more { position: static; flex: none; transform: none; }
 .completed-collect {
   position: absolute;
   z-index: 2;
@@ -743,7 +731,7 @@
   transition: background-color var(--status-time) ease;
 }
 .completed-collect:hover { background: var(--ui-done-collect-hover); }
-.topic-more { display: none; top: calc(50% - 13px); right: 100%; width: 24px; height: 26px; }
+.mind-mark > .topic-more { display: none; top: calc(50% - 13px); right: 100%; width: 24px; height: 26px; }
 .mind-resize {
   inset: auto -4px 6px auto;
   width: 14px;
@@ -753,28 +741,21 @@
   opacity: 0;
 }
 .mind-resize::after { content: ''; width: 1.5px; height: 10px; background: currentColor; border-radius: 1px; }
-.mind-resize-y {
-  inset: calc(100% - 3px) 32px auto 32px;
-  height: 8px;
-  cursor: ns-resize;
-  touch-action: none;
-  opacity: 0;
-}
-.mind-resize-y::after { content: ''; width: 14px; height: 1.5px; background: currentColor; border-radius: 1px; }
-.mind-mark:hover .mind-resize, .mind-resize:focus-visible,
-.mind-mark:hover .mind-resize-y, .mind-resize-y:focus-visible { opacity: .28; }
-.mind-resize:hover, .mind-resize-y:hover { opacity: .88; }
-.mind-mark:has(.being-dragged) :is(.mind-resize, .mind-resize-y, .mind-inspect, .topic-more),
-.mind-scroll[data-drag-preview] :is(.mind-resize, .mind-resize-y, .mind-inspect) { opacity: 0; pointer-events: none; }
-.mind-width-preview, .mind-height-preview {
+.mind-mark:hover .mind-resize, .mind-resize:focus-visible { opacity: .28; }
+.mind-resize:hover { opacity: .88; }
+.mind-mark:has(.being-dragged) :is(.mind-resize, .mind-inspect, .topic-more),
+.mind-scroll[data-drag-preview] :is(.mind-resize, .mind-inspect) { opacity: 0; pointer-events: none; }
+.mind-width-preview {
   position: absolute;
+  inset-block: 0;
+  width: 1px;
   background: var(--ui-focus);
   pointer-events: none;
 }
-.mind-width-preview { inset-block: 0; width: 1px; }
-.mind-height-preview { inset-inline: 0; height: 1px; }
-.mind-width-preview > span, .mind-height-preview > span {
+.mind-width-preview > span {
   position: absolute;
+  bottom: calc(100% + 5px);
+  transform: translateX(-50%);
   padding: 2px 6px;
   border-radius: var(--ui-radius-xs);
   background: var(--ui-selection);
@@ -783,8 +764,6 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.mind-width-preview > span { bottom: calc(100% + 5px); transform: translateX(-50%); }
-.mind-height-preview > span { left: 50%; top: 5px; transform: translateX(-50%); }
 
 .mind-error {
   position: absolute;
@@ -839,17 +818,17 @@
   .mind-inline textarea { font-size: 16px; }
 }
 @media (hover: none) {
-  .topic-more { display: grid; }
+  .mind-mark > .topic-more { display: grid; }
   .mind-fold { min-width: 33px; height: 34px; }
   .mind-node.current ~ .mind-resize { opacity: .55; }
 }
 @media (orientation: landscape) and (max-height: 500px) {
   .app-shell .inspector { inset: 8px 8px 8px auto; width: min(310px, 52vw); max-height: none; --inspector-offset: translateX(22px); }
 }
-.app-shell[data-motion="reduced"] :is(.mind-node, .mind-inline, .mind-menu-list, .mind-fold, .mind-resize, .mind-resize-y,
+.app-shell[data-motion="reduced"] :is(.mind-node, .mind-inline, .mind-menu-list, .mind-fold, .mind-resize,
   .mind-fold-mark, .mind-fold-mark svg, .completed-collect, .move-targets button,
   .topic-more, .inspector, .sidebar, .nav-scrim, .card-status-enter-active, .card-status-leave-active,
-  .flow-sheen::before, .firework-spark),
+  .firework-spark),
 .app-shell[data-motion="reduced"] .mind-stage::before {
   animation: none;
   transition: none;

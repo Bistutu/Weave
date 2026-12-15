@@ -16,7 +16,7 @@ function schedule() {
   const feedback = props.feedback
   const element = toast.value
   if (!feedback || !element || (feedback.step && element.matches(':hover, :focus-within'))) return
-  timer = setTimeout(() => emit('dismiss'), feedback.step ? 2300 : 2800)
+  timer = setTimeout(() => emit('dismiss'), feedback.step ? 5000 : 2800)
 }
 
 // Focus and pointer can leave independently. Check both after the event is finished.

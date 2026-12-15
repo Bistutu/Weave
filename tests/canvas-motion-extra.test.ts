@@ -130,18 +130,25 @@ test('paints leaving links, trace pulses, completion sparks, and aligns distant 
   assert.deepEqual(running.from.get('t2'), { x: t2.x - 22, y: t2.y + 8 })
   assert.equal(running.entries.get('t2'), 0.18)
 
-  // paintFlowStream renders subtle flowing dual-pass dashes in light and dark themes.
+  // paintFlowStream renders a finite, whisper-soft one-shot directional breath and stops at duration.
   const flowOps: string[] = []
   const flowCtx = {
-    globalAlpha: 1, strokeStyle: '', lineWidth: 0, lineCap: '', lineDashOffset: 0,
+    globalAlpha: 1, strokeStyle: '', lineWidth: 0,
     save() { flowOps.push('save') }, restore() { flowOps.push('restore') },
     setLineDash(dash: number[]) { flowOps.push('dash:' + dash.join(',')) },
-    stroke() { flowOps.push('stroke:' + this.strokeStyle) },
+    stroke() { flowOps.push('stroke:' + this.lineWidth) },
+    createLinearGradient() {
+      return { addColorStop(offset: number, color: string) { flowOps.push(`stop:${offset}:${color}`) } }
+    },
   } as unknown as CanvasRenderingContext2D
-  paintFlowStream(flowCtx, paths, 420, false)
-  paintFlowStream(flowCtx, paths, 840, true)
-  assert.ok(flowOps.some(op => op.includes('rgba(82, 110, 195')))
-  assert.ok(flowOps.some(op => op.includes('rgba(182, 212, 255')))
+  assert.equal(paintFlowStream(flowCtx, paths, cards, new Set(['t1', 't2']), n => n, view, 460), false)
+  assert.equal(paintFlowStream(flowCtx, paths, cards, new Set(['t1', 't2']), n => n, view, -4, '#dce7f7'), true)
+  assert.equal(paintFlowStream(flowCtx, paths, cards, new Set(['t1', 't2']), n => n, view, 180, '#cfe0fa'), true)
+  assert.equal(paintFlowStream(flowCtx, paths, cards, new Set(['t1', 't2']), n => n, view, 220, 'rgb(180 200 230 / 0.2)'), true)
+  assert.ok(flowOps.includes('stroke:1.45'))
+  assert.ok(flowOps.some(op => op.startsWith('stop:0.5:#cfe0fa') && op !== 'stop:0.5:#cfe0fa00'))
+  assert.ok(flowOps.includes('stop:0.5:rgb(180 200 230 / 0.2)'))
+  assert.ok(flowOps.includes('dash:4,4'))
 
   // celebrateCompletion populates distinct mini firework sparks when DOM creates distinct elements.
   const children: { className: string; vars: Map<string, string> }[] = []

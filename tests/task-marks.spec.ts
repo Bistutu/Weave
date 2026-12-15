@@ -45,10 +45,14 @@ test('priority levels and Feishu-style emoji markers across map, inspector, boar
   await page.keyboard.press('Escape')
   await expect(popover).toHaveCount(0)
 
-  // 3. Click emoji chip directly on card to toggle it off (Feishu-style)
+  // 3. Click emoji chip directly on card safely opens mark popover to toggle off without accidental deletion
   await card1.locator('.marker-chip', { hasText: '👍' }).click()
+  await expect(popover).toBeVisible()
+  await expect(card1.locator('.marker-chip', { hasText: '👍' })).toBeVisible()
+  await popover.getByRole('button', { name: '👍' }).click()
   await expect(card1.locator('.marker-chip', { hasText: '👍' })).toHaveCount(0)
   await expect(card1.locator('.marker-chip', { hasText: '🔥' })).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // 4. Reload persists both priority and markers
   await page.reload()
@@ -92,7 +96,6 @@ test('priority levels and Feishu-style emoji markers across map, inspector, boar
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建任务' })
   await dialog.getByLabel('任务标题（每行一项）').fill('复盘上线数据')
-  await dialog.getByRole('button', { name: '添加内容' }).click()
   await dialog.getByRole('button', { name: '等级与表情' }).click()
   await dialog.getByLabel('重要等级').selectOption('medium')
   await dialog.locator('.editor-marker-btn', { hasText: '🎯' }).click()

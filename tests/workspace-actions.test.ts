@@ -6,22 +6,23 @@ import { indexTasks } from '../web/src/model.ts'
 import type { Change, Project, Task, ViewState } from '../web/src/model.ts'
 import { withImagePreview } from '../web/src/taskAttachments.ts'
 import { layoutOutline, outline } from '../web/src/outline.ts'
-import { runTopicMove } from '../web/src/topicMove.ts'
+import { runArrange, runTopicMove } from '../web/src/topicMove.ts'
 import type { TopicMoveHost } from '../web/src/topicMove.ts'
 import { runBeginResize, runCopyBranch } from '../web/src/mindActions.ts'
+import { runChangeStatus } from '../web/src/taskWrites.ts'
 import { runFoldCompleted, runMindToggle, runShowCompleted } from '../web/src/foldViewport.ts'
 import type { MindFoldHost } from '../web/src/foldViewport.ts'
 import { handleProjectDrop } from '../web/src/projectOrder.ts'
 import { runResumeInline } from '../web/src/inlineDraftRecord.ts'
 import {
-  runAcceptImages, runAttachDroppedImages, runChangeMarks, runCheckPeerFilter, runCloseInspector,
-  runFinishStatusChange, runFocusTaskResult, runLazyImageDrop, runLocateInDiagram, runNavigateScope,
-  runOpenHelp, runPastePlan, runReplayTaskChange,
+  runAccept, runAcceptImages, runAttachDroppedImages, runChangeMarks, runChangeTaskStatus, runCheckPeerFilter,
+  runCloseInspector, runFinishStatusChange, runFocusTaskResult, runLazyImageDrop, runLocateInDiagram, runNavigateScope,
+  runOpenEditor, runOpenHelp, runOpenSettings, runPastePlan, runReplayTaskChange,
   runResetFilters, runRestore, runReturnToMap,
   runSavedProject, runSavedTask, runScopeFilterChanged, runSearchConfirm, runSelectHiddenTask,
-  runShowSearch, runSwitchView, runTaskRemoved, runToggleNavigation, runToggleOptions,
+  runShowSearch, runSwitchView, runTaskRemoved, runTaskWrite, runToggleNavigation, runToggleOptions,
 } from '../web/src/workspaceActions.ts'
-import type { AppActionHost } from '../web/src/workspaceActions.ts'
+import type { AppActionHost, EditorState } from '../web/src/workspaceActions.ts'
 
 function createHost(overrides: Partial<AppActionHost> = {}) {
   const project: Project = { id: 1, name: '测试项目', color: 'blue', version: 1 }
@@ -39,7 +40,6 @@ function createHost(overrides: Partial<AppActionHost> = {}) {
     scope: computed(() => tasks.value),
     visible: computed(() => tasks.value),
     detailsOpen: ref(false),
-    relationsOpen: ref(false),
     searchOpen: ref(false),
     navOpen: ref(false),
     resumed: ref(false),
@@ -408,4 +408,215 @@ test('covers extracted workspace, project, resize, and marks actions', async () 
   await runResumeInline('s', () => true, async () => { throw new Error('fail') }, async () => undefined,
     () => outline([], []), e => { resumedErr = e }, () => {})
   assert.equal(resumedErr, '暂时无法恢复主题草稿，请重试。')
+
+  // Cover remaining branches for 100% TS line coverage:
+  // 1. runCopyBranch success path (mindActions.ts:16)
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  let copiedText = ''
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { clipboard: { writeText: async (text: string) => { copiedText = text } } },
+  })
+  try {
+    let copyNotice = ''
+    await runCopyBranch(outline([{ id: 1, name: 'P', color: 'blue', version: 1 }], [ctx.task1]), [ctx.task1], 'markdown', t => { copyNotice = t }, () => {})
+    assert.equal(copyNotice, '已复制分支')
+    assert.ok(copiedText.includes('任务一'))
+  } finally {
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav); else Reflect.deleteProperty(globalThis, 'navigator')
+  }
+
+  // 2. runChangeStatus success & 409 error path (taskWrites.ts:14-26)
+  const prevLoc2 = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  const prevDoc2 = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '?view=mind' } })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  try {
+    let afterRoute = '', statusRefreshed = 0, statusErr = ''
+    await runChangeStatus(async () => ({ revision: 2 }), async route => { afterRoute = route }, async () => { statusRefreshed++ }, e => { statusErr = e })
+    assert.equal(afterRoute, '?view=mind')
+    await runChangeStatus(async () => { throw new ApiError(409, '版本冲突') }, async () => {}, async () => { statusRefreshed++ }, e => { statusErr = e })
+    assert.equal(statusRefreshed, 1)
+    assert.equal(statusErr, '版本冲突')
+  } finally {
+    if (prevLoc2) Object.defineProperty(globalThis, 'location', prevLoc2); else Reflect.deleteProperty(globalThis, 'location')
+    if (prevDoc2) Object.defineProperty(globalThis, 'document', prevDoc2); else Reflect.deleteProperty(globalThis, 'document')
+  }
+
+  // 3. runMindToggle catch path (foldViewport.ts:38-40) & runArrange (topicMove.ts:65-68)
+  const p1: Project = { id: 1, name: 'P', color: 'blue', version: 1 }
+  const a1: Task = { id: 1, projectId: 1, parentId: 0, position: 100, title: 'A', status: 'todo', owner: '', version: 1, dependsOn: [] }
+  const a2: Task = { id: 2, projectId: 1, parentId: 0, position: 200, title: 'B', status: 'todo', owner: '', version: 1, dependsOn: [] }
+  const g2 = outline([p1], [a1, a2])
+  const s2 = layoutOutline(g2, new Set())
+  const foldErrHost: MindFoldHost & TopicMoveHost = {
+    diagramKey: computed(() => 'mind:workspace'), scene: computed(() => s2), base: computed(() => g2),
+    active: ref('t2'), solo: computed(() => false), display: computed(() => g2),
+    viewport: ref({} as HTMLElement), reviewing: computed(() => false), inline: shallowRef(undefined),
+    busy: ref(false), error: ref(''), chooser: shallowRef(undefined), selectedKeys: shallowRef(undefined),
+    revealedColumns: shallowRef(new Set()),
+    props: {
+      folds: {
+        branches: ref(undefined), columns: ref(undefined), restoring: undefined,
+        loadBranches: async () => { throw new ApiError(500, 'fold load failed') }, loadColumns: async () => undefined,
+        setBranch: () => {}, setColumn: () => {},
+      } as unknown as MindFoldHost['props']['folds'],
+      captureViewFocus: () => () => true,
+      writeTask: async () => ({ revision: 2, tasks: [a2] }),
+      writeTopicGroups: async () => ({ revision: 2, tasks: [a2] }),
+      refresh: async () => {},
+    },
+    camera: { prepareFold: async () => {}, holdPosition: () => {}, reveal: async () => {}, playLinks: () => {} },
+    groupForTask: () => undefined, choose: () => {}, closeMenu: () => {}, focusTopic: () => true,
+    clearFilters: () => {}, clearBranch: () => {}, selectTask: () => {},
+  }
+  await runMindToggle(foldErrHost, 't1')
+  assert.equal(foldErrHost.error.value, 'fold load failed')
+  foldErrHost.error.value = ''
+  await runArrange(foldErrHost, 't2', 'up')
+  assert.equal(foldErrHost.error.value, '')
+
+  // 4. replayTaskChange with kind: 'marks' (taskHistoryReplay.ts:146-148)
+  const prevDoc3 = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const prevLoc3 = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '?view=mind' } })
+  try {
+    const marksHost = createHost()
+    let replayedMarks = false
+    marksHost.host.commitTask = async req => {
+      await req({ mutateTask: async () => { replayedMarks = true; return { revision: 3, tasks: [{ ...marksHost.task1, version: 2, priority: 'high' }] } } } as never)
+      return { revision: 3, tasks: [{ ...marksHost.task1, version: 2, priority: 'high' }] }
+    }
+    const marksStep = {
+      command: 'undo' as const, label: '撤销', revision: 2,
+      id: 1, version: 1, kind: 'marks' as const, value: { priority: 'high' as const },
+    }
+    await runReplayTaskChange(marksHost.host, {
+      get: () => marksStep, matches: () => true, complete: () => {}, cut: () => {}, isCreationUndo: () => false,
+    } as never, 'undo', {})
+    assert.equal(replayedMarks, true)
+  } finally {
+    if (prevDoc3) Object.defineProperty(globalThis, 'document', prevDoc3); else Reflect.deleteProperty(globalThis, 'document')
+    if (prevLoc3) Object.defineProperty(globalThis, 'location', prevLoc3); else Reflect.deleteProperty(globalThis, 'location')
+  }
+})
+
+test('runOpenSettings, runOpenEditor, runChangeTaskStatus, runAccept, and runTaskWrite cover async app flows', async () => {
+  const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const prevLoc = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '?view=mind' } })
+  try {
+    const settingsOpen = ref(false)
+    const editor = shallowRef<EditorState | undefined>()
+    const openingEditor = { value: false }
+    const pendingTaskWrite = shallowRef<Promise<void> | undefined>()
+    let remembered = 0, broadcasts = 0, cuts = 0, finished = 0, celebrated = 0
+    const { host, task1, tasks, notices } = createHost({
+      settingsOpen, editor, openingEditor,
+      selected: computed(() => task1),
+      changing: computed(() => pendingTaskWrite.value !== undefined),
+      rememberDialogFocus: () => { remembered++ },
+      cutHistory: () => { cuts++ },
+      finishStatusChange: async () => { finished++ },
+      loadTaskWrites: () => import('../web/src/taskWrites.ts'),
+      mind: computed(() => ({
+        beforeLeave: () => true, focusNextResult: () => {}, focusCanvas: () => {},
+        focusTopic: () => true, firstResult: () => 1, openHelp: () => {},
+        activeProjectId: () => 1, finishedTopic: () => { celebrated++ },
+      })),
+      writeState: {
+        historyCutBeforeLoad: -1,
+        pendingTaskWrite,
+        applyWorkspaceChange: async () => ({ revision: 2 }),
+        broadcast: () => { broadcasts++ },
+      },
+    })
+
+    // 1. runOpenSettings: normal open, guard when already open, and native host branch
+    await runOpenSettings(host)
+    assert.equal(settingsOpen.value, true)
+    assert.equal(remembered, 1)
+    await runOpenSettings(host) // guarded by settingsOpen
+    settingsOpen.value = false
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { webkit: {} } })
+    await runOpenSettings(host)
+    assert.equal(settingsOpen.value, true)
+    settingsOpen.value = false
+    host.captureViewFocus = () => () => false
+    await runOpenSettings(host)
+    assert.equal(settingsOpen.value, false)
+    host.captureViewFocus = () => () => true
+
+    // 2. runOpenEditor: project request, task request, disposed/error guards
+    await runOpenEditor(host, { type: 'project' })
+    assert.equal(editor.value?.type, 'project')
+    await runOpenEditor(host, { type: 'project' }) // guarded by editor.value
+    editor.value = undefined
+    let released = 0
+    host.loadTaskEditor = async () => ({
+      openTaskForm: async () => ({ draft: { release: () => { released++ } } as never }),
+    })
+    await runOpenEditor(host, { type: 'task', status: 'todo' })
+    assert.equal(editor.value?.type, 'task')
+    editor.value = undefined
+    host.loadTaskEditor = async () => ({
+      openTaskForm: async () => { settingsOpen.value = true; return { draft: { release: () => { released++ } } as never } },
+    })
+    await runOpenEditor(host, { type: 'task', status: 'todo', projectId: 1 })
+    assert.equal(released, 1)
+    assert.equal(editor.value, undefined)
+    settingsOpen.value = false
+    host.loadTaskEditor = async () => { throw new ApiError(500, 'editor failed') }
+    await runOpenEditor(host, { type: 'task', status: 'todo' })
+    assert.equal(host.error.value, 'editor failed')
+    host.error.value = ''
+    host.leaveCanvas = async () => false
+    await runOpenEditor(host, { type: 'project' })
+    assert.equal(editor.value, undefined)
+    host.leaveCanvas = async () => true
+    host.loadTaskEditor = async () => { settingsOpen.value = true; return { openTaskForm: async () => ({ draft: { release: () => {} } as never }) } }
+    await runOpenEditor(host, { type: 'task', status: 'todo' })
+    settingsOpen.value = false
+
+    // 3. runChangeTaskStatus: skip same status, normal done status + hidden task advance
+    await runChangeTaskStatus(host, task1, 'todo')
+    assert.equal(celebrated, 0)
+    host.visible = computed(() => [])
+    await runChangeTaskStatus(host, task1, 'done')
+    assert.equal(finished, 1)
+    assert.equal(celebrated, 1)
+    host.visible = computed(() => tasks.value)
+    host.writeTask = async () => { throw new ApiError(500, 'status err') }
+    await runChangeTaskStatus(host, task1, 'doing')
+    assert.equal(host.error.value, 'status err')
+    host.error.value = ''
+
+    // 4. runAccept & runTaskWrite
+    await runAccept(host, { revision: 2, tasks: [task1] }, undefined, '已更新')
+    assert.equal(cuts, 1)
+    assert.equal(broadcasts, 1)
+    assert.equal(notices.at(-1), '已更新')
+    await runAccept(host, { revision: 3, tasks: [task1] }, {
+      kind: 'status', task: task1, before: 'todo', after: 'done',
+    }, '已完成')
+    assert.ok(host.writeState!.undoHistory)
+    let calledCmd = false
+    const res = await runTaskWrite(host, async cmds => {
+      calledCmd = typeof cmds.writeTask === 'function'
+      return { revision: 4, tasks: [task1] }
+    })
+    assert.equal(calledCmd, true)
+    assert.equal(res?.revision, 4)
+    // Guard when already changing
+    pendingTaskWrite.value = Promise.resolve()
+    assert.equal(await runTaskWrite(host, async () => ({ revision: 5 })), undefined)
+    pendingTaskWrite.value = undefined
+  } finally {
+    if (prevWin) Object.defineProperty(globalThis, 'window', prevWin); else Reflect.deleteProperty(globalThis, 'window')
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc); else Reflect.deleteProperty(globalThis, 'document')
+    if (prevLoc) Object.defineProperty(globalThis, 'location', prevLoc); else Reflect.deleteProperty(globalThis, 'location')
+  }
 })

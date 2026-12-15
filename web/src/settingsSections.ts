@@ -5,7 +5,7 @@ export const settingsSections = [
   { id: 'data', label: '数据', icon: 'export', resettable: false, keepAlive: true },
   { id: 'trash', label: '回收站', icon: 'trash', resettable: false },
   { id: 'agent', label: 'Agent', icon: 'map', resettable: false },
-  { id: 'shortcuts', label: '快捷键', icon: 'keys', resettable: true },
+  { id: 'shortcuts', label: '快捷键', icon: 'keys', resettable: false },
 ] as const
 
 export type SettingsSection = typeof settingsSections[number]

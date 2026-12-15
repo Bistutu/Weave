@@ -1,16 +1,23 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref, shallowRef } from 'vue'
 import BoardColumn from './BoardColumn.vue'
 import { statuses } from './model'
 import { t } from './locale'
-import type { Project, Status, Task, TaskIndex } from './model'
+import type { Change, Project, Status, Task, TaskIndex } from './model'
+import type { TaskWrite } from './taskUndo'
+
+const DeleteTopicDialog = defineAsyncComponent(() => import('./DeleteTopicDialog.vue'))
 
 const props = defineProps<{
-  tasks: Task[]; projects: Map<number, Project>; projectId?: number; selected: number | null
+  tasks: Task[]; allTasks: Task[]; projects: Map<number, Project>; projectId?: number; selected: number | null
   index: TaskIndex; busy: boolean; cardFontSize: number
+  writeTask: (task: Task, mutation: TaskWrite) => Promise<Change | undefined>
+  refresh: () => Promise<void>
 }>()
 const emit = defineEmits<{ select: [number]; move: [Task, Status]; add: [Status] }>()
 const dragging = ref<number | null>(null)
+const pendingDeletion = shallowRef<Task>()
+const deletingBusy = ref(false)
 const columns = ref<InstanceType<typeof BoardColumn>[]>([])
 const columnFor = (task: Task) => props.index.completed.has(task.id) ? 'done' : task.status
 const groups = computed(() => {
@@ -42,7 +49,9 @@ defineExpose({ focusTask })
     <BoardColumn v-for="status in statuses" :key="status" ref="columns" :status="status" :tasks="groups[status]"
       :index="index" :projects="projects" :project-id="projectId" :selected="selected" :dragging="dragging" :busy="busy" :card-font-size="cardFontSize"
       @start="dragging = $event" @select="emit('select', $event)" @move="(task, next) => emit('move', task, next)"
-      @add="emit('add', $event)" @navigate="navigate" />
+      @add="emit('add', $event)" @remove="pendingDeletion = $event" @navigate="navigate" />
+    <DeleteTopicDialog v-if="pendingDeletion" v-model:busy="deletingBusy" :task="pendingDeletion" :tasks="allTasks" :write-task :refresh
+      @deleted="pendingDeletion = undefined" @close="pendingDeletion = undefined" />
   </div>
 </template>
 

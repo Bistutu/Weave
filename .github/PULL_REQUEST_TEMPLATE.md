@@ -27,6 +27,6 @@
 
 ## Checklist
 
-- [ ] My changes align with [CONTRIBUTING.md](https://github.com/Bistutu/weave/blob/main/.github/CONTRIBUTING.md) and [PRODUCT.md](https://github.com/Bistutu/weave/blob/main/docs/PRODUCT.md)
+- [ ] My changes align with [CONTRIBUTING.md](https://github.com/Bistutu/Weave/blob/main/.github/CONTRIBUTING.md) and [PRODUCT.md](https://github.com/Bistutu/Weave/blob/main/docs/PRODUCT.md)
 - [ ] No personal paths, credentials, telemetry, or unintended build artifacts are included
 - [ ] Documentation updated where behavior or commands changed

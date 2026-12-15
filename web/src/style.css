@@ -49,6 +49,36 @@
 }
 .nav-item:hover:not(:disabled) { background: var(--ui-hover); }
 .nav-item[aria-current] { font-weight: 600; }
+.project-row { position: relative; display: flex; align-items: center; }
+.project-row + .project-row { margin-top: 2px; }
+.project-row .project-item { margin-top: 0; }
+.project-row-more {
+  position: absolute;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--ui-icon-muted);
+  opacity: 0;
+  transition: opacity .13s ease, background-color .13s ease;
+}
+.project-row:hover .project-row-more,
+.project-row:focus-within .project-row-more { opacity: 1; }
+.project-row:hover .project-item small,
+.project-row:focus-within .project-item small { opacity: 0; }
+.project-row-more:hover { background: var(--ui-hover); color: var(--ui-ink); }
+.sidebar-footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 8px;
+  margin-top: 6px;
+  border-top: 1px solid var(--ui-line-subtle);
+}
+.sidebar-footer .nav-item { flex: 1; min-height: 30px; font-size: 12.5px; color: var(--ui-muted); }
+.sidebar-footer .nav-item:hover { color: var(--ui-ink); }
+.sidebar-help { flex: none; width: 30px; height: 30px; border-radius: 7px; color: var(--ui-icon-muted); }
+.sidebar-help:hover { background: var(--ui-hover); color: var(--ui-brand); }
 .project-item[data-project-drop="before"] { box-shadow: 0 -2px var(--ui-focus); }
 .project-item[data-project-drop="after"] { box-shadow: 0 2px var(--ui-focus); }
 .project-menu {
@@ -139,7 +169,9 @@
 }
 .empty-icon { display: grid; place-items: center; width: 52px; height: 52px; color: var(--ui-brand); background: var(--ui-hover); border-radius: var(--ui-radius-panel); }
 .empty-view h2 { font-size: 20px; }
-.empty-view .button { margin-top: 2px; }
+.empty-hint { margin: -4px 0 2px; color: var(--ui-muted); font-size: 13px; max-width: 340px; line-height: 1.5; }
+.empty-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 2px; }
+.empty-view .button { margin-top: 0; }
 .task-state { display: inline-flex; align-items: center; gap: 4px; font-weight: 620; color: var(--state-color); font-size: 11px; white-space: nowrap; }
 .node-owner { max-width: 73px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-muted); font-size: 11px; font-weight: 560; }
 .inline-project { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }

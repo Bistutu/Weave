@@ -170,10 +170,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Typecheck & unit test before packaging
+      - name: Typecheck, coverage, site & packaging checks before build
         run: |
           npx vue-tsc --noEmit
-          npm run test:unit
+          npm run test:coverage
+          node tools/check-site.mjs --require-pages-files
           python3 -B tests/package-notices.test.py
           python3 -B tests/portable-packaging.test.py
 
@@ -184,6 +185,7 @@ jobs:
           mkdir -p release-out
           base="weave-${RELEASE_ID}-macos-universal"
           python3 -B tools/package-macos-apps.py --build "release-out/${base}"
+          node tools/build-frontend.mjs --check-startup
           archive="release-out/${base}-app.zip"
           (cd release-out && shasum -a 256 "${base}-app.zip" > "${base}-app.zip.sha256")
           ls -lh "$archive" "${archive}.sha256"
@@ -339,7 +341,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B - <<'PY'
-          import hashlib, json, os, runpy, sys
+          import hashlib, io, json, os, runpy, subprocess, sys, tarfile, zipfile
           from pathlib import Path
 
           root = Path.cwd()
@@ -399,10 +401,26 @@ jobs:
 
               if platform == "macos":
                   minimum_macos = stage["check_mac"](pkg, version, build, metadata)
+                  with zipfile.ZipFile(pkg) as zf:
+                      notices = [n for n in zf.namelist() if n.endswith("/THIRD_PARTY_NOTICES.txt")]
+                      if len(notices) != 1 or len(zf.read(notices[0]).strip()) == 0:
+                          raise SystemExit(f"Missing or empty THIRD_PARTY_NOTICES.txt in {name}")
               elif platform == "windows":
                   stage["check_windows"](pkg, arch, metadata)
+                  with zipfile.ZipFile(pkg) as zf:
+                      notices = [n for n in zf.namelist() if n.endswith("/THIRD_PARTY_NOTICES.txt")]
+                      sums_inner = [n for n in zf.namelist() if n.endswith("/SHA256SUMS")]
+                      if len(notices) != 1 or len(zf.read(notices[0]).strip()) == 0:
+                          raise SystemExit(f"Missing or empty THIRD_PARTY_NOTICES.txt in {name}")
+                      if len(sums_inner) != 1 or len(zf.read(sums_inner[0]).strip()) == 0:
+                          raise SystemExit(f"Missing or empty SHA256SUMS in {name}")
               elif platform == "linux":
                   stage["check_linux"](pkg, arch, release_id, metadata)
+                  data_tar = subprocess.check_output(["ar", "-p", str(pkg), "data.tar.gz"])
+                  with tarfile.open(fileobj=io.BytesIO(data_tar), mode="r:gz") as contents:
+                      notice_member = contents.extractfile("./usr/share/doc/parallel-workspace/copyright")
+                      if notice_member is None or len(notice_member.read().strip()) == 0:
+                          raise SystemExit(f"Missing or empty Debian copyright notice in {name}")
 
               receipt.unlink()
               size_bytes = pkg.stat().st_size
