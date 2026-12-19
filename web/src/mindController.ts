@@ -4,6 +4,7 @@ import { message } from './api.ts'
 import type { PlanFormat } from './branchClipboard.ts'
 import type { DragPromoteState } from './canvasDrop.ts'
 import type { BranchDrop } from './canvasLinks.ts'
+import { readTextPaste } from './clipboardInput.ts'
 import { inheritsCompletion, toggledCompletion } from './completion.ts'
 import type { createInlineEditor, InlineEdit } from './inlineDraft.ts'
 import type { Point } from './layout.ts'
@@ -359,7 +360,14 @@ export function createMindController(s: MindState) {
     if (event.defaultPrevented || s.inline.value || s.openingInline.value || s.reviewing.value || s.busy.value || s.props.changing ||
         !s.camera.viewport.value?.contains(document.activeElement)) return
     const task = s.activeTask.value, pid = s.activeTopic.value?.projectId || s.props.projectId || 0
-    void loadMindAct().then(m => m.runPasteBranch(event, task, pid, (id, files) => s.emit('attachImages', id, files), s.props.pastePlan, text => { s.error.value = text }))
+    if (event.type === 'paste' && task) {
+      const images = Array.from((event as ClipboardEvent).clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'))
+      if (images.length) { event.preventDefault(); s.emit('attachImages', task.id, images); return }
+    }
+    const text = readTextPaste(event)
+    if (!text) return
+    s.error.value = ''
+    void s.props.pastePlan(text, pid, task?.id).catch(e => { s.error.value = message(e) })
   }
 
   const keyHost = {

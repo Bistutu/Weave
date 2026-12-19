@@ -357,7 +357,7 @@ defineExpose({
         :data-drag-preview="dragPoint ? (promoteState?.ready ? 'root' : drop ? 'target' : 'free') : undefined"
         tabindex="0" role="tree" :aria-multiselectable="!reviewing" :aria-label="t(diagramViewLabels[layout].tree)"
         :aria-owns="cardSlots.treeOrder"
-        @keydown="acceptKey" @beforepaste="act('pasteBranch', $event)" @paste="act('pasteBranch', $event)"
+        @keydown="acceptKey" @beforepaste="ctrl?.pasteBranch($event)" @paste="ctrl ? ctrl.pasteBranch($event) : act('pasteBranch', $event)"
         @click.self="act('blank', $event)"
         @dragover="act('handleBranchDrag', $event)" @dragleave="act('leaveCanvasDrag', $event)" @drop="act('handleBranchDrag', $event)">
         <div class="mind-extent" role="presentation" :style="{ width: extent.width+'px', height: extent.height+'px' }" @click="act('blank', $event)">
@@ -457,7 +457,7 @@ defineExpose({
                   <Icon v-if="node.topic.task!.hasLink" class="mind-preview-link" name="external" :size="11" />
                 </span>
                 <button v-if="layout === 'mind' && !inline && isTerminal(node)" type="button" class="mind-quick-add terminal-mark" tabindex="-1"
-                  :aria-label="t('添加子任务') + ' ' + node.topic.title" :title="t('添加子任务') + ' · Tab'"
+                  :aria-label="t('快捷添加子主题') + ' ' + node.topic.title" :title="t('添加子任务') + ' · Tab'"
                   @click.stop="act('start', 'child', node.topic.key)"><Icon name="plus" :size="11" /></button>
                 <span v-if="reviewing && node.topic.origin" class="terminal-origin" :title="node.topic.origin.path">{{ node.topic.origin.parent }}</span>
                 <span v-if="node.progress?.count" class="lane-progress" :class="{ complete: !results && node.progress.done === node.progress.count }">

@@ -105,6 +105,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   const replayHistory: { fn?: ReturnType<typeof createTaskHistoryReplay> } = {}
 
   const loadActions = () => actionsMod ? Promise.resolve(actionsMod) : import('./workspaceActions.ts').then(m => actionsMod = m)
+  void loadActions()
   const loadTaskWrites = async () => taskWritesMod ??= await import('./taskWrites.ts')
   const loadTaskEditor = () => import('./TaskEditor.vue')
   const loadProjectTools = async () => projectTools ??= await import('./projectOrder.ts')
@@ -155,7 +156,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   }
 
   const runTaskAction = (exec: (commands: TaskCommands) => Promise<Change | undefined>): Promise<Change | undefined> =>
-    loadActions().then(m => m.runTaskWrite(actionHost, exec))
+    actionsMod ? actionsMod.runTaskWrite(actionHost, exec) : loadActions().then(m => m.runTaskWrite(actionHost, exec))
   const commitTask: CommitTask = (...args) => runTaskAction(c => c.commit(...args))
   const writeTask = (task: Task, mutation: TaskWrite, replay?: HistoryStep) => runTaskAction(c => c.writeTask(task, mutation, replay))
   const writeTopicGroups = (moves: TopicMoveGroup[], id: number, replay?: HistoryStep) => runTaskAction(c => c.writeTopicGroups(moves, id, replay))
@@ -169,7 +170,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   const acceptImages = (change: Change, writes?: readonly Change[]) => run('runAcceptImages', () => app.writeState.pendingTaskWrite.value, change, writes)
   const navigateScope = (filter: Filter, projectId: number | null, follow?: () => boolean) => run('runNavigateScope', filter, projectId, follow)
   const switchView = (view: WorkspaceView, terminalBranch?: number) => run('runSwitchView', view, terminalBranch)
-  const toggleTerminalView = () => { void switchView(app.state.view === 'leaves' ? 'mind' : 'leaves') }
+  const toggleTerminalView = () => { void switchView(app.state.view === 'leaves' ? (app.reviewOrigin()?.view ?? 'mind') : 'leaves') }
   const toggleDependencyGraph = () => { void switchView(app.state.view === 'map' ? 'mind' : 'map') }
   const openEditor = (req: Parameters<Actions['runOpenEditor']>[1]) => run('runOpenEditor', req)
   const editProject = (project?: Project, remove = false) => { void openEditor({ type: 'project', project, remove }) }

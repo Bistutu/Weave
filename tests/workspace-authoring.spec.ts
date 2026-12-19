@@ -56,7 +56,7 @@ test('reviews a branch’s terminal tasks and reads dependencies beside the hier
   await openMind(page, app, '?project=1&task=2')
   const diagram = page.getByTestId('mind-scroll')
   const navigation = (await openWorkspace(page)).locator('.view-switch')
-  await expect(navigation.getByRole('button')).toHaveText(['任务导图', '看板', /末端任务/])
+  await expect(navigation.getByRole('button')).toHaveText(['任务导图', /依赖图/, /末端任务/, '看板'])
   const route = () => Object.fromEntries(new URL(page.url()).searchParams)
   const initial = route()
   await openTopicActions(page)

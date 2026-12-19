@@ -33,7 +33,7 @@ export function hasCardMarkers(task?: Pick<Task, 'markers'>) {
   return Boolean(task?.markers?.length)
 }
 
-export function cardTitleHeight(title: string, width: number, minimum: number, fontSize = 14, maxLines = 3) {
+export function cardTitleHeight(title: string, width: number, minimum: number, fontSize = 14, maxLines = Infinity) {
   const room = Math.max(32, width - 26) * 14 / fontSize
   // An astral glyph uses two UTF-16 units, so 15 per unit bounds every estimated glyph.
   if (title.length * 15 <= room && !lineBreak.test(title)) return minimum

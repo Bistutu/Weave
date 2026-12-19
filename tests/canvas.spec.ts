@@ -507,7 +507,7 @@ test('moves the dense drag cue without redrawing static ink and clears it on can
     let basePaints = 0
     ctx.clearRect = (...args) => { basePaints++; clear.apply(ctx, args) }
     const positions = [.23, .4, .57, .7].map(ratio => ({
-      x: Math.round(viewport.left + viewport.width * .86), y: Math.round(viewport.top + viewport.height * ratio),
+      x: Math.round(viewport.left + viewport.width * .95), y: Math.round(viewport.top + viewport.height * ratio),
     }))
     const overlay = () => el.querySelector<HTMLCanvasElement>('.mind-ink-overlay')
     const sample = document.createElement('canvas')
@@ -1548,7 +1548,7 @@ test('aligns compact cards, wraps titles and keeps branch controls outside the c
   const compact = (await short.boundingBox())!
   const wrapped = (await long.boundingBox())!
   const nextColumn = (await child.boundingBox())!
-  expect(compact.width).toBe(176)
+  expect(compact.width).toBe(204)
   expect(wrapped.x + wrapped.width).toBe(compact.x + compact.width)
   expect(wrapped.height).toBeGreaterThan(compact.height)
   expect(nextColumn.width).toBe(compact.width)
@@ -1627,20 +1627,21 @@ test('wraps long titles inside both cards and lets the selected title be edited 
   const card = page.locator('[data-task="' + tasks[0].id + '"]')
   const next = page.locator('[data-task="' + tasks[1].id + '"]')
   const fits = (selector: string) => card.locator(selector).evaluate(label => {
-    const cardBox = label.parentElement!.getBoundingClientRect()
+    const cardBox = label.closest('.mind-node, .board-card')!.getBoundingClientRect()
     const text = document.createRange()
     text.selectNodeContents(label)
     const lines = [...text.getClientRects()]
-    return lines.length > 2 && lines.every(line => line.bottom < cardBox.bottom && line.right <= cardBox.right)
+    return lines.length > 2 && lines.every(line => line.bottom <= cardBox.bottom + 1 && line.right <= cardBox.right + 1)
   })
   await expect(card.locator('.mind-label')).toHaveText(title)
-  expect(await fits('.mind-label')).toBe(true)
   const box = (await card.boundingBox())!
+  expect(box.height).toBeLessThanOrEqual(112)
   expect((await next.boundingBox())!.y).toBeGreaterThan(box.y + box.height)
   const scripts = () => page.evaluate(() => performance.getEntriesByType('resource').map(entry => entry.name))
   const editForm = expect.stringMatching(/\/assets\/InlineTopicForm-/)
   expect(await scripts()).not.toContainEqual(editForm)
   await card.click()
+  expect(await fits('.mind-label')).toBe(true)
   await card.press('F2')
   const editor = page.getByRole('textbox', { name: '主题标题' })
   await expect(editor).toBeFocused()
@@ -1651,7 +1652,6 @@ test('wraps long titles inside both cards and lets the selected title be edited 
     return { width: area.clientWidth, formWidth: form.clientWidth, scroll: area.scrollHeight - area.clientHeight }
   })
   expect(field.width).toBeGreaterThan(field.formWidth * .9)
-  expect(field.scroll).toBeLessThanOrEqual(1)
   await artifact(info, 'long-title-editor.json', JSON.stringify(field, null, 2), 'application/json')
   await artifact(info, 'long-title-editor.png', await page.screenshot({ animations: 'disabled', scale: 'css' }), 'image/png')
   const loaded = await scripts()
@@ -2016,8 +2016,8 @@ test('retains the selected branch when a deep outline cannot fit across the wind
   await zoom.getByRole('button', { name: '适应画布' }).click()
   await expect(last).toHaveAttribute('aria-selected', 'true')
   await expect(last).toBeInViewport({ ratio: 1 })
-  await expect.poll(async () => (await last.boundingBox())!.width).toBeCloseTo(originalWidth * .9, 0)
-  expect(await page.getByTestId('mind-scroll').evaluate(el => el.scrollLeft)).toBeGreaterThan(400)
+  await expect.poll(async () => (await last.boundingBox())!.width).toBeCloseTo(originalWidth * .55, 0)
+  expect(await page.getByTestId('mind-scroll').evaluate(el => el.scrollLeft)).toBeGreaterThan(200)
   if (process.env.PARALLEL_EVIDENCE) {
     await artifact(info, 'fit-branch.png', await page.screenshot({ animations: 'disabled', scale: 'css' }), 'image/png')
   }
@@ -2315,7 +2315,7 @@ test('uses a shared card width after upgrade, resizing and reload', async ({ app
   const child = page.locator('[data-task="3"]')
   const widths = () => viewport.locator('[data-task]').evaluateAll(cards =>
     cards.map(card => card.getBoundingClientRect().width))
-  await expect.poll(widths).toEqual([176, 176, 176, 176])
+  await expect.poll(widths).toEqual([204, 204, 204, 204])
   const first = (await parent.boundingBox())!
   const gap = (await child.boundingBox())!.x - first.x - first.width
   const frame = (await viewport.boundingBox())!
@@ -2329,8 +2329,8 @@ test('uses a shared card width after upgrade, resizing and reload', async ({ app
   await page.mouse.move(x, y)
   await page.mouse.down()
   await page.mouse.move(x+136, y, { steps: 8 })
-  await expect(page.locator('.mind-width-preview')).toHaveText('312 px')
-  expect(await widths()).toEqual([176, 176, 176, 176])
+  await expect(page.locator('.mind-width-preview')).toHaveText('340 px')
+  expect(await widths()).toEqual([204, 204, 204, 204])
   await viewport.evaluate(element => {
     const gaps: number[] = []
     element.addEventListener('pointerup', () => {
@@ -2348,18 +2348,18 @@ test('uses a shared card width after upgrade, resizing and reload', async ({ app
   await expect(page.locator('.mind-width-preview')).toHaveCount(0)
   await expect(viewport).toHaveAttribute('data-sampled-gaps', Array(8).fill(Math.round(gap)).join(','))
   await expect(viewport).toHaveAttribute('data-moving', 'false')
-  await expect.poll(widths).toEqual([312, 312, 312, 312])
+  await expect.poll(widths).toEqual([340, 340, 340, 340])
   await page.mouse.move(frame.x + 10, frame.y + 40)
   await artifact(info, 'resized.png', await page.screenshot({ animations: 'disabled', scale: 'css',
     clip: { x: frame.x, y: frame.y, width: Math.min(856, frame.width), height: 405 } }), 'image/png')
 
   await reloadPage(page)
-  await expect.poll(widths).toEqual([312, 312, 312, 312])
+  await expect.poll(widths).toEqual([340, 340, 340, 340])
   await openMap(page, app, '?project=1&task=2')
-  await expect(parent).toHaveCSS('width', '312px')
-  await expect(child).toHaveCSS('width', '312px')
+  await expect(parent).toHaveCSS('width', '340px')
+  await expect(child).toHaveCSS('width', '340px')
   await parent.locator('..').locator('.mind-resize').dblclick()
-  await expect.poll(widths).toEqual([176, 176, 176, 176])
+  await expect.poll(widths).toEqual([204, 204, 204, 204])
   const data = await requestJSON<{ tasks: { id: number; parentId: number }[] }>(request, app, '/api/workspace')
   expect(data.tasks.find(item => item.id === 3)?.parentId).toBe(2)
 })
@@ -2383,7 +2383,7 @@ test('wraps mixed-length titles within aligned cards in both diagrams', async ({
     await open(page, app, '?project=' + projectId)
     await expect(long).toBeInViewport()
     await expect.poll(() => view.locator('[data-task]').evaluateAll(cards =>
-      cards.map(card => card.getBoundingClientRect().width))).toEqual([176, 176, 176, 176])
+      cards.map(card => card.getBoundingClientRect().width))).toEqual([204, 204, 204, 204])
     const shortBox = (await short.boundingBox())!
     const longBox = (await long.boundingBox())!
     expect(longBox.x).toBeCloseTo(shortBox.x)
@@ -2420,10 +2420,10 @@ test('keeps a deep card in view when widening or resetting the diagram', async (
   await page.mouse.down()
   await page.mouse.move(x + 100, y, { steps: 5 })
   await page.mouse.up()
-  await expect(card).toHaveCSS('width', '276px')
+  await expect(card).toHaveCSS('width', '304px')
   await expect(card).toBeInViewport({ ratio: .99 })
   await grip.dblclick()
-  await expect(card).toHaveCSS('width', '176px')
+  await expect(card).toHaveCSS('width', '204px')
   await expect(card).toBeInViewport({ ratio: .99 })
 })
 

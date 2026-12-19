@@ -32,8 +32,8 @@ test('keeps the one-line height and reserves rows for explicit line breaks', () 
   assert.equal(cardTitleHeight('约会 📅', 128, 84), 84)
   // Wide ASCII glyphs and word boundaries wrap cleanly without clipping.
   assert.equal(cardTitleHeight('WWWWWWWW WW', 128, 64), 82)
-  assert.equal(cardTitleHeight('alpha beta gamma delta epsilon', 128, 64), 100)
-  assert.equal(cardTitleHeight('alpha beta gamma delta epsilon', 128, 64, 14, 10), 118)
+  assert.equal(cardTitleHeight('alpha beta gamma delta epsilon', 128, 64), 118)
+  assert.equal(cardTitleHeight('alpha beta gamma delta epsilon', 128, 64, 14, 3), 100)
   for (const separator of ['\r\n', '\r', '\n', '\u2028', '\u2029']) {
     assert.equal(cardTitleHeight('甲' + separator + '乙', 176, 64), 82)
   }

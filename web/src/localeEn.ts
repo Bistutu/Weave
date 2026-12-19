@@ -594,6 +594,7 @@ export const enMessages: Record<string, string> = {
   查看或关闭任务详情: 'Toggle task details',
   切换视图: 'Switch view',
   切换依赖图: 'Toggle Dependency Graph',
+  快捷添加子主题: 'Quick add subtask',
   '已完成 {done} / {total} 项子任务': '{done} / {total} subtasks completed',
   已将后半段拆分到备注: 'Split trailing text into notes',
   清空回收站: 'Empty Trash',

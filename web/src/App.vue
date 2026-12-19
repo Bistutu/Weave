@@ -141,7 +141,7 @@ const visible = computed<Task[]>(previous => {
   return result.length === previous?.length && result.every((task, i) => task === previous[i]) ? previous : result
 })
 const collapsedProjectProgress = computed(() => {
-  if (sidebarDocked.value || sidebarOverlay.value || !project.value || state.branch || filtering.value || state.view === 'board' || state.view === 'leaves') return ''
+  if (!canDockSidebar.value || sidebarDocked.value || sidebarOverlay.value || !project.value || state.branch || filtering.value || state.view === 'board' || state.view === 'leaves') return ''
   const tasks = graph.value.projectTasks
   if (!tasks?.length) return ''
   let done = 0
@@ -216,7 +216,8 @@ const loadCtrl = () => ctrl.value ? Promise.resolve(ctrl.value)
 const act = <K extends keyof WorkspaceController>(fn: K, ...args: unknown[]) =>
   void (ctrl.value ? (ctrl.value[fn] as (...a: unknown[]) => unknown)(...args) : loadCtrl().then(c => (c?.[fn] as ((...a: unknown[]) => unknown) | undefined)?.(...args)))
 const actAsync = <K extends keyof WorkspaceController>(fn: K, ...args: unknown[]) =>
-  (ctrl.value ? Promise.resolve(ctrl.value) : loadCtrl()).then(c => (c?.[fn] as ((...a: unknown[]) => unknown) | undefined)?.(...args)) as Promise<never>
+  (ctrl.value ? (ctrl.value[fn] as (...a: unknown[]) => unknown)(...args)
+    : loadCtrl().then(c => (c?.[fn] as ((...a: unknown[]) => unknown) | undefined)?.(...args))) as Promise<never>
 
 watch(snapshot, (_, before) => {
   if (ctrl.value) ctrl.value.checkRoute(before)
@@ -426,7 +427,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             :terminals :outline-projections :load-outline-projections="loadOutlineProjections"
             :card-size="preferences.cardSize" :card-width="preferences.cardWidth" :card-height="preferences.cardHeight" :card-font-size="preferences.cardFontSize"
             :show-owner="preferences.showOwner" :show-levels="preferences.showLevels"
-            :hide-project-heading="Boolean(!sidebarDocked && !sidebarOverlay && project && !state.branch && !filtering && (state.view === 'mind' || state.view === 'map'))"
+            :hide-project-heading="Boolean(canDockSidebar && !sidebarDocked && !sidebarOverlay && project && !state.branch && !filtering && (state.view === 'mind' || state.view === 'map'))"
             :results="filtering ? visible : undefined" :project-id="project?.id" :branch="state.branch" :selected="state.task"
             :positions="canvasPositions" :folds :resume-position="resumed"
             :toolbar="workspaceOverlay" :tools="workspaceActions" :inspecting="Boolean(showInspector)"

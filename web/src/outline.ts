@@ -271,7 +271,7 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
       const rollup = rollups.get(key)
       const node = { topic, done: done(topic.task), rollup, layer: depth+(heading?.layer ?? 0)+1, step, siblings, children,
         parentKey: key === graph.root ? undefined : topic.parentKey,
-        x: 0, y: 0, width: cardWidth, height: cardTitleHeight(topic.title, cardWidth, baseHeight, options.cardFontSize), rank, row: 0 }
+        x: 0, y: 0, width: cardWidth, height: cardTitleHeight(topic.title, cardWidth, baseHeight, options.cardFontSize, 3), rank, row: 0 }
       const group = byRank.get(rank)
       if (group) group.push(node)
       else { byRank.set(rank, [node]); ranks.add(rank) }

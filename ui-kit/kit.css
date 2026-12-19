@@ -16,7 +16,7 @@
 .swatches { margin-bottom: 18px; }
 .swatches > span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ui-muted); }
 .swatches i { width: 22px; height: 22px; display: block; background: var(--swatch); border: 1px solid var(--ui-line); border-radius: var(--ui-radius-sm); }
-.book .mind-node { width: 176px; min-height: 64px; }
+.book .mind-node { width: 204px; min-height: 64px; }
 .sample-connector { position: relative; width: 35px; height: 2px; background: var(--ui-ink-hierarchy); }
 .sample-connector::after { position: absolute; content: ''; right: -2px; top: -3px; border-block: 4px solid transparent; border-inline-start: 6px solid var(--ui-ink-hierarchy); }
 .sample-icon { display: grid; place-items: center; width: 12px; height: 12px; border: 1px solid currentColor; border-radius: 50%; font-style: normal; line-height: 1; }
@@ -33,7 +33,7 @@
 .control-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .control-row + .control-row { margin-top: 14px; }
 .sample-toast { pointer-events: auto; }
-.sample-stack { width: 176px; height: 42px; }
+.sample-stack { width: 204px; height: 42px; }
 .sample-board-card { width: 224px; }
 .sample-board-card .board-card { position: static; }
 .project-swatches { margin-bottom: 0; }
