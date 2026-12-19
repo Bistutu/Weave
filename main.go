@@ -51,6 +51,13 @@ func run(ctx context.Context, flags *flag.FlagSet, args []string, stdin io.Reade
 		}
 		return agent.Run(ctx, version, args[1:])
 	}
+	if len(args) > 0 && args[0] == "mcp" {
+		version, err := appVersion()
+		if err != nil {
+			return err
+		}
+		return agent.RunMCP(ctx, version, args[1:], stdout)
+	}
 	filename := flags.String("db", "", "SQLite file (defaults to the user's Weave data directory)")
 	port := flags.Int("port", 47631, "loopback port; use 0 to pick a free port")
 	demo := flags.Bool("demo", false, "open an example workspace")
@@ -146,6 +153,9 @@ func run(ctx context.Context, flags *flag.FlagSet, args []string, stdin io.Reade
 		connection.Command = executable
 	}
 	handler := httpapi.New(store, assets, host, connection, uiSession)
+	if releaseVer, releaseBuild, relErr := appReleaseInfo(); relErr == nil {
+		handler.SetReleaseInfo(releaseVer, releaseBuild)
+	}
 	defer handler.Close()
 	// Give active requests their own lifetime so they can finish during the shutdown window.
 	requests, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
@@ -199,10 +209,18 @@ func profileFor(demo, preview bool) workspaceProfile {
 	}
 }
 
+func appReleaseInfo() (version, build string, err error) {
+	var release struct {
+		Version           string `json:"version"`
+		MacOSBuildVersion string `json:"macosBuildVersion"`
+	}
+	err = json.Unmarshal(releaseMetadata, &release)
+	return release.Version, release.MacOSBuildVersion, err
+}
+
 func appVersion() (string, error) {
-	var release struct{ Version string }
-	err := json.Unmarshal(releaseMetadata, &release)
-	return release.Version, err
+	version, _, err := appReleaseInfo()
+	return version, err
 }
 
 func openBrowser(address string) error {

@@ -13,7 +13,8 @@ import (
 )
 
 const backupApplicationID = 0x50415241
-const backupSchemaVersion = 8
+const backupSchemaVersion = 9
+const backupSchemaV8 = 8
 const backupSchemaV7 = 7
 const backupSchemaV6 = 6
 const backupSchemaV5 = 5
@@ -128,7 +129,8 @@ func (s *Store) ImportBackupWithReceipt(ctx context.Context, filename string, re
 		marks:        version < backupSchemaV5,
 		v10:          version < backupSchemaV6,
 		v11:          version < backupSchemaV7,
-		v12:          version < backupSchemaVersion,
+		v12:          version < backupSchemaV8,
+		v13:          version < backupSchemaVersion,
 	})
 	if err != nil {
 		return BackupImport{}, badBackup(ctx)
@@ -217,7 +219,7 @@ func verifyBackup(ctx context.Context, source *sql.DB) (int, error) {
 	if version > backupSchemaVersion {
 		return 0, InvalidInput("这份备份由新版 Weave 保存，请更新应用后导入。")
 	}
-	if version != backupSchemaVersion && version != backupSchemaV7 && version != backupSchemaV6 && version != backupSchemaV5 && version != backupSchemaBeforeMarks && version != backupSchemaBeforeProjectOrder {
+	if version != backupSchemaVersion && version != backupSchemaV8 && version != backupSchemaV7 && version != backupSchemaV6 && version != backupSchemaV5 && version != backupSchemaBeforeMarks && version != backupSchemaBeforeProjectOrder {
 		return 0, badBackup(ctx)
 	}
 	err := source.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema
@@ -252,9 +254,11 @@ func validateBackupTasks(snapshot Snapshot) error {
 	}
 	tasks := make(map[int64]Task, len(snapshot.Tasks))
 	for _, task := range snapshot.Tasks {
+		focus := task.FocusSeconds
 		fields := TaskFields{ProjectID: task.ProjectID, Status: task.Status, Priority: task.Priority, Markers: task.Markers,
 			Owner: task.Owner, Notes: task.Notes, Link: task.Link, Links: task.Links, Tags: task.Tags,
-			DueAt: task.DueAt, DeferUntil: task.DeferUntil, RecurrenceRule: task.RecurrenceRule, DependsOn: task.DependsOn}
+			DueAt: task.DueAt, DeferUntil: task.DeferUntil, RecurrenceRule: task.RecurrenceRule,
+			AcceptanceCriteria: task.AcceptanceCriteria, FocusSeconds: &focus, DependsOn: task.DependsOn}
 		if _, err := validateTitle(task.Title); task.ID < 1 || tasks[task.ID].ID != 0 ||
 			!projects[task.ProjectID] || err != nil || fields.validate() != nil {
 			return invalid
@@ -348,9 +352,11 @@ func insertBackupProjects(ctx context.Context, tx *sql.Tx, snapshot Snapshot) (m
 		if sk != "" && ValidateSortKey(sk) != nil {
 			sk = ""
 		}
+		focus := t.FocusSeconds
 		added, err := insertTaskWithTimestampsAndSortKey(ctx, tx, t.Title, TaskFields{ProjectID: projects[t.ProjectID], Status: t.Status,
 			Priority: t.Priority, Markers: t.Markers, Owner: t.Owner, Notes: t.Notes, Link: t.Link, Links: t.Links,
-			Tags: t.Tags, DueAt: t.DueAt, DeferUntil: t.DeferUntil, RecurrenceRule: t.RecurrenceRule},
+			Tags: t.Tags, DueAt: t.DueAt, DeferUntil: t.DeferUntil, RecurrenceRule: t.RecurrenceRule,
+			AcceptanceCriteria: t.AcceptanceCriteria, FocusSeconds: &focus},
 			0, t.Position, sk, t.CreatedAt, t.UpdatedAt, t.CompletedAt)
 		if err != nil {
 			return nil, err

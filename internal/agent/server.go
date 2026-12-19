@@ -204,7 +204,7 @@ type toolRegistration struct {
 }
 
 var registeredTools = []toolRegistration{
-	// --- MCP v2 Core Tier (9 high-density tools) ---
+	// --- MCP v2 Core Tier (10 high-density tools) ---
 	{tier: tierCore, register: func(s *mcp.Server, api *client) {
 		addTool(s, "weave_list_projects", "List approved projects",
 			"List all approved projects in the local Weave workspace and their stable IDs.", true, false, api.projects)
@@ -219,7 +219,11 @@ var registeredTools = []toolRegistration{
 	}},
 	{tier: tierCore, register: func(s *mcp.Server, api *client) {
 		addTool(s, "weave_get_task", "Read task details",
-			"Read one task by ID, including notes, links, tags, dates, dependency edges, active lease, recent runs, and version.", true, false, api.taskDetail)
+			"Read one task by ID, including notes, links, tags, acceptance criteria, focus seconds, dates, dependency edges, active lease, recent runs, and version.", true, false, api.taskDetail)
+	}},
+	{tier: tierCore, writeOnly: true, register: func(s *mcp.Server, api *client) {
+		addTool(s, "weave_update_task", "Update task fields",
+			"Patch supplied fields on a current task version (including status, notes, tags, acceptanceCriteria, focusSeconds, links, dueAt, dependsOn). Omitted fields are preserved.", false, true, api.updateTask)
 	}},
 	{tier: tierCore, writeOnly: true, register: func(s *mcp.Server, api *client) {
 		addTool(s, "weave_claim_task", "Claim task with atomic lease",
@@ -231,7 +235,7 @@ var registeredTools = []toolRegistration{
 	}},
 	{tier: tierCore, writeOnly: true, register: func(s *mcp.Server, api *client) {
 		addTool(s, "weave_submit_for_review", "Submit task for human review",
-			"Attach branch, commit SHA, diff/test summaries, and artifact links, release the lease, record version history, and move the task to review.", false, false, api.submitForReview)
+			"Attach branch, commit SHA, diff/test summaries, artifact links, and optional acceptanceCriteria updates, release the lease, record version history, and move the task to review.", false, false, api.submitForReview)
 	}},
 	{tier: tierCore, writeOnly: true, register: func(s *mcp.Server, api *client) {
 		addTool(s, "weave_report_discovered_task", "Report discovered task",
@@ -239,7 +243,7 @@ var registeredTools = []toolRegistration{
 	}},
 	{tier: tierCore, writeOnly: true, register: func(s *mcp.Server, api *client) {
 		addTool(s, "weave_batch_mutate", "Atomic batch mutate",
-			"Atomically create a subtree, update task statuses, reorder siblings (beforeId/afterId), or safely move leaf tasks to trash with idempotent requestId.", false, true, api.batchMutate)
+			"Atomically create a subtree, update task statuses/acceptanceCriteria, reorder siblings (beforeId/afterId), or safely move leaf tasks to trash with idempotent requestId.", false, true, api.batchMutate)
 	}},
 
 	// --- Optional Media Tier (only registered when grant has allowImages: true) ---

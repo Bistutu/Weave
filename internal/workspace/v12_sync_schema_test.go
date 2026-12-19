@@ -172,8 +172,8 @@ func TestSchemaV12MigrationIdempotentFromV11AndBackupV8Isolation(t *testing.T) {
 	defer s.Close()
 
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 12 {
-		t.Fatalf("expected schema version 12, got %d (%v)", version, err)
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
+		t.Fatalf("expected schema version %d, got %d (%v)", currentSchemaVersion, version, err)
 	}
 
 	// Re-running migrateToV12 manually must be 100% idempotent.
@@ -231,8 +231,8 @@ func TestSchemaV12MigrationIdempotentFromV11AndBackupV8Isolation(t *testing.T) {
 	}
 	defer bdb.Close()
 	var bver, leaked int
-	if err := bdb.QueryRowContext(ctx, "PRAGMA user_version").Scan(&bver); err != nil || bver != 8 {
-		t.Fatalf("backup version = %d, want 8 (%v)", bver, err)
+	if err := bdb.QueryRowContext(ctx, "PRAGMA user_version").Scan(&bver); err != nil || bver != backupSchemaVersion {
+		t.Fatalf("backup version = %d, want %d (%v)", bver, backupSchemaVersion, err)
 	}
 	if err := bdb.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE name IN ('op_log', 'sync_state')").Scan(&leaked); err != nil || leaked != 0 {
 		t.Fatalf("op_log or sync_state leaked into backup: count=%d (%v)", leaked, err)

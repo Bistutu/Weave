@@ -35,9 +35,10 @@ type PlanItem struct {
 	Tags           []string   `json:"tags,omitempty" jsonschema:"Optional tags (up to 16)"`
 	DueAt          string     `json:"dueAt,omitempty" jsonschema:"Optional due date/time (RFC3339 or YYYY-MM-DD)"`
 	DeferUntil     string     `json:"deferUntil,omitempty" jsonschema:"Optional defer-until date/time (RFC3339 or YYYY-MM-DD)"`
-	RecurrenceRule string     `json:"recurrenceRule,omitempty" jsonschema:"Optional recurrence: daily, weekdays, weekly or monthly"`
-	DependsOn      []int64    `json:"dependsOn,omitempty" jsonschema:"IDs of existing prerequisite tasks"`
-	DependsOnKeys  []string   `json:"dependsOnKeys,omitempty" jsonschema:"Keys of prerequisite tasks in this submission"`
+	RecurrenceRule     string                `json:"recurrenceRule,omitempty" jsonschema:"Optional recurrence: daily, weekdays, weekly or monthly"`
+	AcceptanceCriteria []AcceptanceCriterion `json:"acceptanceCriteria,omitempty" jsonschema:"Optional acceptance criteria checklist (up to 32 items)"`
+	DependsOn          []int64               `json:"dependsOn,omitempty" jsonschema:"IDs of existing prerequisite tasks"`
+	DependsOnKeys      []string              `json:"dependsOnKeys,omitempty" jsonschema:"Keys of prerequisite tasks in this submission"`
 }
 
 var planKey = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$`)
@@ -46,7 +47,8 @@ func (item PlanItem) fields(projectID int64) TaskFields {
 	return TaskFields{
 		ProjectID: projectID, Status: item.Status, Priority: item.Priority, Markers: item.Markers,
 		Owner: item.Owner, Notes: item.Notes, Link: item.Link, Links: item.Links, Tags: item.Tags,
-		DueAt: item.DueAt, DeferUntil: item.DeferUntil, RecurrenceRule: item.RecurrenceRule, DependsOn: item.DependsOn,
+		DueAt: item.DueAt, DeferUntil: item.DeferUntil, RecurrenceRule: item.RecurrenceRule,
+		AcceptanceCriteria: item.AcceptanceCriteria, DependsOn: item.DependsOn,
 	}
 }
 
@@ -76,6 +78,7 @@ func normalizePlan(input *PlanInput) (map[string]int, map[string][]int, []int, e
 		item.Title, item.Owner, item.Notes, item.Link = title, fields.Owner, fields.Notes, fields.Link
 		item.Links, item.Tags = fields.Links, fields.Tags
 		item.DueAt, item.DeferUntil, item.RecurrenceRule = fields.DueAt, fields.DeferUntil, fields.RecurrenceRule
+		item.AcceptanceCriteria = fields.AcceptanceCriteria
 		item.Markers = fields.Markers
 		item.DependsOn = slices.Clone(item.DependsOn)
 		item.DependsOnKeys = slices.Clone(item.DependsOnKeys)
