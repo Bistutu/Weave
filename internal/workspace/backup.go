@@ -13,7 +13,8 @@ import (
 )
 
 const backupApplicationID = 0x50415241
-const backupSchemaVersion = 6
+const backupSchemaVersion = 7
+const backupSchemaV6 = 6
 const backupSchemaV5 = 5
 const backupSchemaBeforeMarks = 4
 const backupSchemaBeforeProjectOrder = 3
@@ -122,13 +123,21 @@ func (s *Store) ImportBackupWithReceipt(ctx context.Context, filename string, re
 	snapshot, _, err := backup.snapshot(ctx, true, nil, snapshotLegacy{
 		projectOrder: version == backupSchemaBeforeProjectOrder,
 		marks:        version < backupSchemaV5,
-		v10:          version < backupSchemaVersion,
+		v10:          version < backupSchemaV6,
+		v11:          version < backupSchemaVersion,
 	})
 	if err != nil {
 		return BackupImport{}, badBackup(ctx)
 	}
 	if err := validateBackupTasks(snapshot); err != nil {
 		return BackupImport{}, err
+	}
+	var backupRuns []TaskRun
+	if version >= backupSchemaVersion {
+		backupRuns, err = readBackupTaskRuns(ctx, source, snapshot.Tasks)
+		if err != nil {
+			return BackupImport{}, err
+		}
 	}
 	// Decode images before reserving the connection used by the active workspace.
 	if err := validateBackupImages(ctx, source); err != nil {
@@ -156,6 +165,11 @@ func (s *Store) ImportBackupWithReceipt(ctx context.Context, filename string, re
 			tasks, err := insertBackupProjects(ctx, tx, snapshot)
 			if err != nil {
 				return Change{}, err
+			}
+			if len(backupRuns) > 0 {
+				if err := insertBackupTaskRuns(ctx, tx, backupRuns, tasks); err != nil {
+					return Change{}, err
+				}
 			}
 			result.Images, err = insertBackupImages(ctx, source, tx, tasks)
 			if err != nil {
@@ -199,7 +213,7 @@ func verifyBackup(ctx context.Context, source *sql.DB) (int, error) {
 	if version > backupSchemaVersion {
 		return 0, InvalidInput("这份备份由新版 Weave 保存，请更新应用后导入。")
 	}
-	if version != backupSchemaVersion && version != backupSchemaV5 && version != backupSchemaBeforeMarks && version != backupSchemaBeforeProjectOrder {
+	if version != backupSchemaVersion && version != backupSchemaV6 && version != backupSchemaV5 && version != backupSchemaBeforeMarks && version != backupSchemaBeforeProjectOrder {
 		return 0, badBackup(ctx)
 	}
 	err := source.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema
@@ -249,6 +263,11 @@ func validateBackupTasks(snapshot Snapshot) error {
 		}
 		for _, dep := range task.DependsOn {
 			if tasks[dep].ID == 0 {
+				return invalid
+			}
+		}
+		for _, edge := range task.DependencyEdges {
+			if edge.PrerequisiteID == task.ID || tasks[edge.PrerequisiteID].ID == 0 || validateDependencyKind(edge.Kind) != nil {
 				return invalid
 			}
 		}
@@ -336,12 +355,20 @@ func insertBackupProjects(ctx context.Context, tx *sql.Tx, snapshot Snapshot) (m
 				return nil, err
 			}
 		}
-		refs := make([]int64, len(t.DependsOn))
-		for i, dep := range t.DependsOn {
-			refs[i] = tasks[dep]
-		}
-		if err := insertEdges(ctx, tx, tasks[t.ID], refs); err != nil {
-			return nil, err
+		if len(t.DependencyEdges) > 0 {
+			for _, edge := range t.DependencyEdges {
+				if err := insertTypedEdge(ctx, tx, tasks[t.ID], tasks[edge.PrerequisiteID], edge.Kind); err != nil {
+					return nil, err
+				}
+			}
+		} else {
+			refs := make([]int64, len(t.DependsOn))
+			for i, dep := range t.DependsOn {
+				refs[i] = tasks[dep]
+			}
+			if err := insertEdges(ctx, tx, tasks[t.ID], refs); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return tasks, nil

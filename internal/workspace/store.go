@@ -50,7 +50,29 @@ const taskColumns = "id, project_id, title, status, priority, markers, owner, ve
 const legacyV10TaskColumns = "id, project_id, title, status, priority, markers, owner, version, COALESCE(parent_id, 0), position, '', '', '', '', '', '', '[]'"
 const legacyMarksTaskColumns = "id, project_id, title, status, '', '', owner, version, COALESCE(parent_id, 0), position, '', '', '', '', '', '', '[]'"
 const taskSummaryColumns = taskColumns + ", SUBSTR(notes, 1, 200), (link != '' OR (links != '' AND links != '[]'))"
-const currentSchemaVersion = 10
+const currentSchemaVersion = 11
+
+const taskRunsSchema = `
+CREATE TABLE IF NOT EXISTS task_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  agent_name TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('running','review','approved','rejected','failed')),
+  branch TEXT NOT NULL DEFAULT '',
+  commit_sha TEXT NOT NULL DEFAULT '',
+  diff_summary TEXT NOT NULL DEFAULT '',
+  test_summary TEXT NOT NULL DEFAULT '',
+  artifact_links TEXT NOT NULL DEFAULT '[]',
+  review_note TEXT NOT NULL DEFAULT '',
+  lease_expires_at TEXT NOT NULL DEFAULT '',
+  heartbeat_at TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL DEFAULT '',
+  finished_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS task_runs_by_task ON task_runs(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS task_runs_by_status ON task_runs(status, lease_expires_at);
+`
 
 const taskMarksSchema = `
 ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT '' CHECK (priority IN ('','urgent','high','medium','low'));
@@ -76,6 +98,14 @@ func (s *Store) reader() *sql.DB {
 		return s.readDB
 	}
 	return s.db
+}
+
+// DBPath returns the absolute database file path, or "" for in-memory stores.
+func (s *Store) DBPath() string {
+	if s == nil || s.isMem {
+		return ""
+	}
+	return s.dbPath
 }
 
 func Open(ctx context.Context, filename string) (*Store, error) {
@@ -276,6 +306,22 @@ func migrateToV10(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+func migrateToV11(ctx context.Context, tx *sql.Tx) error {
+	if err := ensureColumn(ctx, tx, "dependencies", "kind",
+		"ALTER TABLE dependencies ADD COLUMN kind TEXT NOT NULL DEFAULT 'blocks' CHECK (kind IN ('blocks','discovered_from','waits_for'))"); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, tx, "deleted_dependencies", "kind",
+		"ALTER TABLE deleted_dependencies ADD COLUMN kind TEXT NOT NULL DEFAULT 'blocks'"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, taskRunsSchema); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "PRAGMA user_version = 11")
+	return err
+}
+
 func (s *Store) migrate(ctx context.Context, example bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -287,7 +333,7 @@ func (s *Store) migrate(ctx context.Context, example bool) error {
 		return err
 	}
 	var orderedBackup, markedBackup bool
-	if version == backupSchemaVersion || version == backupSchemaV5 || version == backupSchemaBeforeMarks {
+	if version == backupSchemaVersion || version == backupSchemaV6 || version == backupSchemaV5 || version == backupSchemaBeforeMarks {
 		var applicationID int
 		if err := tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationID); err != nil {
 			return err
@@ -359,6 +405,11 @@ func (s *Store) migrate(ctx context.Context, example bool) error {
 		if err := migrateToV10(ctx, tx); err != nil {
 			return err
 		}
+		fallthrough
+	case 10:
+		if err := migrateToV11(ctx, tx); err != nil {
+			return err
+		}
 	case currentSchemaVersion:
 	default:
 		return fmt.Errorf("database format %d is newer than this version", version)
@@ -385,6 +436,7 @@ type snapshotLegacy struct {
 	projectOrder bool
 	marks        bool
 	v10          bool
+	v11          bool
 }
 
 func (s *Store) Snapshot(ctx context.Context, detail bool) (Snapshot, error) {
@@ -468,13 +520,19 @@ func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int6
 		return data, false, err
 	}
 
-	edges, err := tx.QueryContext(ctx, "SELECT task_id, prerequisite_id FROM dependencies ORDER BY task_id, prerequisite_id")
+	edgeQuery := "SELECT task_id, prerequisite_id, kind FROM dependencies ORDER BY task_id, prerequisite_id"
+	if legacy.v11 {
+		edgeQuery = "SELECT task_id, prerequisite_id, 'blocks' FROM dependencies ORDER BY task_id, prerequisite_id"
+	}
+	edges, err := tx.QueryContext(ctx, edgeQuery)
 	if err != nil {
 		return data, false, err
 	}
+	edgeCollector := newTaskEdgeCollector()
 	for edges.Next() {
 		var to, from int64
-		if err := edges.Scan(&to, &from); err != nil {
+		var kind string
+		if err := edges.Scan(&to, &from, &kind); err != nil {
 			edges.Close()
 			return data, false, err
 		}
@@ -483,11 +541,16 @@ func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int6
 			edges.Close()
 			return data, false, fmt.Errorf("dependency belongs to missing task %d", to)
 		}
-		task := &data.Tasks[index]
-		task.DependsOn = append(task.DependsOn, from)
+		edgeCollector.add(index, &data.Tasks[index], from, kind)
 	}
 	if err := edges.Err(); err != nil {
 		return data, false, err
+	}
+	edgeCollector.finalize(data.Tasks)
+	if !legacy.v11 {
+		if err := fillSnapshotActiveRuns(ctx, tx, data.Tasks, byID, nowUTC()); err != nil {
+			return data, false, err
+		}
 	}
 	if !legacy.v10 {
 		views, err := readSavedViews(ctx, tx)
@@ -584,19 +647,42 @@ func readTask(ctx context.Context, tx *sql.Tx, id int64) (Task, error) {
 	if err != nil {
 		return task, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT prerequisite_id FROM dependencies WHERE task_id = ? ORDER BY prerequisite_id", id)
+	rows, err := tx.QueryContext(ctx, "SELECT prerequisite_id, kind FROM dependencies WHERE task_id = ? ORDER BY prerequisite_id", id)
 	if err != nil {
 		return task, err
 	}
 	defer rows.Close()
+	var allEdges []DependencyEdge
+	hasNonBlocks := false
 	for rows.Next() {
 		var dep int64
-		if err := rows.Scan(&dep); err != nil {
+		var kind string
+		if err := rows.Scan(&dep, &kind); err != nil {
 			return task, err
 		}
-		task.DependsOn = append(task.DependsOn, dep)
+		if isBlockingDependencyKind(kind) {
+			task.DependsOn = append(task.DependsOn, dep)
+		}
+		if kind != "" && kind != DepKindBlocks {
+			hasNonBlocks = true
+		}
+		if kind == "" {
+			kind = DepKindBlocks
+		}
+		allEdges = append(allEdges, DependencyEdge{PrerequisiteID: dep, Kind: kind})
 	}
-	return task, rows.Err()
+	if err := rows.Err(); err != nil {
+		return task, err
+	}
+	if hasNonBlocks {
+		task.DependencyEdges = allEdges
+	}
+	activeRun, err := readTaskActiveRun(ctx, tx, id, nowUTC())
+	if err != nil {
+		return task, err
+	}
+	task.ActiveRun = activeRun
+	return task, nil
 }
 
 func readTaskDetails(ctx context.Context, tx *sql.Tx, id, projectID int64) (Task, error) {
@@ -769,12 +855,13 @@ func validateReferences(ctx context.Context, tx *sql.Tx, id int64, fields TaskFi
 	if id == 0 {
 		return nil
 	}
-	// Starting at the proposed dependencies, follow their prerequisites. Reaching
-	// the edited task means the change would form a self-loop or a longer cycle.
+	// Starting at the proposed blocking dependencies, follow their blocking prerequisites.
+	// Informational 'discovered_from' edges do not block execution or create blocking cycles.
 	var cycle bool
 	query := `WITH RECURSIVE ancestors(id) AS (
 		SELECT id FROM tasks WHERE id IN (` + placeholders + `)
 		UNION SELECT dependencies.prerequisite_id FROM dependencies JOIN ancestors ON dependencies.task_id = ancestors.id
+		WHERE dependencies.kind IN ('blocks', 'waits_for')
 	) SELECT EXISTS(SELECT 1 FROM ancestors WHERE id = ?)`
 	if err := tx.QueryRowContext(ctx, query, append(args, id)...).Scan(&cycle); err != nil {
 		return err
@@ -787,11 +874,24 @@ func validateReferences(ctx context.Context, tx *sql.Tx, id int64, fields TaskFi
 
 func insertEdges(ctx context.Context, tx *sql.Tx, id int64, prerequisites []int64) error {
 	for _, dep := range prerequisites {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO dependencies VALUES (?, ?)", id, dep); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO dependencies(task_id, prerequisite_id, kind) VALUES (?, ?, 'blocks')", id, dep); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func insertTypedEdge(ctx context.Context, tx *sql.Tx, taskID, prerequisiteID int64, kind string) error {
+	if kind == "" {
+		kind = DepKindBlocks
+	}
+	if err := validateDependencyKind(kind); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx,
+		"INSERT INTO dependencies(task_id, prerequisite_id, kind) VALUES (?, ?, ?) ON CONFLICT(task_id, prerequisite_id) DO UPDATE SET kind = excluded.kind",
+		taskID, prerequisiteID, kind)
+	return err
 }
 
 func insertTask(ctx context.Context, tx *sql.Tx, title string, fields TaskFields, parentID, position int64) (Task, error) {
@@ -914,11 +1014,29 @@ func editTask(ctx context.Context, tx *sql.Tx, id int64, from topicLocation, tit
 	if err != nil {
 		return Change{}, err
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM dependencies WHERE task_id = ?", id); err != nil {
+	// Preserve existing 'waits_for' kinds on retained blocking dependencies and keep 'discovered_from' lineage intact.
+	existingKinds := make(map[int64]string)
+	if kindRows, kerr := tx.QueryContext(ctx, "SELECT prerequisite_id, kind FROM dependencies WHERE task_id = ? AND kind IN ('blocks', 'waits_for')", id); kerr == nil {
+		for kindRows.Next() {
+			var pid int64
+			var k string
+			if scanErr := kindRows.Scan(&pid, &k); scanErr == nil {
+				existingKinds[pid] = k
+			}
+		}
+		kindRows.Close()
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM dependencies WHERE task_id = ? AND kind IN ('blocks', 'waits_for')", id); err != nil {
 		return Change{}, err
 	}
-	if err := insertEdges(ctx, tx, id, input.DependsOn); err != nil {
-		return Change{}, err
+	for _, dep := range input.DependsOn {
+		kind := existingKinds[dep]
+		if kind == "" {
+			kind = DepKindBlocks
+		}
+		if err := insertTypedEdge(ctx, tx, id, dep, kind); err != nil {
+			return Change{}, err
+		}
 	}
 	task, err := readTask(ctx, tx, id)
 	if err != nil {

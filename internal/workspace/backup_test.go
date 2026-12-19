@@ -108,7 +108,7 @@ func TestBrokenBackupLeavesWorkspaceUnchanged(t *testing.T) {
 		"missing backup marker": "PRAGMA application_id = 0",
 		"future version":        "PRAGMA user_version = 500",
 		"parent cycle":          "UPDATE tasks SET parent_id = 3 WHERE id = 2",
-		"dependency cycle":      "INSERT INTO dependencies VALUES (2, 3)",
+		"dependency cycle":      "INSERT INTO dependencies(task_id, prerequisite_id) VALUES (2, 3)",
 		"missing project":       "UPDATE tasks SET project_id = 7000 WHERE id = 3",
 		"orphaned attachment":   "UPDATE task_images SET task_id = 7000",
 		"damaged attachment":    "UPDATE task_images SET original = x'0161'",

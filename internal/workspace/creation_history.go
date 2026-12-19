@@ -71,7 +71,7 @@ func (s *Store) UndoTaskCreation(ctx context.Context, requestID string, tasks []
 			}
 		}
 		for _, edge := range edges {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO deleted_dependencies VALUES (?, ?)", edge.task, edge.prerequisite); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO deleted_dependencies(task_id, prerequisite_id, kind) VALUES (?, ?, ?)", edge.task, edge.prerequisite, edge.kind); err != nil {
 				return Change{}, err
 			}
 		}
@@ -168,6 +168,7 @@ func creationRemovalOrder(ctx context.Context, tx *sql.Tx, requestID string, tas
 
 type creationDependency struct {
 	task, prerequisite int64
+	kind               string
 }
 
 // Dependency order is independent of hierarchy order. Hold links within the
@@ -176,7 +177,7 @@ func detachCreationDependencies(ctx context.Context, tx *sql.Tx, requestID strin
 	rows, err := tx.QueryContext(ctx, `WITH members AS (`+creationMembers+`)
 		DELETE FROM dependencies
 		WHERE task_id IN (SELECT id FROM members) AND prerequisite_id IN (SELECT id FROM members)
-		RETURNING task_id, prerequisite_id`, requestID)
+		RETURNING task_id, prerequisite_id, kind`, requestID)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +185,7 @@ func detachCreationDependencies(ctx context.Context, tx *sql.Tx, requestID strin
 	var edges []creationDependency
 	for rows.Next() {
 		var edge creationDependency
-		if err := rows.Scan(&edge.task, &edge.prerequisite); err != nil {
+		if err := rows.Scan(&edge.task, &edge.prerequisite, &edge.kind); err != nil {
 			return nil, err
 		}
 		edges = append(edges, edge)

@@ -24,33 +24,72 @@ type TaskLink struct {
 	Label string `json:"label,omitempty"`
 }
 
+const (
+	DepKindBlocks         = "blocks"
+	DepKindDiscoveredFrom = "discovered_from"
+	DepKindWaitsFor       = "waits_for"
+)
+
+type DependencyEdge struct {
+	PrerequisiteID int64  `json:"prerequisiteId"`
+	Kind           string `json:"kind"`
+}
+
+type ActiveRunSummary struct {
+	ID             int64  `json:"id"`
+	AgentName      string `json:"agentName"`
+	Status         string `json:"status"`
+	Branch         string `json:"branch,omitempty"`
+	LeaseExpiresAt string `json:"leaseExpiresAt,omitempty"`
+}
+
+type TaskRun struct {
+	ID             int64      `json:"id"`
+	TaskID         int64      `json:"taskId"`
+	AgentName      string     `json:"agentName"`
+	SessionID      string     `json:"sessionId,omitempty"`
+	Status         string     `json:"status"`
+	Branch         string     `json:"branch,omitempty"`
+	CommitSHA      string     `json:"commitSha,omitempty"`
+	DiffSummary    string     `json:"diffSummary,omitempty"`
+	TestSummary    string     `json:"testSummary,omitempty"`
+	ArtifactLinks  []TaskLink `json:"artifactLinks,omitempty"`
+	ReviewNote     string     `json:"reviewNote,omitempty"`
+	LeaseExpiresAt string     `json:"leaseExpiresAt,omitempty"`
+	HeartbeatAt    string     `json:"heartbeatAt,omitempty"`
+	StartedAt      string     `json:"startedAt"`
+	FinishedAt     string     `json:"finishedAt,omitempty"`
+}
+
 type Task struct {
-	ID             int64       `json:"id"`
-	ProjectID      int64       `json:"projectId"`
-	ParentID       int64       `json:"parentId"`
-	Position       int64       `json:"position"`
-	Title          string      `json:"title"`
-	Status         string      `json:"status"`
-	Priority       string      `json:"priority,omitempty"`
-	Markers        []string    `json:"markers,omitempty"`
-	Owner          string      `json:"owner"`
-	Notes          string      `json:"notes,omitempty"`
-	Link           string      `json:"link,omitempty"`
-	Links          []TaskLink  `json:"links,omitempty"`
-	Tags           []string    `json:"tags,omitempty"`
-	CreatedAt      string      `json:"createdAt,omitempty"`
-	UpdatedAt      string      `json:"updatedAt,omitempty"`
-	CompletedAt    string      `json:"completedAt,omitempty"`
-	DueAt          string      `json:"dueAt,omitempty"`
-	DeferUntil     string      `json:"deferUntil,omitempty"`
-	RecurrenceRule string      `json:"recurrenceRule,omitempty"`
-	NoteSnippet    string      `json:"noteSnippet,omitempty"`
-	ImageCount     int         `json:"imageCount,omitempty"`
-	CoverImageID   int64       `json:"coverImageId,omitempty"`
-	HasLink        bool        `json:"hasLink,omitempty"`
-	DependsOn      []int64     `json:"dependsOn"`
-	Version        int         `json:"version"`
-	Images         []TaskImage `json:"images,omitempty"`
+	ID              int64             `json:"id"`
+	ProjectID       int64             `json:"projectId"`
+	ParentID        int64             `json:"parentId"`
+	Position        int64             `json:"position"`
+	Title           string            `json:"title"`
+	Status          string            `json:"status"`
+	Priority        string            `json:"priority,omitempty"`
+	Markers         []string          `json:"markers,omitempty"`
+	Owner           string            `json:"owner"`
+	Notes           string            `json:"notes,omitempty"`
+	Link            string            `json:"link,omitempty"`
+	Links           []TaskLink        `json:"links,omitempty"`
+	Tags            []string          `json:"tags,omitempty"`
+	CreatedAt       string            `json:"createdAt,omitempty"`
+	UpdatedAt       string            `json:"updatedAt,omitempty"`
+	CompletedAt     string            `json:"completedAt,omitempty"`
+	DueAt           string            `json:"dueAt,omitempty"`
+	DeferUntil      string            `json:"deferUntil,omitempty"`
+	RecurrenceRule  string            `json:"recurrenceRule,omitempty"`
+	NoteSnippet     string            `json:"noteSnippet,omitempty"`
+	ImageCount      int               `json:"imageCount,omitempty"`
+	CoverImageID    int64             `json:"coverImageId,omitempty"`
+	HasLink         bool              `json:"hasLink,omitempty"`
+	DependsOn       []int64           `json:"dependsOn"`
+	DependencyEdges []DependencyEdge  `json:"dependencyEdges,omitempty"`
+	ActiveRun       *ActiveRunSummary `json:"activeRun,omitempty"`
+	Version         int               `json:"version"`
+	Images          []TaskImage       `json:"images,omitempty"`
 }
 
 type SavedView struct {
@@ -80,6 +119,15 @@ type SavedViewPatch struct {
 type Snapshot struct {
 	Format     int         `json:"format"`
 	Revision   int64       `json:"revision"`
+	Projects   []Project   `json:"projects"`
+	Tasks      []Task      `json:"tasks"`
+	SavedViews []SavedView `json:"savedViews,omitempty"`
+}
+
+type ProjectSnapshot struct {
+	Format     int         `json:"format"`
+	Revision   int64       `json:"revision"`
+	Project    Project     `json:"project"`
 	Projects   []Project   `json:"projects"`
 	Tasks      []Task      `json:"tasks"`
 	SavedViews []SavedView `json:"savedViews,omitempty"`
@@ -231,9 +279,32 @@ type MarksEdit struct {
 }
 
 var (
-	ErrNotFound = errors.New("找不到这条记录，可能已在另一窗口删除。")
-	ErrConflict = errors.New("这条记录已在另一窗口更新，请载入最新版本。")
+	ErrNotFound      = errors.New("找不到这条记录，可能已在另一窗口删除。")
+	ErrConflict      = errors.New("这条记录已在另一窗口更新，请载入最新版本。")
+	ErrLeaseConflict = errors.New("这项任务正被其他 Agent 执行中，请稍后重试或选择其他就绪任务。")
 )
+
+func validateDependencyKind(kind string) error {
+	switch kind {
+	case DepKindBlocks, DepKindDiscoveredFrom, DepKindWaitsFor:
+		return nil
+	default:
+		return InvalidInput("无效的依赖关系类型（仅支持 blocks、discovered_from 或 waits_for）。")
+	}
+}
+
+func isBlockingDependencyKind(kind string) bool {
+	return kind == "" || kind == DepKindBlocks || kind == DepKindWaitsFor
+}
+
+func validateRunStatus(status string) error {
+	switch status {
+	case "running", "review", "approved", "rejected", "failed":
+		return nil
+	default:
+		return InvalidInput("无效的任务运行状态。")
+	}
+}
 
 type InvalidInput string
 

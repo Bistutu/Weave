@@ -202,8 +202,8 @@ func archiveProjectRows(ctx context.Context, tx *sql.Tx, id int64, count int) er
 			(SELECT revision FROM workspace_meta),
 			(SELECT COALESCE(sum(length(original) + length(thumbnail)), 0) FROM task_images WHERE task_id = tasks.id), ''
 		FROM tasks WHERE project_id = ?`,
-		`INSERT INTO deleted_dependencies (task_id, prerequisite_id)
-		SELECT edge.task_id, edge.prerequisite_id FROM dependencies AS edge
+		`INSERT INTO deleted_dependencies (task_id, prerequisite_id, kind)
+		SELECT edge.task_id, edge.prerequisite_id, edge.kind FROM dependencies AS edge
 		JOIN tasks ON tasks.id = edge.task_id WHERE tasks.project_id = ?`,
 		`INSERT INTO deleted_images (id, task_id, name, mime, original, thumbnail)
 		SELECT images.id, images.task_id, images.name, images.mime, images.original, images.thumbnail
@@ -263,8 +263,8 @@ func restoreProjectRows(ctx context.Context, tx *sql.Tx, id int64, revision int6
 		return 0, err
 	}
 	for _, statement := range []string{
-		`INSERT INTO dependencies (task_id, prerequisite_id)
-		SELECT edge.task_id, edge.prerequisite_id FROM deleted_dependencies AS edge
+		`INSERT INTO dependencies (task_id, prerequisite_id, kind)
+		SELECT edge.task_id, edge.prerequisite_id, edge.kind FROM deleted_dependencies AS edge
 		JOIN tasks AS prerequisite ON prerequisite.id = edge.prerequisite_id
 		WHERE edge.task_id IN (` + members + `)`,
 		`INSERT INTO task_images (id, task_id, name, mime, original, thumbnail)

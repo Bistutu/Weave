@@ -33,7 +33,8 @@ func (s *Store) writeTaskChange(ctx context.Context, requestID, operation string
 func (s *Store) writeTaskChangeInProject(ctx context.Context, requestID, operation string, taskID, scope int64, input any,
 	mutate func(*sql.Tx) (Change, error)) (Change, error) {
 	switch operation {
-	case "title", "status", "marks", "edit", "placement", "patch", "restore-version":
+	case "title", "status", "marks", "edit", "placement", "patch", "restore-version",
+		"claim", "submit-review", "review-approve", "review-reject":
 		apply := mutate
 		mutate = func(tx *sql.Tx) (Change, error) {
 			if err := rememberTaskVersion(ctx, tx, taskID, operation); err != nil {

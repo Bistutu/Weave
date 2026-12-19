@@ -98,8 +98,8 @@ func archiveTaskRow(ctx context.Context, tx *sql.Tx, id int64, location topicLoc
 		return InvalidInput("这次操作的图片超过可恢复的容量。")
 	}
 	*budget -= imageBytes
-	if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_dependencies (task_id, prerequisite_id)
-		SELECT task_id, prerequisite_id FROM dependencies WHERE task_id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_dependencies (task_id, prerequisite_id, kind)
+		SELECT task_id, prerequisite_id, kind FROM dependencies WHERE task_id = ?`, id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_images (id, task_id, name, mime, original, thumbnail)
@@ -186,8 +186,8 @@ func restoreArchivedRow(ctx context.Context, tx *sql.Tx, deleted TopicVersion, c
 }
 
 func restoreArchivedContents(ctx context.Context, tx *sql.Tx, id int64) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO dependencies (task_id, prerequisite_id)
-			SELECT task_id, prerequisite_id FROM deleted_dependencies WHERE task_id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO dependencies (task_id, prerequisite_id, kind)
+			SELECT task_id, prerequisite_id, kind FROM deleted_dependencies WHERE task_id = ?`, id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO task_images (id, task_id, name, mime, original, thumbnail)
