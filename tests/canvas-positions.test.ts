@@ -52,7 +52,7 @@ test('drops malformed offsets while keeping valid canvases and tolerates unavail
   let raw = JSON.stringify([
     null, [2, {}], ['bad'], ['negative', { left: -1, top: 0, zoom: 1 }],
     ['missing', { left: 0, zoom: 1 }], ['negative-top', { left: 0, top: -1, zoom: 1 }],
-    ['small', { left: 0, top: 0, zoom: .25 }], ['large', { left: 0, top: 0, zoom: 2 }],
+    ['small', { left: 0, top: 0, zoom: .2 }], ['large', { left: 0, top: 0, zoom: 2 }],
     ['string', { left: 0, top: 0, zoom: '1' }], ['valid', { left: 3, top: 12, zoom: .85 }],
   ])
   const storage = {

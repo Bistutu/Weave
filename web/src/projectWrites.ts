@@ -11,4 +11,6 @@ export const projectWrites = {
     send<Change>('projects/' + id + '/trash', 'POST', { version, taskCount }),
   restore: (id: number, version: number) =>
     send<Change>('trash/projects/' + id + '/restore', 'POST', { version }),
+  toggleArchive: (id: number, version: number, archived: boolean) =>
+    send<Change>('v1/projects/' + id + '/archive', 'POST', { archived, version }),
 }

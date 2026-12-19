@@ -7,7 +7,7 @@ import { t } from './locale'
 
 const props = defineProps<{ zoom: number; request?: { focus?: () => boolean }; overviewOpen?: boolean }>()
 const emit = defineEmits<{ step: [number]; set: [number]; fit: []; overview: []; dismiss: [] }>()
-const presets = [50, 75, 100, 125, 150]
+const presets = [25, 50, 75, 100, 125, 150]
 const percent = computed(() => Math.round(props.zoom * 100))
 const choosing = ref(false)
 const panel = ref<HTMLElement>()

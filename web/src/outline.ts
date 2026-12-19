@@ -2,7 +2,8 @@ import { firstAtOrAfter } from './layout.ts'
 import type { Box, Point } from './layout.ts'
 import type { Project, Task, TaskIndex } from './model.ts'
 import { cardMarkersHeight, cardPreviewHeight, cardTitleHeight, defaultCardHeight, defaultCardWidth, hasCardMarkers, hasCardPreview } from './cardWidths.ts'
-import type { CardSize } from './preferences.ts'
+import type { CardSize, MindAlign } from './preferences.ts'
+import type { FlexTreeInput } from './flextree.ts'
 
 export const workspaceKey = 'workspace'
 export const draftKey = 'draft'
@@ -177,7 +178,9 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
   viewport?: number
   spacing?: OutlineSpacing
   layout?: FlowLayout
-  dependencies?: typeof import('./outlineProjections.ts')['dependencyLayout']
+  mindAlign?: MindAlign
+  flextree?: (roots: readonly FlexTreeInput[], rowGap: number, startY: number) => Map<string, number>
+  dependencies?: Pick<typeof import('./outlineProjections.ts')['dependencyLayout'], 'ranks' | 'place' | 'connect'>
   index?: TaskIndex
   completed?: ReadonlySet<number>
   cardSize?: CardSize
@@ -295,29 +298,52 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
     }
     const groups = [...lane.byRank].sort(([a], [b]) => a-b)
     if (layout === 'mind') {
-      const span = new Map<string, number>()
-      // Reserve each subtree's pixel height so tall parents don't stretch gaps between short children.
-      for (let i = groups.length-1; i >= 0; i--) {
-        for (const node of groups[i][1]) {
-          let total = 0
-          for (const child of node.children) total += (total ? rowGap : 0) + span.get(child)!
-          span.set(node.topic.key, Math.max(node.height, total))
+      if (options.mindAlign === 'compact' && options.flextree && groups.length) {
+        const laneNodes = new Map<string, MindNode>()
+        for (const [, items] of groups) for (const node of items) laneNodes.set(node.topic.key, node)
+        const toInput = (node: MindNode): FlexTreeInput => ({
+          key: node.topic.key,
+          height: node.height,
+          children: node.children.map(k => laneNodes.get(k)).filter((c): c is MindNode => Boolean(c)).map(toInput),
+        })
+        const placed = options.flextree(groups[0][1].map(toInput), rowGap, y)
+        let laneBottom = y
+        for (const [rank, items] of groups) {
+          const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
+          for (const node of items) {
+            node.x = col.left; node.rank = colIndex
+            node.y = placed.get(node.topic.key) ?? y
+            laneBottom = Math.max(laneBottom, node.y + node.height + rowGap)
+            col.nodes.push(node); nodes.set(node.topic.key, node)
+          }
+          col.nodes.sort((a, b) => a.y - b.y)
         }
-      }
-      const nextY = new Map<string, number>()
-      let laneBottom = y
-      for (const [rank, items] of groups) {
-        const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
-        for (const node of items) {
-          node.x = col.left; node.rank = colIndex
-          const key = node.parentKey ?? '', parent = nodes.get(key)
-          node.y = nextY.get(key) ?? (parent && parent.rank >= 0 ? parent.y : y)
-          const bottom = node.y + span.get(node.topic.key)! + rowGap
-          nextY.set(key, bottom); laneBottom = Math.max(laneBottom, bottom)
-          col.nodes.push(node); nodes.set(node.topic.key, node)
+        y = laneBottom
+      } else {
+        const span = new Map<string, number>()
+        // Reserve each subtree's pixel height so tall parents don't stretch gaps between short children.
+        for (let i = groups.length-1; i >= 0; i--) {
+          for (const node of groups[i][1]) {
+            let total = 0
+            for (const child of node.children) total += (total ? rowGap : 0) + span.get(child)!
+            span.set(node.topic.key, Math.max(node.height, total))
+          }
         }
+        const nextY = new Map<string, number>()
+        let laneBottom = y
+        for (const [rank, items] of groups) {
+          const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
+          for (const node of items) {
+            node.x = col.left; node.rank = colIndex
+            const key = node.parentKey ?? '', parent = nodes.get(key)
+            node.y = nextY.get(key) ?? (parent && parent.rank >= 0 ? parent.y : y)
+            const bottom = node.y + span.get(node.topic.key)! + rowGap
+            nextY.set(key, bottom); laneBottom = Math.max(laneBottom, bottom)
+            col.nodes.push(node); nodes.set(node.topic.key, node)
+          }
+        }
+        y = laneBottom
       }
-      y = laneBottom
     } else if (dependencies) {
       y = dependencies.place(groups, columnByRank, columns, nodes, y, rowGap)
     }

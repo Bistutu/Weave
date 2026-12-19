@@ -18,6 +18,7 @@ export interface WorkspaceKeyHost {
   } | undefined
   hasSnapshot: () => boolean
   settingsOpen: () => boolean
+  paletteOpen?: () => boolean
   navOpen: () => boolean
   optionsOpen: () => boolean
   projectMenuOpen: () => boolean
@@ -28,10 +29,12 @@ export interface WorkspaceKeyHost {
   hasSelected: () => boolean
   replayTaskChange: (command: HistoryCommand) => void
   openSettings: () => void
+  openPalette?: () => void
   addTask: () => void
   showSearch: () => void
   openHelp: () => void
   closeSettings: () => void
+  closePalette?: () => void
   closeProjectMenu: () => void
   closeNavigation: () => void
   closeOptions: (focus?: boolean) => void
@@ -51,6 +54,13 @@ export function runWorkspaceCommand(command: WorkspaceCommand, target: EventTarg
       modal?.matches('.image-preview:not([aria-busy="true"])')
     if ((modalOpen && !imagePreview) || !action || isEditingTarget(target) || host.mind()?.inlineOpening) return false
     if (!repeat) host.replayTaskChange(command)
+    return true
+  }
+  if (command === 'palette') {
+    if (repeat) return true
+    if (host.paletteOpen?.()) { host.closePalette?.(); return true }
+    if (modalOpen) return true
+    host.openPalette?.()
     return true
   }
   if (modalOpen || repeat) return true
@@ -80,9 +90,10 @@ export function handleWorkspaceKey(event: KeyboardEvent, host: WorkspaceKeyHost)
     return
   }
   if (host.modalOpen() || host.openDialog()) {
-    if (event.key === 'Escape' && (host.settingsOpen() || host.mind()?.helpOpen) && !host.openDialog()) {
+    if (event.key === 'Escape' && (host.paletteOpen?.() || host.settingsOpen() || host.mind()?.helpOpen) && !host.openDialog()) {
       event.preventDefault()
-      host.settingsOpen() ? host.closeSettings() : host.mind()?.closeHelp()
+      if (host.paletteOpen?.()) host.closePalette?.()
+      else host.settingsOpen() ? host.closeSettings() : host.mind()?.closeHelp()
     }
     return
   }

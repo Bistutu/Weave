@@ -41,6 +41,7 @@ export interface WorkspaceAppRefs {
   optionsOpen: Ref<boolean>
   detailsOpen: Ref<boolean>
   settingsOpen: Ref<boolean>
+  paletteOpen: Ref<boolean>
   editor: ShallowRef<EditorState | undefined>
   projectMenu: ShallowRef<{ project: Project; e: MouseEvent | KeyboardEvent } | undefined>
   toast: ShallowRef<{ text: string; step?: HistoryStep } | null | undefined>
@@ -144,6 +145,13 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     void nextTick(() => target === 'navigation' ? focusEl(app.navButton.value) : target === 'selection' ? focusWorkspaceSelection() : target?.isConnected && target !== document.body ? focusEl(target) : focusWorkspace())
   }
   const closeSettings = () => { app.settingsOpen.value = false; restoreDialogFocus() }
+  const closePalette = () => { app.paletteOpen.value = false; restoreDialogFocus() }
+  const openPalette = () => {
+    if (app.settingsOpen.value || app.editor.value || openingEditor.value) return
+    rememberDialogFocus()
+    closePopups()
+    app.paletteOpen.value = true
+  }
   const closeEditor = () => { app.editor.value = undefined; restoreDialogFocus() }
   function cutHistory(revision: number) {
     if (app.writeState.undoHistory) app.writeState.undoHistory.cut(revision)
@@ -213,6 +221,44 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     }
   }
 
+  async function archiveProject(project: Project) {
+    try {
+      const { projectWrites } = await import('./projectWrites.ts')
+      const nextArchived = !project.archived
+      const change = await projectWrites.toggleArchive(project.id, project.version, nextArchived)
+      await accept(change, undefined, nextArchived ? '项目已归档' : '已取消归档')
+      if (nextArchived && app.state.project === project.id) app.navigate({ project: null, task: null })
+    } catch (e) {
+      notice(message(e))
+    }
+  }
+  async function createLocalSnapshot() {
+    try {
+      const { dailyApi } = await import('./dailyViews.ts')
+      const reply = await dailyApi.createSnapshot()
+      notice(`已创建本地快照 ${reply.snapshot.name}`)
+    } catch (e) {
+      notice(message(e))
+    }
+  }
+  function cycleTheme() {
+    const order = ['system', 'light', 'dark'] as const
+    const next = order[(order.indexOf(app.preferences.value.theme) + 1) % order.length]
+    app.updatePreferences({ theme: next })
+  }
+  function toggleMindAlign() {
+    const next = app.preferences.value.mindAlign === 'compact' ? 'top' : 'compact'
+    app.updatePreferences({ mindAlign: next })
+  }
+  async function jumpToTask(id: number) {
+    const task = app.index.value.tasks.get(id)
+    if (!task) return
+    if (app.state.view === 'today' || app.state.view === 'review') {
+      app.navigate({ task: id })
+      return
+    }
+    await run('runFocusTaskResult', id)
+  }
   const moveProject = (id: number, anchor: number | undefined, after: boolean) =>
     loadProjectTools().then(m => m.reorderProjects(app.projects, id, anchor, after, accept, app.refresh, notice), e => notice(message(e)))
   function startProjectDrag(event: DragEvent, id: number) {
@@ -275,17 +321,18 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   }
 
   const keyHost = {
-    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || app.mind.value?.helpOpen),
+    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || app.paletteOpen.value || app.mind.value?.helpOpen),
     getUndoAction: (command: HistoryCommand) => app.writeState.undoHistory?.get(command),
     inspectorTaskId: () => app.inspector.value?.taskId, mind: () => app.mind.value,
     hasSnapshot: () => Boolean(app.snapshot.value), settingsOpen: () => app.settingsOpen.value,
+    paletteOpen: () => app.paletteOpen.value,
     navOpen: () => app.navOpen.value, optionsOpen: () => app.optionsOpen.value,
     projectMenuOpen: () => Boolean(app.projectMenu.value), searchActive: () => searchHasFocus() || app.searchOpen.value,
     showInspector: () => Boolean(app.showInspector.value), inLeaves: () => app.state.view === 'leaves',
     hasBranch: () => Boolean(app.state.branch), hasSelected: () => Boolean(app.selected.value),
-    replayTaskChange, openSettings: () => { void run('runOpenSettings') }, addTask: () => addTask(),
+    replayTaskChange, openSettings: () => { void run('runOpenSettings') }, openPalette, addTask: () => addTask(),
     showSearch: () => { void run('runShowSearch') }, openHelp: () => { void run('runOpenHelp') },
-    closeSettings, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
+    closeSettings, closePalette, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
     closeSearch, closeInspector, toggleTerminalView, returnToMap: () => { void returnToMap() },
     clearSelection: () => selectTask(null),
   }
@@ -293,10 +340,10 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   return {
     app, run,
     parseView,
-    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closeEditor,
+    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closePalette, openPalette, closeEditor,
     closeInspector, dismissOptions, restore, imageDrop, pasteOverview, searchConfirm, focusMindInspector,
     navigateScope, switchView, toggleTerminalView, toggleDependencyGraph, pickMindTask, inspectMindTask, toggleMindDetails,
-    selectTask, editProject, addTask, editTask, returnToMap, acceptImages, saveNewTasks, saveTaskDetails,
+    selectTask, editProject, archiveProject, createLocalSnapshot, cycleTheme, toggleMindAlign, jumpToTask, addTask, editTask, returnToMap, acceptImages, saveNewTasks, saveTaskDetails,
     writeTask, writeTopicGroups, changeStatus, changeMarks, pastePlan, replayTaskChange,
     openSettings: () => run('runOpenSettings'),
     toggleOptions: () => run('runToggleOptions', app.optionsOpen, () => focusEl(app.optionsButton.value)),

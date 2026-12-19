@@ -15,7 +15,7 @@ import { createCanvasPositions } from './canvasPositions'
 import type { HistoryStep } from './taskUndo'
 import { api, message, workspaceResourceURL } from './api'
 import { scopedOutline, topicsInScope } from './outline'
-import type { Outline } from './outline'
+import type { FlowLayout, Outline } from './outline'
 import { shortcutLabel } from './shortcuts'
 import { filterLabels, indexTasks, matches, matchesPriority, parseView, priorityLabels, taskQuery, viewQuery, workspaceCounts } from './model'
 import type { Project, Task, ViewState } from './model'
@@ -28,11 +28,14 @@ const WorkspaceOptions = defineAsyncComponent(() => import('./WorkspaceOptions.v
 const WorkspaceNotice = defineAsyncComponent(() => import('./WorkspaceNotice.vue'))
 const TaskBoard = defineAsyncComponent(() => import('./TaskBoard.vue'))
 const TaskInspector = defineAsyncComponent(() => import('./TaskInspector.vue'))
+const DailyFocusView = defineAsyncComponent(() => import('./DailyFocusView.vue'))
 const viewEntries = [
   { view: 'mind' as const, icon: 'mind' as const, key: '' },
   { view: 'map' as const, icon: 'map' as const, key: 'G' },
   { view: 'leaves' as const, icon: 'branch' as const, key: 'L' },
   { view: 'board' as const, icon: 'board' as const, key: '' },
+  { view: 'today' as const, icon: 'ready' as const, key: '' },
+  { view: 'review' as const, icon: 'overview' as const, key: '' },
 ] as const
 const quickLinks = [{ filter: 'all', icon: 'overview' }, { filter: 'ready', icon: 'ready' }, { filter: 'blocked', icon: 'blocked' }] as const
 
@@ -46,6 +49,8 @@ const terminals = shallowRef<typeof import('./terminalTopics')>()
 const loadTerminals = async () => { terminals.value ??= await import('./terminalTopics') }
 const outlineProjections = shallowRef<typeof import('./outlineProjections')>()
 const loadOutlineProjections = async () => { outlineProjections.value ??= await import('./outlineProjections') }
+const dagreLayout = shallowRef<typeof import('./dagreLayout')['dagreDependencyLayout']>()
+const loadDagreLayout = async () => { dagreLayout.value ??= (await import('./dagreLayout')).dagreDependencyLayout }
 const lastView: Partial<Record<MainWorkspaceView, ViewState>> = {}
 let reviewFrom = typeof history.state === 'string' ? history.state : undefined
 const resumed = ref(launch?.resumed ?? false)
@@ -54,7 +59,12 @@ const { motion, systemReduced } = useMotionPreference(preferences)
 const { theme } = useThemePreference(preferences)
 const error = ref('')
 function readWorkspace(revision?: number) {
-  const deps = [folds.restoring, state.view === 'leaves' && !terminals.value && loadTerminals(), projectionPending.value && loadOutlineProjections()].filter(Boolean)
+  const deps = [
+    folds.restoring,
+    state.view === 'leaves' && !terminals.value && loadTerminals(),
+    projectionPending.value && loadOutlineProjections(),
+    state.view === 'map' && !dagreLayout.value && loadDagreLayout(),
+  ].filter(Boolean)
   const snap = api.snapshot(revision)
   return deps.length ? Promise.all([snap, ...deps]).then(([data]) => data) : snap
 }
@@ -92,6 +102,8 @@ const inspector = ref<InstanceType<typeof TaskInspector>>()
 const detailsOpen = ref(false)
 const imagesRevision = ref(0)
 const settingsOpen = ref(false)
+const paletteOpen = ref(false)
+const archivedExpanded = ref(false)
 const editor = shallowRef<EditorState>()
 const projectMenu = shallowRef<{ project: Project; e: MouseEvent | KeyboardEvent }>()
 const ctrl = shallowRef<WorkspaceController>()
@@ -101,13 +113,15 @@ let channel: BroadcastChannel | undefined
 let agentEvents: EventSource | undefined
 
 const projects = computed(() => snapshot.value?.projects ?? [])
+const activeProjects = computed(() => projects.value.filter(p => !p.archived))
+const archivedProjects = computed(() => projects.value.filter(p => p.archived))
 const allTasks = computed(() => snapshot.value?.tasks ?? [])
 const projectIndex = computed(() => new Map(projects.value.map(project => [project.id, project])))
 const project = computed(() => projectIndex.value.get(state.project ?? 0))
 const index = computed(() => indexTasks(allTasks.value))
 const counts = computed(() => workspaceCounts(allTasks.value, index.value))
 const graph = computed<Outline>(previous =>
-  scopedOutline(projects.value, allTasks.value, { projectId: project.value?.id, branch: state.branch }, previous))
+  scopedOutline(state.project ? projects.value : activeProjects.value, allTasks.value, { projectId: project.value?.id, branch: state.branch }, previous))
 const scope = computed(() => {
   const onlyLeaves = state.view === 'leaves'
   if (!state.branch && !onlyLeaves) return project.value ? graph.value.projectTasks! : allTasks.value
@@ -157,18 +171,24 @@ const scopeLabel = computed(() => {
   const name = (b && b.title) || project.value?.name || state.owner || p || (state.filter !== 'all' ? t(filterLabels[state.filter]) : '')
   return state.view !== 'leaves' ? name : (name ? name + ' · ' : '') + t('末端任务')
 })
+const isDailyView = computed(() => state.view === 'today' || state.view === 'review')
+const isDiagramView = computed(() => state.view === 'mind' || state.view === 'map' || state.view === 'leaves')
+const diagramLayout = computed<FlowLayout>(() => state.view === 'map' || state.view === 'leaves' ? state.view : 'mind')
 const filtering = computed(() => state.filter !== 'all' || Boolean(state.priority || state.query || state.owner))
 const projectionPending = computed(() => !outlineProjections.value && (state.view === 'map' || state.view === 'mind' && filtering.value))
 watch(projectionPending, needed => {
   if (needed && snapshot.value) void loadOutlineProjections().catch(e => { if (projectionPending.value) error.value = message(e) })
 })
-const emptyView = computed(() => projectionPending.value || !visible.value.length &&
-  (!projects.value.length || state.view === 'board' || filtering.value && state.view !== 'leaves'))
-const mind = computed(() => emptyView.value ? undefined : canvas.value)
-watch(() => snapshot.value && state.view !== 'leaves' && !filtering.value ? viewQuery(state) : undefined, query => {
+watch(() => state.view === 'map', isMap => {
+  if (isMap && !dagreLayout.value) void loadDagreLayout().catch(() => undefined)
+}, { immediate: true })
+const emptyView = computed(() => !isDailyView.value && (projectionPending.value || !visible.value.length &&
+  (!projects.value.length || state.view === 'board' || filtering.value && state.view !== 'leaves')))
+const mind = computed(() => emptyView.value || !isDiagramView.value ? undefined : canvas.value)
+watch(() => snapshot.value && !isDailyView.value && state.view !== 'leaves' && !filtering.value ? viewQuery(state) : undefined, query => {
   if (query !== undefined) rememberWorkspace(localStorage, query, state.view === 'board' ? 'board' : state.view === 'map' ? 'map' : 'mind')
 }, { flush: 'post' })
-const showInspector = computed(() => state.view === 'board' || detailsOpen.value ? selected.value : undefined)
+const showInspector = computed(() => state.view === 'board' || isDailyView.value || detailsOpen.value ? selected.value : undefined)
 const reviewOrigin = () => state.view === 'leaves' && reviewFrom ? parseView(reviewFrom) : undefined
 const previousView = (view: MainWorkspaceView) => lastView[view] ?? recallWorkspace(localStorage, view)
 function rememberLeavingView(next: ViewState['view']) {
@@ -204,7 +224,7 @@ const focusMindBranch = (branch: number | null) => navigate({ branch })
 const appRefs = {
   state, preferences, motion, systemReduced, snapshot, projects, allTasks, projectIndex, project, index, counts,
   graph, scope, visible, selected, filtering, resumed, error, changing, navOpen, canDockSidebar, sidebarDocked,
-  sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, editor, projectMenu, toast, showInspector,
+  sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, paletteOpen, editor, projectMenu, toast, showInspector,
   workspaceActions, optionsButton, searchButton, navButton, emptyAdd, search, canvas, mind, board, inspector,
   writeState, isDisposed: () => disposed, getRouteRevision: () => routeRevision, bumpRouteRevision: () => { routeRevision++ },
   getReviewFrom: () => reviewFrom, setReviewFrom: (v: string | undefined) => { reviewFrom = v },
@@ -267,7 +287,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'is-mind': state.view !== 'board', 'sidebar-docked': sidebarDocked }" :data-motion="motion"
+  <div class="app-shell" :class="{ 'is-mind': isDiagramView, 'sidebar-docked': sidebarDocked }" :data-motion="motion"
     :style="{ '--ui-text-card': preferences.cardFontSize + 'px' }"
     @keydown.capture="ctrl?.pendingPanelKey($event)"
     @dragover.capture="act('imageDrop', $event)" @dragleave.capture="act('imageDrop', $event)" @drop.capture="act('imageDrop', $event)">
@@ -275,7 +295,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       <div v-if="sidebarOverlay" class="nav-scrim" aria-hidden="true" @click="act('closeNavigation')"></div>
     </Transition>
     <Transition name="sidebar-panel" @before-leave="hideLeavingPanel">
-      <aside v-if="sidebarOverlay || sidebarDocked" class="sidebar" id="workspace-navigation" :aria-label="t('工作区导航')" :inert="settingsOpen || undefined">
+      <aside v-if="sidebarOverlay || sidebarDocked" class="sidebar" id="workspace-navigation" :aria-label="t('工作区导航')" :inert="settingsOpen || paletteOpen || undefined">
       <div class="brand">
         <img src="/brand.svg" alt="" width="39" height="39">
         <strong>Weave</strong>
@@ -307,7 +327,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             <h2>{{ t('项目') }}</h2>
             <button class="icon-button" :aria-label="t('新建项目')" :title="t('新建项目')" :disabled="!snapshot" @click="act('editProject')"><Icon name="plus" :size="17" /></button>
           </div>
-          <div v-for="p in projects" :key="p.id" class="project-row">
+          <div v-for="p in activeProjects" :key="p.id" class="project-row">
             <button class="nav-item project-item" type="button" draggable="true"
               aria-keyshortcuts="F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown" :title="t('{name} · 拖动排序，右键菜单', { name: p.name })"
               :aria-current="project?.id === p.id ? 'page' : undefined" @click="act('navigateScope', 'all', p.id)"
@@ -321,6 +341,27 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             <button type="button" class="icon-button project-row-more" :aria-label="t('项目操作')"
               :title="t('项目操作')" @click.stop="projectMenu = { project: p, e: $event }"><Icon name="menu" :size="14" /></button>
           </div>
+          <div v-if="archivedProjects.length" class="archived-projects">
+            <button type="button" class="archived-projects-toggle" :aria-expanded="archivedExpanded"
+              @click="archivedExpanded = !archivedExpanded">
+              <Icon name="chevron" :size="12" :class="{ rotated: archivedExpanded }" />
+              <span>{{ t('已归档项目') }}</span>
+              <small>{{ archivedProjects.length }}</small>
+            </button>
+            <div v-if="archivedExpanded" class="archived-projects-list">
+              <div v-for="p in archivedProjects" :key="p.id" class="project-row">
+                <button class="nav-item project-item archived-project-item" type="button"
+                  :aria-current="project?.id === p.id ? 'page' : undefined" @click="act('navigateScope', 'all', p.id)"
+                  @contextmenu.prevent="projectMenu = { project: p, e: $event }">
+                  <span class="project-glyph" :data-color="p.color"><Icon name="project" :size="13" /></span>
+                  <span :title="p.name">{{ p.name }}</span>
+                  <small>{{ counts.projects.get(p.id) ?? 0 }}</small>
+                </button>
+                <button type="button" class="icon-button project-row-more" :aria-label="t('项目操作')"
+                  :title="t('项目操作')" @click.stop="projectMenu = { project: p, e: $event }"><Icon name="menu" :size="14" /></button>
+              </div>
+            </div>
+          </div>
         </div>
       </nav>
       <div class="sidebar-footer">
@@ -333,7 +374,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       </aside>
     </Transition>
 
-    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || undefined">
+    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || paletteOpen || undefined">
       <header class="workspace-overlay">
         <div ref="workspaceOverlay" class="workspace-context">
           <button v-if="!sidebarDocked && !sidebarOverlay" ref="navButton" class="document-trigger" type="button"
@@ -423,11 +464,11 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
               </div>
             </template>
           </div>
-          <MindMap v-if="state.view !== 'board' && (!emptyView || canvas && (projectionPending || searchHasFocus()))" ref="canvas" :hidden="emptyView"
-            :layout="state.view" :background="preferences.background" :motion :theme :changing :tasks="allTasks" :projects :index :graph
-            :terminals :outline-projections :load-outline-projections="loadOutlineProjections"
+          <MindMap v-if="isDiagramView && (!emptyView || canvas && (projectionPending || searchHasFocus()))" ref="canvas" :hidden="emptyView"
+            :layout="diagramLayout" :background="preferences.background" :motion :theme :changing :tasks="allTasks" :projects :index :graph
+            :terminals :outline-projections :dagre-layout="dagreLayout" :load-outline-projections="loadOutlineProjections"
             :card-size="preferences.cardSize" :card-width="preferences.cardWidth" :card-height="preferences.cardHeight" :card-font-size="preferences.cardFontSize"
-            :show-owner="preferences.showOwner" :show-levels="preferences.showLevels"
+            :show-owner="preferences.showOwner" :show-levels="preferences.showLevels" :mind-align="preferences.mindAlign"
             :hide-project-heading="Boolean(canDockSidebar && !sidebarDocked && !sidebarOverlay && project && !state.branch && !filtering && (state.view === 'mind' || state.view === 'map'))"
             :results="filtering ? visible : undefined" :project-id="project?.id" :branch="state.branch" :selected="state.task"
             :positions="canvasPositions" :folds :resume-position="resumed"
@@ -444,6 +485,11 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             @card-width="cardWidth => updatePreferences({ cardWidth })"
             @attach-images="(id, files) => act('run', 'runAttachDroppedImages', id, files)"
             @edit-project="id => act('editProject', projectIndex.get(id))" />
+          <DailyFocusView v-else-if="isDailyView" :mode="state.view === 'review' ? 'review' : 'today'"
+            :project-id="project?.id" :projects="projectIndex" :index :selected="state.task" :busy="changing"
+            :revision="snapshot?.revision"
+            @select="id => act('selectTask', id)" @locate="id => act('run', 'runLocateInDiagram', id)"
+            @status="(tk, st) => act('changeStatus', tk, st)" @switch-mode="m => act('switchView', m)" />
           <TaskBoard v-else-if="!emptyView" ref="board" :key="project?.id ?? 0" :tasks="visible" :all-tasks="allTasks" :projects="projectIndex" :project-id="project?.id" :index :selected="state.task" :busy="changing"
             :card-font-size="preferences.cardFontSize" :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
             @select="id => act('selectTask', id)" @move="(tk, st) => act('changeStatus', tk, st)" @add="st => act('addTask', st)" />
@@ -453,7 +499,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
           <Transition name="inspector-panel" @before-leave="hideLeavingPanel">
             <TaskInspector v-if="showInspector" ref="inspector" :anchor="showInspector" :projects="projectIndex" :index="index" :busy="changing"
               :apply="(c, w) => actAsync('acceptImages', c, w)" :images-revision="imagesRevision"
-              :locate-in-map="state.view === 'board' || state.view === 'leaves'"
+              :locate-in-map="state.view === 'board' || state.view === 'leaves' || isDailyView"
               :save-details="(tk, d) => actAsync('saveTaskDetails', tk, d)" :all-tasks="allTasks"
               :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
               @close="act('closeInspector')" @locate="id => act('run', 'runLocateInDiagram', id)"
@@ -465,6 +511,6 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       <WorkspaceNotice v-if="toast !== undefined" :feedback="toast" :changing @dismiss="toast = null" @replay="c => act('replayTaskChange', c)" />
     </main>
 
-    <WorkspaceDialogs v-if="(settingsOpen || editor || projectMenu) && ctrl" :ctrl />
+    <WorkspaceDialogs v-if="(settingsOpen || editor || projectMenu || paletteOpen) && ctrl" :ctrl />
   </div>
 </template>

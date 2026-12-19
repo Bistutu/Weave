@@ -1,6 +1,6 @@
 import type { Point } from './layout'
 
-export const minimumCanvasZoom = .35
+export const minimumCanvasZoom = .25
 export const maximumCanvasZoom = 1.6
 
 export function clampCanvasZoom(value: number) {

@@ -141,7 +141,7 @@ test('matches the menu and web shortcuts and ignores IME or extra modifiers', ()
   assert.equal(shortcutCommand(event(',', { metaKey: false, ctrlKey: true })), 'settings')
   assert.equal(shortcutCommand(event('N')), 'newTask')
   assert.equal(shortcutCommand(event('F')), 'search')
-  assert.equal(shortcutCommand(event('k', { metaKey: false, ctrlKey: true })), 'search')
+  assert.equal(shortcutCommand(event('k', { metaKey: false, ctrlKey: true })), 'palette')
   assert.equal(shortcutCommand(event('0')), 'fit')
   assert.equal(shortcutCommand(event('1')), 'zoomActual')
   assert.equal(shortcutCommand(event('1', { shiftKey: true })), undefined)
@@ -159,7 +159,7 @@ test('matches the menu and web shortcuts and ignores IME or extra modifiers', ()
   for (const flags of [{ altKey: true }, { shiftKey: true }, { isComposing: true }, { keyCode: 229 }, { metaKey: false }]) {
     assert.equal(shortcutCommand(event(',', flags)), undefined)
   }
-  for (const value of ['settings', 'newTask', 'search', 'fit', 'zoomActual', 'zoomIn', 'zoomOut', 'undo', 'redo']) assert.equal(isWorkspaceCommand(value), true)
+  for (const value of ['settings', 'newTask', 'search', 'palette', 'fit', 'zoomActual', 'zoomIn', 'zoomOut', 'undo', 'redo']) assert.equal(isWorkspaceCommand(value), true)
   for (const value of ['constructor', 'toString', 'quit', null, {}, 1]) assert.equal(isWorkspaceCommand(value), false)
 })
 

@@ -9,8 +9,10 @@ import type { CanvasPosition, CanvasPositions } from './canvasPositions'
 import { pendingLinkDash, traceLinks } from './canvasLinks'
 import type { BranchDrop } from './canvasLinks'
 import type { DragPromoteState } from './canvasDrop'
-import { appendInkArrow, denseInkArea, linkInView, openInkSurface, releaseInkSurface, retainedInkArea, sparseInkArea } from './canvasInk'
+import { appendInkArrow, clipInkArea, denseInkArea, linkInView, openInkSurface, releaseInkSurface, retainedInkArea, sparseInkArea } from './canvasInk'
 import type { InkInputs, InkRaster } from './canvasInk'
+import type { LodPalette } from './canvasLod'
+import type { TaskIndex } from './model'
 import type { Ghost, PaintedLink, RunningCanvasMotion } from './canvasMotion'
 import type { createFoldViewport } from './foldViewport'
 import type { createCanvasGestures } from './canvasGestures'
@@ -40,6 +42,8 @@ interface CameraInteractions {
   zoom: () => void
   dragPreview: () => { point: Point; drop?: BranchDrop; promote?: DragPromoteState } | undefined
   refreshDrop: (point: Point) => void
+  index: () => TaskIndex
+  cardFontSize: () => number
 }
 
 export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<string>, editor: ComputedRef<string | undefined>,
@@ -127,9 +131,38 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
   let pendingPosition: CanvasPosition | undefined
   let gestures: ReturnType<typeof createCanvasGestures> | undefined
   let transition: RunningCanvasMotion | undefined
-  let retainedInk: (InkRaster & { area: CameraFrame; highlight?: typeof trace.value; density: number }) | undefined
+  let retainedInk: (InkRaster & { area: CameraFrame; highlight?: typeof trace.value; density: number; lodKey?: string }) | undefined
   let denseInk: typeof import('./canvasDenseInk') | undefined
   let requestedDenseInk = false
+  let lodMod: typeof import('./canvasLod') | undefined
+  let loadingLod = false
+  let lodPalette: LodPalette | undefined
+  let dprMedia: MediaQueryList | undefined
+  let dprCleanup: (() => void) | undefined
+
+  function prepareLod() {
+    if (lodMod || loadingLod) return
+    loadingLod = true
+    void import('./canvasLod').then(module => {
+      lodMod = module
+      loadingLod = false
+      if (viewport.value && zoom.value < .55) { retainedInk = undefined; schedule() }
+    }, () => { loadingLod = false })
+  }
+
+  function watchDpr() {
+    dprCleanup?.()
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const dpr = window.devicePixelRatio || 1
+    dprMedia = window.matchMedia(`(resolution: ${dpr}dppx)`)
+    const onChange = () => {
+      retainedInk = undefined
+      schedule()
+      watchDpr()
+    }
+    dprMedia.addEventListener?.('change', onChange, { once: true })
+    dprCleanup = () => dprMedia?.removeEventListener?.('change', onChange)
+  }
 
   function prepareDenseInk() {
     if (requestedDenseInk) return
@@ -280,7 +313,9 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
 
     const inputs = inkInputs.value
     const [data, offset, magnification] = inputs
-    if (!data.links.length && !transition && !preview) {
+    const lodActive = magnification < .55 && !editor.value
+    if (lodActive && !lodMod) prepareLod()
+    if (!data.links.length && !lodActive && !transition && !preview) {
       retainedInk = undefined
       hoverPulse.value = flowStart.value = undefined
       dropTools?.releaseInkOverlay(surface)
@@ -304,9 +339,10 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     const front = dropTools?.openInkOverlay(surface, view, offset, magnification, density, cues)
     // A trace only invalidates the retained bitmap when it is drawn on the base.
     const highlight = front ? undefined : tracedBranch
+    const lodKey = lodActive ? `${selected.value}:${controls.cardFontSize()}:${Boolean(lodMod)}` : undefined
     const retain = stable && (front || !moving)
     const cached = retainedInk
-    const reusable = retain && cached?.density === density && cached.highlight === highlight
+    const reusable = retain && cached?.density === density && cached.highlight === highlight && cached.lodKey === lodKey
     if (zooming && !front && dense && reusable && denseInk?.reuseZoomInk(cached, inputs, view)) {
       // The next frame without a zoom request restores sharp ink at the new scale.
       schedule()
@@ -324,7 +360,9 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
       const area = retain && (!zooming || dense)
         ? retainedInkArea(view, el.scrollWidth, el.scrollHeight, density) : view
       // A completion summary can be narrower than its column, so include the full first column.
-      const raster = !retain ? area : dense ? denseInkArea(area, data, offset, magnification)
+      const raster = lodActive
+        ? clipInkArea(area, offset, magnification, { left: 0, top: 0, right: data.width, bottom: data.height })
+        : !retain ? area : dense ? denseInkArea(area, data, offset, magnification)
         : sparseInkArea(area, data.links, offset, magnification)
       if (!raster) {
         releaseInkSurface(surface)
@@ -343,10 +381,17 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
         if (dense && denseInk && !transition?.links) {
           denseInk.paintDenseInk(base, data.links, box, Boolean(retain && cached?.inputs[0] !== data), paintLinkGroup)
         } else paintLinkPaths(base, linkPaths(movingLinks(transition?.links ?? data.links, data), box))
+        if (lodActive && lodMod) {
+          lodPalette ??= lodMod.readLodPalette(el)
+          lodMod.paintLodNodes(base, data, box, controls.index(), lodPalette, {
+            zoom: magnification, density, cardFontSize: controls.cardFontSize(),
+            activeKey: selected.value, tracedNodes: traceState.nodes,
+          })
+        }
         ctx ??= base
         if (!front && area !== view) traceClip = box
       }
-      retainedInk = retain ? { area, raster, inputs, highlight, density } : undefined
+      retainedInk = retain ? { area, raster, inputs, highlight, density, lodKey } : undefined
     }
     if (!ctx) return
     const traced = traceClip ? linkPaths(tracedLinks(traceState.links, traceKey.value, data), traceClip) : tracePaths.value
@@ -508,7 +553,18 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     const node = scene.value.nodes.get(from)
     if (!node || !viewport.value) return
     readCamera()
-    foldViewport.value?.hold(key, coordinates(node))
+    foldViewport.value?.hold(key, coordinates(node), origin.value, node.height)
+  }
+
+  function lodHitTest(clientX: number, clientY: number) {
+    const el = viewport.value
+    if (!el || !lodMod) return undefined
+    const rect = el.getBoundingClientRect()
+    const point = {
+      x: (clientX - rect.left + el.scrollLeft - origin.value.x) / zoom.value,
+      y: (clientY - rect.top + el.scrollTop - origin.value.y) / zoom.value,
+    }
+    return lodMod.hitTestLodNode(scene.value, point)
   }
 
   watch(scene, (next, previous) => {
@@ -533,7 +589,7 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     schedule()
   }, { flush: 'post' })
   watch(theme, () => {
-    inkColors = retainedInk = undefined
+    inkColors = lodPalette = retainedInk = undefined
     schedule()
   }, { flush: 'post' })
   watch(motion, () => {
@@ -582,6 +638,7 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     if (!el) return
     void prepareMotion()
     void loadGestures()
+    watchDpr()
     readCamera()
     observer = new ResizeObserver(() => {
       schedule()
@@ -609,6 +666,7 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     cancelQueuedZoom()
     observer?.disconnect()
     cameraEvents?.abort()
+    dprCleanup?.()
     cancelAnimationFrame(frame)
     dropTools?.releaseInkOverlay(canvas.value)
   })
@@ -620,5 +678,5 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
       controls.navigate()
       viewport.value?.scrollTo(left, top)
     },
-    reveal, fit, setZoom, wasDrag, capturePosition, restorePosition, holdPosition, prepareFold }
+    reveal, fit, setZoom, wasDrag, capturePosition, restorePosition, holdPosition, prepareFold, lodHitTest }
 }

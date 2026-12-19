@@ -8,10 +8,12 @@ import type { ApplyImages } from './taskAttachments'
 import { taskState } from './completion'
 import { priorities, priorityLabels, statuses, statusLabels } from './model'
 import { diagramDestination, taskLocation } from './taskLocation'
-import type { Priority, Project, Status, Task, TaskImage, TaskIndex } from './model'
+import type { Priority, Project, RecurrenceRule, Status, Task, TaskImage, TaskIndex, TaskLink } from './model'
 import type { TaskDetails, TaskMarks } from './taskUndo'
 import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
 import { isSaveShortcut } from './shortcuts'
+import { recurrenceLabels, recurrenceRules, toDateInputValue } from './dailyViews'
+import type { MarkdownBlock } from './markdownNotes'
 import { t } from './locale'
 
 const TaskVersionDialog = defineAsyncComponent(() => import('./TaskVersionDialog.vue'))
@@ -85,16 +87,111 @@ const customMarker = ref('')
 const taskMarkers = computed(() => task.value.markers ?? [])
 const markerSet = computed(() => new Set(taskMarkers.value))
 const atMarkerLimit = computed(() => taskMarkers.value.length >= maxTaskMarkers)
-const linkDisplay = computed(() => {
-  const raw = info.value?.link
-  if (!raw) return ''
+const mdMod = shallowRef<typeof import('./markdownNotes')>()
+watch(() => Boolean(info.value?.notes), hasNotes => {
+  if (hasNotes && !mdMod.value) void import('./markdownNotes').then(m => { mdMod.value = m }, () => undefined)
+}, { immediate: true })
+const noteBlocks = computed<MarkdownBlock[]>(() => {
+  const raw = info.value?.notes
+  return raw && mdMod.value ? mdMod.value.parseMarkdownNotes(raw) : []
+})
+const taskTags = computed(() => info.value?.tags ?? task.value.tags ?? [])
+const taskLinks = computed<TaskLink[]>(() => {
+  const current = info.value
+  if (!current) return []
+  if (current.links?.length) return current.links
+  return current.link ? [{ url: current.link }] : []
+})
+const newTag = ref('')
+const addingLink = ref(false)
+const newLinkUrl = ref('')
+const newLinkLabel = ref('')
+const savingField = ref(false)
+
+function formatLinkDisplay(raw: string) {
   try {
     const url = new URL(raw)
     const path = url.pathname === '/' ? '' : url.pathname
     const text = url.host + path
     return text.length > 42 ? text.slice(0, 41) + '…' : text
   } catch { return raw }
-})
+}
+
+function buildDetails(current: Task, patch: Partial<TaskDetails>): TaskDetails {
+  const links = patch.links ?? (current.links?.length ? current.links : current.link ? [{ url: current.link }] : [])
+  return {
+    title: patch.title ?? current.title,
+    projectId: current.projectId,
+    owner: current.owner,
+    status: current.status,
+    priority: current.priority ?? '',
+    markers: current.markers ?? [],
+    notes: patch.notes ?? current.notes ?? '',
+    link: patch.link ?? links[0]?.url ?? '',
+    links,
+    dueAt: patch.dueAt !== undefined ? patch.dueAt : (current.dueAt ?? ''),
+    deferUntil: patch.deferUntil !== undefined ? patch.deferUntil : (current.deferUntil ?? ''),
+    recurrenceRule: patch.recurrenceRule !== undefined ? patch.recurrenceRule : (current.recurrenceRule ?? ''),
+    tags: patch.tags ?? current.tags ?? [],
+    dependsOn: current.dependsOn,
+  }
+}
+
+async function savePatch(patch: Partial<TaskDetails>) {
+  const current = info.value
+  if (!current || !props.saveDetails || !canEdit.value || savingField.value) return
+  savingField.value = true
+  try {
+    await props.saveDetails(current, buildDetails(current, patch))
+  } finally {
+    savingField.value = false
+  }
+}
+
+async function toggleNoteCheckbox(lineIndex: number) {
+  const current = info.value
+  if (!current?.notes || !mdMod.value || !canEdit.value) return
+  const next = mdMod.value.toggleMarkdownCheckbox(current.notes, lineIndex)
+  if (next !== current.notes) await savePatch({ notes: next })
+}
+
+function updateSchedule(field: 'dueAt' | 'deferUntil', value: string) {
+  void savePatch({ [field]: value })
+}
+
+function updateRecurrence(event: Event) {
+  const raw = (event.target as HTMLSelectElement).value
+  const rule: RecurrenceRule = recurrenceRules.find(r => r === raw) ?? ''
+  void savePatch({ recurrenceRule: rule })
+}
+
+function addTag() {
+  const cleaned = newTag.value.trim().replace(/^#/, '')
+  if (!cleaned || taskTags.value.length >= 16) return
+  if (taskTags.value.includes(cleaned)) { newTag.value = ''; return }
+  newTag.value = ''
+  void savePatch({ tags: [...taskTags.value, cleaned] })
+}
+
+function removeTag(tag: string) {
+  void savePatch({ tags: taskTags.value.filter(item => item !== tag) })
+}
+
+function submitLink() {
+  const url = newLinkUrl.value.trim()
+  if (!url || taskLinks.value.length >= 16) return
+  const label = newLinkLabel.value.trim()
+  const next: TaskLink[] = [...taskLinks.value, label ? { url, label } : { url }]
+  newLinkUrl.value = ''
+  newLinkLabel.value = ''
+  addingLink.value = false
+  void savePatch({ links: next, link: next[0]?.url ?? '' })
+}
+
+function removeLink(index: number) {
+  const next = taskLinks.value.filter((_, i) => i !== index)
+  void savePatch({ links: next, link: next[0]?.url ?? '' })
+}
 
 function changePriority(event: Event) {
   const select = event.target as HTMLSelectElement
@@ -153,11 +250,7 @@ async function commitTitleEdit() {
   }
   savingTitle.value = true
   try {
-    await props.saveDetails(current, {
-      title: next, projectId: current.projectId, owner: current.owner,
-      status: current.status, priority: current.priority ?? '', markers: current.markers ?? [],
-      notes: current.notes ?? '', link: current.link ?? '', dependsOn: current.dependsOn,
-    })
+    await props.saveDetails(current, buildDetails(current, { title: next }))
     editingTitle.value = false
     void nextTick(() => heading.value?.focus({ preventScroll: true }))
   } finally {
@@ -207,11 +300,7 @@ async function commitNotesEdit() {
   }
   savingNotes.value = true
   try {
-    await props.saveDetails(current, {
-      title: current.title, projectId: current.projectId, owner: current.owner,
-      status: current.status, priority: current.priority ?? '', markers: current.markers ?? [],
-      notes: next, link: current.link ?? '', dependsOn: current.dependsOn,
-    })
+    await props.saveDetails(current, buildDetails(current, { notes: next }))
     editingNotes.value = false
     restoreNotesFocus()
   } finally {
@@ -304,6 +393,10 @@ watch(taskId, id => {
   markerCatalogOpen.value = false
   moreOpen.value = false
   customMarker.value = ''
+  newTag.value = ''
+  addingLink.value = false
+  newLinkUrl.value = ''
+  newLinkLabel.value = ''
   uploadingImages.value = isUploadingImages(id)
   scroll.value?.scrollTo(0, 0)
 }, { flush: 'post' })
@@ -472,11 +565,41 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
             </template>
           </div>
         </div>
+        <div v-if="info && saveDetails" class="inspector-schedule" :aria-label="t('计划与重复')">
+          <label class="inspector-field">
+            <span>{{ t('截止日期') }}</span>
+            <input type="date" :value="toDateInputValue(info.dueAt)" :disabled="!canEdit || savingField"
+              :aria-label="t('截止日期')" @change="updateSchedule('dueAt', ($event.target as HTMLInputElement).value)">
+          </label>
+          <label class="inspector-field">
+            <span>{{ t('延后至') }}</span>
+            <input type="date" :value="toDateInputValue(info.deferUntil)" :disabled="!canEdit || savingField"
+              :aria-label="t('延后至')" @change="updateSchedule('deferUntil', ($event.target as HTMLInputElement).value)">
+          </label>
+          <label class="inspector-field">
+            <span>{{ t('重复') }}</span>
+            <select :value="info.recurrenceRule ?? ''" :disabled="!canEdit || savingField"
+              :aria-label="t('重复周期')" @change="updateRecurrence">
+              <option v-for="rule in recurrenceRules" :key="rule || 'none'" :value="rule">{{ t(recurrenceLabels[rule]) }}</option>
+            </select>
+          </label>
+        </div>
+        <div v-if="info && saveDetails" class="inspector-tags" :aria-label="t('任务标签')">
+          <span v-for="tag in taskTags" :key="tag" class="inspector-tag-pill">
+            <span>#{{ tag }}</span>
+            <button type="button" class="inspector-pill-x" :disabled="!canEdit || savingField"
+              :aria-label="t('移除标签') + ' ' + tag" @click="removeTag(tag)"><Icon name="close" :size="10" /></button>
+          </span>
+          <form v-if="taskTags.length < 16" class="inspector-tag-form" @submit.prevent="addTag">
+            <input v-model="newTag" type="text" maxlength="32" :aria-label="t('添加标签')"
+              :placeholder="t('+ 标签')" :disabled="!canEdit || savingField">
+          </form>
+        </div>
         <div v-if="info || failed" class="inspector-notes">
           <p v-if="failed" class="dim" role="status">{{ failed }} <button class="text-button" @click="reload++">{{ t('重试') }}</button></p>
           <div v-if="editingNotes" class="inspector-note-editor">
             <textarea ref="noteInput" v-model="noteDraft" :aria-label="t('快速编辑备注')" rows="4" maxlength="4000"
-              :placeholder="t('输入详细说明、清单或要点…')" :disabled="savingNotes"
+              :placeholder="t('输入详细说明、Markdown 或 - [ ] 清单…')" :disabled="savingNotes"
               @keydown="noteKeydown"></textarea>
             <div class="inspector-note-actions">
               <button type="button" class="button primary" :disabled="savingNotes" @click="commitNotesEdit">{{ t('保存备注') }}</button>
@@ -484,15 +607,82 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
             </div>
           </div>
           <template v-else>
-            <p v-if="info?.notes" ref="notesTrigger" tabindex="-1" class="task-notes" :class="{ editable: canEdit && !!saveDetails }"
+            <div v-if="info?.notes" ref="notesTrigger" tabindex="-1" class="task-notes task-notes-md"
+              :class="{ editable: canEdit && !!saveDetails }"
               :title="canEdit && saveDetails ? t('点击编辑备注') : undefined"
-              @click="startNotesEdit">{{ info.notes }}</p>
+              @click="($event.target as Element)?.closest('a,input,label') ? undefined : startNotesEdit()">
+              <template v-if="noteBlocks.length">
+                <template v-for="(block, idx) in noteBlocks" :key="idx">
+                  <div v-if="block.kind === 'heading'" class="md-heading" :data-level="block.level">
+                    <template v-for="(tok, ti) in block.tokens" :key="ti">
+                      <strong v-if="tok.kind === 'bold'">{{ tok.text }}</strong>
+                      <em v-else-if="tok.kind === 'italic'">{{ tok.text }}</em>
+                      <code v-else-if="tok.kind === 'code'">{{ tok.text }}</code>
+                      <a v-else-if="tok.kind === 'link'" :href="tok.href" target="_blank" rel="noopener noreferrer">{{ tok.text }}</a>
+                      <template v-else>{{ tok.text }}</template>
+                    </template>
+                  </div>
+                  <label v-else-if="block.kind === 'checkbox'" class="md-checkbox" :class="{ checked: block.checked }" @click.stop>
+                    <input type="checkbox" :checked="block.checked" :disabled="!canEdit || savingField"
+                      @change="toggleNoteCheckbox(block.lineIndex)">
+                    <span>
+                      <template v-for="(tok, ti) in block.tokens" :key="ti">
+                        <strong v-if="tok.kind === 'bold'">{{ tok.text }}</strong>
+                        <em v-else-if="tok.kind === 'italic'">{{ tok.text }}</em>
+                        <code v-else-if="tok.kind === 'code'">{{ tok.text }}</code>
+                        <a v-else-if="tok.kind === 'link'" :href="tok.href" target="_blank" rel="noopener noreferrer">{{ tok.text }}</a>
+                        <template v-else>{{ tok.text }}</template>
+                      </template>
+                    </span>
+                  </label>
+                  <div v-else-if="block.kind === 'bullet'" class="md-bullet">
+                    <span aria-hidden="true">•</span>
+                    <span>
+                      <template v-for="(tok, ti) in block.tokens" :key="ti">
+                        <strong v-if="tok.kind === 'bold'">{{ tok.text }}</strong>
+                        <em v-else-if="tok.kind === 'italic'">{{ tok.text }}</em>
+                        <code v-else-if="tok.kind === 'code'">{{ tok.text }}</code>
+                        <a v-else-if="tok.kind === 'link'" :href="tok.href" target="_blank" rel="noopener noreferrer">{{ tok.text }}</a>
+                        <template v-else>{{ tok.text }}</template>
+                      </template>
+                    </span>
+                  </div>
+                  <pre v-else-if="block.kind === 'code'" class="md-code"><code>{{ block.text }}</code></pre>
+                  <p v-else class="md-paragraph">
+                    <template v-for="(tok, ti) in block.tokens" :key="ti">
+                      <strong v-if="tok.kind === 'bold'">{{ tok.text }}</strong>
+                      <em v-else-if="tok.kind === 'italic'">{{ tok.text }}</em>
+                      <code v-else-if="tok.kind === 'code'">{{ tok.text }}</code>
+                      <a v-else-if="tok.kind === 'link'" :href="tok.href" target="_blank" rel="noopener noreferrer">{{ tok.text }}</a>
+                      <template v-else>{{ tok.text }}</template>
+                    </template>
+                  </p>
+                </template>
+              </template>
+              <template v-else>{{ info.notes }}</template>
+            </div>
             <button v-else-if="info && canEdit && saveDetails" ref="notesTrigger" type="button" class="text-button inspector-add-note"
               @click="startNotesEdit"><Icon name="plus" :size="14" />{{ t('添加备注') }}</button>
           </template>
-          <a v-if="info?.link" class="task-link" :href="info.link" target="_blank" rel="noopener noreferrer" :title="info.link">
-            <Icon name="external" :size="14" /><span>{{ linkDisplay }}</span>
-          </a>
+          <div v-if="taskLinks.length || (info && saveDetails)" class="inspector-links">
+            <div v-for="(item, idx) in taskLinks" :key="item.url + ':' + idx" class="inspector-link-row">
+              <a class="task-link" :href="item.url" target="_blank" rel="noopener noreferrer" :title="item.url">
+                <Icon name="external" :size="14" /><span>{{ item.label || formatLinkDisplay(item.url) }}</span>
+              </a>
+              <button v-if="saveDetails" type="button" class="icon-button inspector-link-remove" :disabled="!canEdit || savingField"
+                :aria-label="t('移除链接')" @click="removeLink(idx)"><Icon name="close" :size="12" /></button>
+            </div>
+            <form v-if="addingLink" class="inspector-link-form" @submit.prevent="submitLink">
+              <input v-model="newLinkUrl" type="url" maxlength="500" :aria-label="t('链接地址')" placeholder="https://…" required>
+              <input v-model="newLinkLabel" type="text" maxlength="80" :aria-label="t('链接名称')" :placeholder="t('名称（可选）')">
+              <div class="inspector-note-actions">
+                <button type="submit" class="button primary" :disabled="!canEdit || savingField">{{ t('添加') }}</button>
+                <button type="button" class="button ghost" @click="addingLink = false">{{ t('取消') }}</button>
+              </div>
+            </form>
+            <button v-else-if="info && canEdit && saveDetails && taskLinks.length < 16" type="button" class="text-button inspector-add-note"
+              @click="addingLink = true"><Icon name="plus" :size="13" />{{ t('添加链接') }}</button>
+          </div>
         </div>
         <TaskImages v-if="info" ref="images" :task-id="taskId" :images="info.images ?? noImages" :uploading="uploadingImages" :apply
           @changed="refreshImages" />
@@ -734,6 +924,115 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-note-editor textarea { width: 100%; min-height: 84px; padding: 8px 10px; border: 1px solid var(--ui-focus); border-radius: var(--ui-radius-control); background: var(--ui-paper); color: var(--ui-ink); font-size: 13px; line-height: 1.6; resize: vertical; }
 .inspector-note-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .inspector-note-actions .button { min-height: 29px; padding: 0 10px; font-size: 12px; }
+.inspector-schedule {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.inspector-field {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+.inspector-field input, .inspector-field select {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink);
+  font-size: 11.5px;
+}
+.inspector-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+.inspector-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 6px 0 7px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-brand-wash);
+  color: var(--ui-brand);
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.inspector-pill-x {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-xs);
+  background: transparent;
+  color: inherit;
+  opacity: .75;
+  cursor: pointer;
+}
+.inspector-pill-x:hover { opacity: 1; background: var(--ui-brand-wash-hover); }
+.inspector-tag-form input {
+  width: 78px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px dashed var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: 11.5px;
+}
+.inspector-tag-form input:focus { width: 110px; border-style: solid; border-color: var(--ui-focus); }
+.task-notes-md { display: grid; gap: 5px; white-space: normal; }
+.md-heading { font-weight: 660; color: var(--ui-ink); line-height: 1.4; }
+.md-heading[data-level="1"] { font-size: 15px; }
+.md-heading[data-level="2"] { font-size: 14px; }
+.md-heading[data-level="3"] { font-size: 13px; }
+.md-paragraph { margin: 0; }
+.md-checkbox { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; }
+.md-checkbox input { margin-top: 4px; accent-color: var(--ui-brand); }
+.md-checkbox.checked span { color: var(--ui-muted); text-decoration: line-through; }
+.md-bullet { display: flex; gap: 6px; }
+.md-code {
+  margin: 2px 0;
+  padding: 7px 9px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-control);
+  font-size: 12px;
+  overflow-x: auto;
+}
+.task-notes-md code {
+  padding: 1px 4px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-control);
+  font-size: 12px;
+}
+.task-notes-md pre code { padding: 0; background: transparent; }
+.task-notes-md a { color: var(--ui-link); text-decoration: underline; }
+.inspector-links { display: grid; gap: 4px; margin-top: 8px; }
+.inspector-link-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.inspector-link-row .task-link { min-width: 0; overflow: hidden; }
+.inspector-link-row .task-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inspector-link-remove { flex: none; width: 22px; height: 22px; color: var(--ui-muted); border-radius: var(--ui-radius-xs); }
+.inspector-link-remove:hover { background: var(--ui-danger-tint); color: var(--ui-danger); }
+.inspector-link-form { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius-control); background: var(--ui-surface-subtle); }
+.inspector-link-form input {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font-size: 12px;
+}
 .inspector-content[data-direction] { animation: inspector-arrive var(--panel-enter-time) var(--motion-ease); }
 .inspector-content[data-direction="back"] { --inspector-step: -7px; }
 @keyframes inspector-arrive {

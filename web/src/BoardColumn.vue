@@ -14,13 +14,14 @@ const props = defineProps<{
   dragging: number | null; busy: boolean; cardFontSize: number
 }>()
 const emit = defineEmits<{
-  select: [number]; start: [number | null]; move: [Task, Status]; add: [Status]; remove: [Task]; navigate: [Status, -1 | 1, number]
+  select: [number]; start: [number | null]; move: [Task, Status]; reorder: [Task, Task, 'before' | 'after']; add: [Status]; remove: [Task]; navigate: [Status, -1 | 1, number]
 }>()
 const scroller = ref<HTMLElement>()
 const top = ref(0)
 const viewportHeight = ref(0)
 const width = ref(232)
 const canDrop = ref(false)
+const dropTarget = ref<{ taskId: number; position: 'before' | 'after' } | null>(null)
 const focused = ref<number | null>(null)
 const layout = computed(() => {
   let bottom = 0
@@ -68,21 +69,49 @@ function startDrag(event: DragEvent, task: Task) {
 function over(event: DragEvent) {
   if (props.dragging === null || props.busy) return
   const task = props.index.tasks.get(props.dragging)
-  if (!task || task.status === props.status) return
+  if (!task) return
+  if (task.status === props.status) {
+    const cardEl = (event.target as Element | null)?.closest<HTMLElement>('.board-card')
+    const targetId = cardEl ? Number(cardEl.dataset.task) : null
+    if (targetId && targetId !== task.id) {
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+      const rect = cardEl!.getBoundingClientRect()
+      dropTarget.value = { taskId: targetId, position: event.clientY < rect.top + rect.height / 2 ? 'before' : 'after' }
+      canDrop.value = false
+    } else {
+      dropTarget.value = null
+    }
+    return
+  }
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropTarget.value = null
   canDrop.value = true
 }
 function leave(event: DragEvent) {
-  if (!(event.currentTarget as Element).contains(event.relatedTarget as Node | null)) canDrop.value = false
+  if (!(event.currentTarget as Element).contains(event.relatedTarget as Node | null)) {
+    canDrop.value = false
+    dropTarget.value = null
+  }
 }
 function drop(event: DragEvent) {
   if (props.dragging === null) return
   event.preventDefault()
+  const reorder = dropTarget.value
   canDrop.value = false
+  dropTarget.value = null
   const task = props.index.tasks.get(props.dragging)
   emit('start', null)
-  if (task && task.status !== props.status && !props.busy) emit('move', task, props.status)
+  if (!task || props.busy) return
+  if (task.status === props.status) {
+    if (reorder) {
+      const targetTask = props.tasks.find(item => item.id === reorder.taskId)
+      if (targetTask && targetTask.id !== task.id) emit('reorder', task, targetTask, reorder.position)
+    }
+    return
+  }
+  emit('move', task, props.status)
 }
 
 let scrollFrame = 0
@@ -171,7 +200,7 @@ function navigateByKey(event: KeyboardEvent) {
 defineExpose({ status: props.status, focusTask, focusNear })
 watch([() => props.selected, selectedIndex], revealSelected, { flush: 'post' })
 watch(() => props.tasks, async () => { await nextTick(); trackScroll() })
-watch(() => props.dragging, id => { if (id === null) canDrop.value = false })
+watch(() => props.dragging, id => { if (id === null) { canDrop.value = false; dropTarget.value = null } })
 onMounted(() => {
   if (!scroller.value) return
   const el = scroller.value
@@ -207,7 +236,9 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
       <div v-if="tasks.length" class="board-extent" :style="{ height: layout.height + 'px' }">
         <button v-for="{ task, top: cardTop, height, location, color } in visible" :key="task.id" class="board-card" type="button"
           :draggable="!busy && !inheritsCompletion(task, index)"
-          :data-task="task.id" :data-state="taskState(task, index)" :title="inheritsCompletion(task, index) ? task.title + ' · ' + t('随上级任务完成') : task.title" data-testid="board-card" :aria-pressed="selected === task.id"
+          :data-task="task.id" :data-state="taskState(task, index)"
+          :data-drop-position="dropTarget?.taskId === task.id ? dropTarget.position : undefined"
+          :title="inheritsCompletion(task, index) ? task.title + ' · ' + t('随上级任务完成') : task.title" data-testid="board-card" :aria-pressed="selected === task.id"
           :class="{ selected: selected === task.id }" :style="{ top: cardTop + 'px', height: height + 'px' }"
           @click="emit('select', task.id)" @dragstart="startDrag($event, task)" @dragend="emit('start', null)">
           <span v-if="index.pending.has(task.id)" class="task-state"><Icon name="blocked" :size="14" />{{ t('受阻') }}</span>
