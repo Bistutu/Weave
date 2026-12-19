@@ -120,23 +120,33 @@ func (s *Store) listTasks(ctx context.Context, query TaskQuery, projectOnly bool
 }
 
 func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery) ([]Task, int64, error) {
-	q := "SELECT " + taskSummaryColumns + " FROM tasks WHERE id > ?"
+	terms, _, err := parseSearchTerms(query.Text)
+	if err != nil {
+		return nil, 0, err
+	}
+	columns := taskSummaryColumns
+	if len(terms) > 0 {
+		columns = taskColumns + ", notes, link"
+	}
+	clauses := []string{"id > ?"}
 	args := []any{query.AfterID}
 	if query.ProjectID != 0 {
-		q += " AND project_id = ?"
+		clauses = append(clauses, "project_id = ?")
 		args = append(args, query.ProjectID)
 	}
 	if query.Status != "" {
-		q += " AND status = ?"
+		clauses = append(clauses, "status = ?")
 		args = append(args, query.Status)
 	}
 	if query.Priority != "" {
-		q += " AND priority = ?"
+		clauses = append(clauses, "priority = ?")
 		args = append(args, query.Priority)
 	}
-	q += " ORDER BY id"
-	text := strings.ToLower(strings.TrimSpace(query.Text))
-	if text == "" {
+	if len(terms) > 0 {
+		appendSearchSQLFilter(&clauses, &args, terms)
+	}
+	q := "SELECT " + columns + " FROM tasks WHERE " + strings.Join(clauses, " AND ") + " ORDER BY id"
+	if len(terms) == 0 {
 		q += " LIMIT ?"
 		args = append(args, query.Limit+1)
 	}
@@ -148,11 +158,22 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery) ([]Task, int
 	tasks := make([]Task, 0, query.Limit)
 	for rows.Next() {
 		var task Task
-		if err := scanTask(rows, &task, false); err != nil {
+		if len(terms) > 0 {
+			var rawMarkers, fullNotes, fullLink string
+			task.DependsOn = emptyDependencies
+			if err := rows.Scan(&task.ID, &task.ProjectID, &task.Title, &task.Status, &task.Priority,
+				&rawMarkers, &task.Owner, &task.Version, &task.ParentID, &task.Position, &fullNotes, &fullLink); err != nil {
+				return nil, 0, err
+			}
+			matched, _, _ := matchTaskFields(task.ID, task.Title, fullNotes, task.Owner, rawMarkers, fullLink, terms)
+			if !matched {
+				continue
+			}
+			task.Markers = decodeMarkers(rawMarkers)
+			task.NoteSnippet = noteSnippet(fullNotes)
+			task.HasLink = fullLink != ""
+		} else if err := scanTask(rows, &task, false); err != nil {
 			return nil, 0, err
-		}
-		if text != "" && !strings.Contains(strings.ToLower(task.Title+" "+task.Owner+" "+strings.Join(task.Markers, " ")), text) {
-			continue
 		}
 		if len(tasks) == query.Limit {
 			return tasks, tasks[len(tasks)-1].ID, nil

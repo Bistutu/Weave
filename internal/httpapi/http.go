@@ -68,6 +68,8 @@ func New(store *workspace.Store, assets fs.FS, host string, connection AgentConn
 	app.HandleFunc("GET /api/tasks/{id}/versions", withID(api.taskVersions))
 	app.HandleFunc("POST /api/tasks/{id}/versions/{version}/restore", withID(api.restoreTaskVersion))
 	app.HandleFunc("GET /api/trash", api.trash)
+	app.HandleFunc("DELETE /api/v1/trash", api.emptyTrash)
+	app.HandleFunc("GET /api/v1/search", api.search)
 	app.HandleFunc("POST /api/trash/projects/{id}/restore", withID(api.restoreTrashedProject))
 	app.HandleFunc("POST /api/trash/{id}/restore", withID(api.restoreTrash))
 	app.HandleFunc("POST /api/tasks/{id}/images", withID(api.addTaskImage))

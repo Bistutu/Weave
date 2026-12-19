@@ -37,7 +37,87 @@ static NSString *newUISession(void) {
     return hex;
 }
 
+static NSString *normalizeMenuLocale(NSString *locale) {
+    if (![locale isKindOfClass:NSString.class]) return nil;
+    NSString *trimmed = [[locale stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+    if ([trimmed hasPrefix:@"zh"]) return @"zh-CN";
+    if ([trimmed hasPrefix:@"en"]) return @"en";
+    return nil;
+}
+
+static NSString *resolveMenuLocale(NSArray<NSString *> *preferredLanguages, NSString *overrideLocale) {
+    NSString *override = normalizeMenuLocale(overrideLocale);
+    if (override) return override;
+    for (NSString *language in preferredLanguages) {
+        NSString *matched = normalizeMenuLocale(language);
+        if (matched) return matched;
+    }
+    return @"en";
+}
+
+static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *locale) {
+    if ([normalizeMenuLocale(locale) isEqualToString:@"zh-CN"]) {
+        return @{
+            @"settings": @"设置…",
+            @"settingsTitle": @"设置",
+            @"quitFormat": @"退出%@",
+            @"file": @"文件",
+            @"newTask": @"新建任务…",
+            @"edit": @"编辑",
+            @"undo": @"撤销",
+            @"redo": @"重做",
+            @"cut": @"剪切",
+            @"copy": @"复制",
+            @"paste": @"粘贴",
+            @"selectAll": @"全选",
+            @"search": @"搜索任务…",
+            @"view": @"视图",
+            @"zoomIn": @"放大画布",
+            @"zoomOut": @"缩小画布",
+            @"fit": @"适应画布",
+            @"zoomActual": @"实际大小",
+            @"window": @"窗口",
+            @"closeWindow": @"关闭窗口",
+            @"minimize": @"最小化",
+            @"downloadErrorTitle": @"无法保存下载",
+            @"downloadErrorDetail": @"请选择可写入的文件夹后重试。",
+            @"startupErrorTitle": @"Weave 暂时无法启动",
+            @"startupErrorDetail": @"请重新打开应用。",
+        };
+    }
+    return @{
+        @"settings": @"Settings…",
+        @"settingsTitle": @"Settings",
+        @"quitFormat": @"Quit %@",
+        @"file": @"File",
+        @"newTask": @"New Task…",
+        @"edit": @"Edit",
+        @"undo": @"Undo",
+        @"redo": @"Redo",
+        @"cut": @"Cut",
+        @"copy": @"Copy",
+        @"paste": @"Paste",
+        @"selectAll": @"Select All",
+        @"search": @"Search Tasks…",
+        @"view": @"View",
+        @"zoomIn": @"Zoom In",
+        @"zoomOut": @"Zoom Out",
+        @"fit": @"Fit to Canvas",
+        @"zoomActual": @"Actual Size",
+        @"window": @"Window",
+        @"closeWindow": @"Close Window",
+        @"minimize": @"Minimize",
+        @"downloadErrorTitle": @"Could Not Save Download",
+        @"downloadErrorDetail": @"Choose a writable folder and try again.",
+        @"startupErrorTitle": @"Weave Could Not Start",
+        @"startupErrorDetail": @"Please reopen the app.",
+    };
+}
+
 @interface ParallelLauncher : NSObject <NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler>
+@property(nonatomic, copy) NSString *appName;
+@property(nonatomic, copy) NSString *menuLocale;
+@property(nonatomic, strong) NSMenu *menuBar;
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *webView;
 @property(nonatomic, strong) NSWindow *settingsWindow;
@@ -59,8 +139,9 @@ static NSString *newUISession(void) {
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     NSBundle *bundle = NSBundle.mainBundle;
-    NSString *name = [bundle objectForInfoDictionaryKey:@"CFBundleName"];
-    [self installMenu:name];
+    NSString *name = [bundle objectForInfoDictionaryKey:@"CFBundleName"] ?: @"Weave";
+    NSString *savedLocale = [NSUserDefaults.standardUserDefaults stringForKey:@"WeaveMenuLocale"];
+    [self installMenu:name locale:resolveMenuLocale(NSLocale.preferredLanguages, savedLocale)];
     [self createWindow:name];
 
     self.server = [[NSTask alloc] init];
@@ -105,55 +186,90 @@ static NSString *newUISession(void) {
     dispatch_resume(self.stopSignal);
 }
 
-- (void)installMenu:(NSString *)name {
+- (NSDictionary<NSString *, NSString *> *)currentMenuStrings {
+    return localizedMenuStrings(self.menuLocale ?: resolveMenuLocale(NSLocale.preferredLanguages, nil));
+}
+
+- (NSMenu *)buildMenuBarForApp:(NSString *)name locale:(NSString *)locale windowsMenu:(NSMenu * __autoreleasing *)windowsMenuOut {
+    NSString *appTitle = name.length ? name : @"Weave";
+    NSDictionary<NSString *, NSString *> *strings = localizedMenuStrings(locale);
     NSMenu *menuBar = [[NSMenu alloc] init];
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
-    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:name];
-    [self addCommand:@"settings" title:@"设置…" key:@"," toMenu:appMenu];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:appTitle];
+    [self addCommand:@"settings" title:strings[@"settings"] key:@"," toMenu:appMenu];
     [appMenu addItem:NSMenuItem.separatorItem];
-    [appMenu addItemWithTitle:[@"退出" stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"].target = NSApp;
+    NSString *quitTitle = [NSString stringWithFormat:strings[@"quitFormat"], appTitle];
+    [appMenu addItemWithTitle:quitTitle action:@selector(terminate:) keyEquivalent:@"q"].target = NSApp;
     appItem.submenu = appMenu;
     [menuBar addItem:appItem];
 
     NSMenuItem *fileItem = [[NSMenuItem alloc] init];
-    NSMenu *file = [[NSMenu alloc] initWithTitle:@"文件"];
-    [self addCommand:@"newTask" title:@"新建任务…" key:@"n" toMenu:file];
+    NSMenu *file = [[NSMenu alloc] initWithTitle:strings[@"file"]];
+    [self addCommand:@"newTask" title:strings[@"newTask"] key:@"n" toMenu:file];
     fileItem.submenu = file;
     [menuBar addItem:fileItem];
 
     NSMenuItem *editItem = [[NSMenuItem alloc] init];
-    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"编辑"];
-    [edit addItemWithTitle:@"撤销" action:@selector(workspaceUndo:) keyEquivalent:@"z"].target = self;
-    NSMenuItem *redo = [edit addItemWithTitle:@"重做" action:@selector(workspaceRedo:) keyEquivalent:@"z"];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:strings[@"edit"]];
+    [edit addItemWithTitle:strings[@"undo"] action:@selector(workspaceUndo:) keyEquivalent:@"z"].target = self;
+    NSMenuItem *redo = [edit addItemWithTitle:strings[@"redo"] action:@selector(workspaceRedo:) keyEquivalent:@"z"];
     redo.target = self;
     redo.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [edit addItem:NSMenuItem.separatorItem];
-    [edit addItemWithTitle:@"剪切" action:@selector(cut:) keyEquivalent:@"x"];
-    [edit addItemWithTitle:@"复制" action:@selector(copy:) keyEquivalent:@"c"];
-    [edit addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
-    [edit addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [edit addItemWithTitle:strings[@"cut"] action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:strings[@"copy"] action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:strings[@"paste"] action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:strings[@"selectAll"] action:@selector(selectAll:) keyEquivalent:@"a"];
     [edit addItem:NSMenuItem.separatorItem];
-    [self addCommand:@"search" title:@"搜索任务…" key:@"f" toMenu:edit];
+    [self addCommand:@"search" title:strings[@"search"] key:@"f" toMenu:edit];
     editItem.submenu = edit;
     [menuBar addItem:editItem];
 
     NSMenuItem *viewItem = [[NSMenuItem alloc] init];
-    NSMenu *view = [[NSMenu alloc] initWithTitle:@"视图"];
-    [self addCommand:@"zoomIn" title:@"放大画布" key:@"+" toMenu:view];
-    [self addCommand:@"zoomOut" title:@"缩小画布" key:@"-" toMenu:view];
-    [self addCommand:@"fit" title:@"适应画布" key:@"0" toMenu:view];
-    [self addCommand:@"zoomActual" title:@"实际大小" key:@"1" toMenu:view];
+    NSMenu *view = [[NSMenu alloc] initWithTitle:strings[@"view"]];
+    [self addCommand:@"zoomIn" title:strings[@"zoomIn"] key:@"+" toMenu:view];
+    [self addCommand:@"zoomOut" title:strings[@"zoomOut"] key:@"-" toMenu:view];
+    [self addCommand:@"fit" title:strings[@"fit"] key:@"0" toMenu:view];
+    [self addCommand:@"zoomActual" title:strings[@"zoomActual"] key:@"1" toMenu:view];
     viewItem.submenu = view;
     [menuBar addItem:viewItem];
 
     NSMenuItem *windowItem = [[NSMenuItem alloc] init];
-    NSMenu *windows = [[NSMenu alloc] initWithTitle:@"窗口"];
-    [windows addItemWithTitle:@"关闭窗口" action:@selector(performClose:) keyEquivalent:@"w"];
-    [windows addItemWithTitle:@"最小化" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    NSMenu *windows = [[NSMenu alloc] initWithTitle:strings[@"window"]];
+    [windows addItemWithTitle:strings[@"closeWindow"] action:@selector(performClose:) keyEquivalent:@"w"];
+    [windows addItemWithTitle:strings[@"minimize"] action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     windowItem.submenu = windows;
     [menuBar addItem:windowItem];
+    if (windowsMenuOut) *windowsMenuOut = windows;
+    return menuBar;
+}
+
+- (void)installMenu:(NSString *)name locale:(NSString *)locale {
+    self.appName = name.length ? name : @"Weave";
+    self.menuLocale = resolveMenuLocale(NSLocale.preferredLanguages, locale);
+    NSMenu *windows = nil;
+    NSMenu *menuBar = [self buildMenuBarForApp:self.appName locale:self.menuLocale windowsMenu:&windows];
+    self.menuBar = menuBar;
     NSApp.windowsMenu = windows;
     NSApp.mainMenu = menuBar;
+    if (self.settingsWindow) {
+        self.settingsWindow.title = [self currentMenuStrings][@"settingsTitle"];
+    }
+}
+
+- (void)installMenu:(NSString *)name {
+    [self installMenu:name locale:resolveMenuLocale(NSLocale.preferredLanguages, self.menuLocale)];
+}
+
+- (void)applyMenuLocale:(NSString *)locale persist:(BOOL)persist {
+    NSString *normalized = normalizeMenuLocale(locale);
+    if (!normalized) return;
+    if (persist) {
+        [NSUserDefaults.standardUserDefaults setObject:normalized forKey:@"WeaveMenuLocale"];
+    }
+    if (![normalized isEqualToString:self.menuLocale]) {
+        [self installMenu:self.appName ?: @"Weave" locale:normalized];
+    }
 }
 
 - (void)addCommand:(NSString *)command title:(NSString *)title key:(NSString *)key toMenu:(NSMenu *)menu {
@@ -241,10 +357,13 @@ static NSString *newUISession(void) {
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    if (![message.name isEqualToString:@"parallelSettings"] || message.webView != self.webView ||
-        !message.frameInfo.isMainFrame || ![self isWorkspaceURL:message.frameInfo.request.URL] ||
-        ![message.body isEqual:@"show"] || self.quitting) return;
-    [self showSettingsWindow];
+    if (message.webView != self.webView || !message.frameInfo.isMainFrame ||
+        ![self isWorkspaceURL:message.frameInfo.request.URL] || self.quitting) return;
+    if ([message.name isEqualToString:@"parallelSettings"] && [message.body isEqual:@"show"]) {
+        [self showSettingsWindow];
+    } else if ([message.name isEqualToString:@"weaveLocale"] && [message.body isKindOfClass:NSString.class]) {
+        [self applyMenuLocale:(NSString *)message.body persist:YES];
+    }
 }
 
 - (void)showSettingsWindow {
@@ -256,7 +375,7 @@ static NSString *newUISession(void) {
             backing:NSBackingStoreBuffered defer:NO];
         self.settingsWindow.contentMinSize = CGSizeMake(410, 330);
         self.settingsWindow.releasedWhenClosed = NO;
-        self.settingsWindow.title = @"设置";
+        self.settingsWindow.title = [self currentMenuStrings][@"settingsTitle"];
         self.settingsWindow.backgroundColor = workspaceWindowBackgroundColor();
         [self.settingsWindow center];
 
@@ -299,6 +418,7 @@ static NSString *newUISession(void) {
 
     WKWebViewConfiguration *configuration = [self workspaceConfiguration];
     [configuration.userContentController addScriptMessageHandler:self name:@"parallelSettings"];
+    [configuration.userContentController addScriptMessageHandler:self name:@"weaveLocale"];
     self.webView = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:configuration];
     self.webView.navigationDelegate = self;
     self.webView.UIDelegate = self;
@@ -460,14 +580,16 @@ static NSString *newUISession(void) {
 
 - (void)showDownloadError:(NSError *)error {
     if (self.quitting) return;
+    NSDictionary<NSString *, NSString *> *strings = [self currentMenuStrings];
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"无法保存下载";
-    alert.informativeText = error.localizedDescription ?: @"请选择可写入的文件夹后重试。";
+    alert.messageText = strings[@"downloadErrorTitle"];
+    alert.informativeText = error.localizedDescription ?: strings[@"downloadErrorDetail"];
     [alert beginSheetModalForWindow:self.window completionHandler:nil];
 }
 
 - (void)applicationWillTerminate:(NSNotification *)note {
     [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"parallelSettings"];
+    [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"weaveLocale"];
     for (NSDictionary *paths in self.downloads.objectEnumerator) {
         [NSFileManager.defaultManager removeItemAtURL:paths[@"temporary"] error:nil];
     }
@@ -486,9 +608,10 @@ static NSString *newUISession(void) {
 
 - (void)reportError:(NSString *)reason {
     self.exitStatus = 1;
+    NSDictionary<NSString *, NSString *> *strings = [self currentMenuStrings];
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"Weave 暂时无法启动";
-    alert.informativeText = reason.length ? reason : @"请重新打开应用。";
+    alert.messageText = strings[@"startupErrorTitle"];
+    alert.informativeText = reason.length ? reason : strings[@"startupErrorDetail"];
     [alert runModal];
     [NSApp terminate:nil];
 }
