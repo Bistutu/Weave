@@ -2,7 +2,7 @@
 import Icon from './Icon.vue'
 import SettingsPreview from './SettingsPreview.vue'
 import { cardFontSizes } from './preferences'
-import type { CardFontSize, MotionStyle, Preferences } from './preferences'
+import type { CardFontSize, MindLayout, MotionStyle, Preferences } from './preferences'
 
 defineProps<{
   section: 'canvas' | 'motion'
@@ -63,6 +63,15 @@ function setMotion(event: Event) {
         @change="emit('change', { mindAlign: ($event.target as HTMLSelectElement).value === 'compact' ? 'compact' : 'top' })">
         <option value="top">{{ t('顶对齐') }}</option>
         <option value="compact">{{ t('紧凑居中') }}</option>
+      </select>
+    </div>
+    <div class="settings-field">
+      <label for="mind-layout">{{ t('导图结构') }}</label>
+      <select id="mind-layout" :value="preferences.mindLayout"
+        @change="emit('change', { mindLayout: ($event.target as HTMLSelectElement).value as MindLayout })">
+        <option value="right">{{ t('逻辑图（向右）') }}</option>
+        <option value="two-sided">{{ t('双向导图') }}</option>
+        <option value="org-chart">{{ t('组织架构图') }}</option>
       </select>
     </div>
     <label class="settings-field">

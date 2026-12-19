@@ -835,6 +835,13 @@
 .mind-fold.closed .mind-fold-mark { background: var(--ui-fold-closed); }
 .mind-fold:hover .mind-fold-mark { background: var(--ui-fold-hover); }
 .mind-fold:active .mind-fold-mark { background: var(--ui-fold-active); }
+.mind-mark[data-side="left"] > .mind-fold { left: auto; right: calc(100% + 2px); }
+.mind-mark[data-side="left"] .mind-quick-add { right: auto; left: -11px; }
+.mind-mark[data-side="down"] > .mind-fold { top: calc(100% + 2px); left: 50%; transform: translateX(-50%); }
+.mind-mark[data-side="down"] .mind-quick-add { top: auto; bottom: -11px; right: 50%; transform: translateX(50%) scale(.9); }
+.mind-mark[data-side="down"]:hover .mind-quick-add,
+.mind-mark[data-side="down"] .mind-node.current .mind-quick-add,
+.mind-mark[data-side="down"] .mind-quick-add:focus-visible { transform: translateX(50%) scale(1); }
 .topic-more:hover, .topic-more[aria-expanded="true"] { background: var(--ui-hover); }
 .mind-inspect {
   display: inline-grid;

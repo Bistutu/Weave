@@ -5,7 +5,8 @@ import { readTextPaste } from './clipboardInput.ts'
 import { parseView } from './model.ts'
 import type { Change, Filter, Project, Snapshot, Status, Task, TaskBatch, TaskIndex, TaskVersion, TopicMoveGroup, ViewState } from './model.ts'
 import type { Outline } from './outline.ts'
-import type { MotionStyle, Preferences } from './preferences.ts'
+import type { MotionStyle, MindLayout, Preferences } from './preferences.ts'
+import type { DeepLinkDetail, QuickCapturePreset, QuickCaptureResult } from './deepLinks.ts'
 import { isComposing, isEditingTarget } from './shortcuts.ts'
 import type { CommitTask, createTaskHistoryReplay, TaskWriteModule } from './taskHistoryReplay.ts'
 import type { HistoryCommand, HistoryStep, TaskDetails, TaskMarks, TaskUndo, TaskWrite } from './taskUndo.ts'
@@ -17,6 +18,7 @@ export interface WorkspaceAppRefs {
   state: ViewState
   preferences: Ref<Preferences>
   motion: ComputedRef<MotionStyle>
+  theme: ComputedRef<'light' | 'dark'>
   systemReduced: Ref<boolean>
   snapshot: ShallowRef<Snapshot | undefined>
   projects: ComputedRef<Project[]>
@@ -43,6 +45,7 @@ export interface WorkspaceAppRefs {
   settingsOpen: Ref<boolean>
   paletteOpen: Ref<boolean>
   interopDialog: ShallowRef<{ projectId?: number; tab?: 'export' | 'import' } | undefined>
+  quickCaptureDialog: ShallowRef<QuickCapturePreset | undefined>
   editor: ShallowRef<EditorState | undefined>
   projectMenu: ShallowRef<{ project: Project; e: MouseEvent | KeyboardEvent } | undefined>
   toast: ShallowRef<{ text: string; step?: HistoryStep } | null | undefined>
@@ -150,14 +153,22 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   const closeSettings = () => { app.settingsOpen.value = false; restoreDialogFocus() }
   const closePalette = () => { app.paletteOpen.value = false; restoreDialogFocus() }
   const closeInterop = () => { app.interopDialog.value = undefined; restoreDialogFocus() }
+  const closeQuickCapture = () => { app.quickCaptureDialog.value = undefined; restoreDialogFocus() }
+  const openQuickCapture = (preset: QuickCapturePreset = {}) => {
+    if (app.settingsOpen.value || app.interopDialog.value || app.editor.value || openingEditor.value) return
+    app.paletteOpen.value = false
+    rememberDialogFocus()
+    closePopups()
+    app.quickCaptureDialog.value = preset
+  }
   const openInterop = (projectId?: number, tab: 'export' | 'import' = 'export') => {
-    if (app.settingsOpen.value || app.editor.value || openingEditor.value) return
+    if (app.settingsOpen.value || app.quickCaptureDialog.value || app.editor.value || openingEditor.value) return
     rememberDialogFocus()
     closePopups()
     app.interopDialog.value = { projectId, tab }
   }
   const openPalette = () => {
-    if (app.settingsOpen.value || app.interopDialog.value || app.editor.value || openingEditor.value) return
+    if (app.settingsOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.editor.value || openingEditor.value) return
     rememberDialogFocus()
     closePopups()
     app.paletteOpen.value = true
@@ -288,6 +299,117 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     const next = app.preferences.value.mindAlign === 'compact' ? 'top' : 'compact'
     app.updatePreferences({ mindAlign: next })
   }
+  function setMindLayout(mindLayout: MindLayout) {
+    app.updatePreferences({ mindLayout })
+    if (app.state.view !== 'mind') void switchView('mind')
+  }
+  async function exportRoadmapHtml(projectId?: number) {
+    try {
+      const targetId = projectId ?? app.project.value?.id ?? app.projects.value.find(p => !p.archived)?.id ?? app.projects.value[0]?.id
+      const targetProject = targetId ? app.projectIndex.value.get(targetId) : undefined
+      const [{ layoutOutline, scopedOutline }, { readExportPalette, triggerBlobDownload }, { exportRoadmapHtmlBlob }] = await Promise.all([
+        import('./outline.ts'),
+        import('./canvasExport.ts'),
+        import('./roadmapShareExport.ts'),
+      ])
+      const projectList = targetProject ? [targetProject] : [...app.projects.value]
+      const scopedTasks = targetProject ? app.allTasks.value.filter(task => task.projectId === targetProject.id) : app.allTasks.value
+      const graph = scopedOutline(projectList, [...app.allTasks.value], { projectId: targetProject?.id })
+      const mindLayout = app.preferences.value.mindLayout
+      const extraLayout = mindLayout !== 'right' ? (await import('./extraLayouts.ts')).layoutExtraMindScene : undefined
+      const scene = layoutOutline(graph, new Set(), {
+        layout: 'mind',
+        mindLayout,
+        extraLayout,
+        index: app.index.value,
+        cardFontSize: app.preferences.value.cardFontSize,
+      })
+      const palette = readExportPalette(document.documentElement)
+      const title = targetProject?.name || 'Weave Roadmap'
+      const blob = exportRoadmapHtmlBlob({
+        title,
+        project: targetProject,
+        tasks: scopedTasks,
+        graph,
+        scene,
+        index: app.index.value,
+        palette,
+        theme: app.theme.value,
+        fontSize: app.preferences.value.cardFontSize,
+        locale: app.preferences.value.locale,
+      })
+      const baseName = title.replace(/[\\/:*?"<>|]/g, '_')
+      triggerBlobDownload(blob, `${baseName}-roadmap.html`)
+      notice('已导出只读 HTML 路线图网页')
+    } catch (e) {
+      notice(message(e))
+    }
+  }
+  async function handleQuickCaptured(res: QuickCaptureResult) {
+    closeQuickCapture()
+    await accept({ revision: res.revision, projects: res.projects, tasks: res.tasks }, undefined, `已速记到「${res.project.name}」`)
+  }
+  async function applyDeepLinkTarget(target: DeepLinkDetail) {
+    if (!app.snapshot.value) await app.refresh()
+    if (app.isDisposed()) return
+    if (target.kind === 'capture') {
+      openQuickCapture({
+        title: target.title,
+        notes: target.notes,
+        projectId: target.projectId,
+        dueAt: target.dueAt,
+        tags: target.tags,
+        priority: target.priority,
+      })
+      return
+    }
+    if (target.kind === 'project') {
+      const targetProject = app.projectIndex.value.get(target.id)
+      if (!targetProject) {
+        notice(`未找到项目 #${target.id}`)
+        return
+      }
+      await navigateScope('all', targetProject.id)
+      return
+    }
+    const targetTask = app.index.value.tasks.get(target.id)
+    if (!targetTask) {
+      notice(`未找到任务 #${target.id}`)
+      return
+    }
+    const nextView = app.state.view === 'today' || app.state.view === 'review' ? 'mind' : app.state.view
+    app.navigate({
+      view: nextView,
+      project: targetTask.projectId,
+      branch: null,
+      filter: 'all',
+      priority: '',
+      owner: '',
+      query: '',
+      task: targetTask.id,
+    })
+    await nextTick()
+    if (nextView === 'mind' || nextView === 'map' || nextView === 'leaves') {
+      app.canvas.value?.focusTopic(targetTask.id)
+    } else if (nextView === 'outline') {
+      app.outline.value?.focusTask(targetTask.id)
+    } else if (nextView === 'board') {
+      void app.board.value?.focusTask(targetTask.id)
+    }
+  }
+  async function handleDeepLink(detail: unknown) {
+    const mod = await import('./deepLinks.ts')
+    const parsed = mod.parseDeepLinkEventDetail(detail)
+    if (parsed) await applyDeepLinkTarget(parsed)
+  }
+  async function handleStartupDeepLink(search: string) {
+    const mod = await import('./deepLinks.ts')
+    const parsed = mod.parseStartupDeepLink(search)
+    if (!parsed) return
+    const cleaned = mod.stripDeepLinkQuery(location.search)
+    if (cleaned !== location.search) history.replaceState(history.state, '', location.pathname + cleaned)
+    await applyDeepLinkTarget(parsed)
+  }
   async function jumpToTask(id: number) {
     const task = app.index.value.tasks.get(id)
     if (!task) return
@@ -359,19 +481,20 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   }
 
   const keyHost = {
-    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || app.paletteOpen.value || app.interopDialog.value || app.mind.value?.helpOpen),
+    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || app.paletteOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.mind.value?.helpOpen),
     getUndoAction: (command: HistoryCommand) => app.writeState.undoHistory?.get(command),
     inspectorTaskId: () => app.inspector.value?.taskId, mind: () => app.mind.value,
     hasSnapshot: () => Boolean(app.snapshot.value), settingsOpen: () => app.settingsOpen.value,
     paletteOpen: () => app.paletteOpen.value,
     interopOpen: () => Boolean(app.interopDialog.value),
+    quickCaptureOpen: () => Boolean(app.quickCaptureDialog.value),
     navOpen: () => app.navOpen.value, optionsOpen: () => app.optionsOpen.value,
     projectMenuOpen: () => Boolean(app.projectMenu.value), searchActive: () => searchHasFocus() || app.searchOpen.value,
     showInspector: () => Boolean(app.showInspector.value), inLeaves: () => app.state.view === 'leaves',
     hasBranch: () => Boolean(app.state.branch), hasSelected: () => Boolean(app.selected.value),
-    replayTaskChange, openSettings: () => { void run('runOpenSettings') }, openPalette, addTask: () => addTask(),
+    replayTaskChange, openSettings: () => { void run('runOpenSettings') }, openPalette, openQuickCapture: () => openQuickCapture(), addTask: () => addTask(),
     showSearch: () => { void run('runShowSearch') }, openHelp: () => { void run('runOpenHelp') },
-    closeSettings, closePalette, closeInterop, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
+    closeSettings, closePalette, closeInterop, closeQuickCapture, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
     closeSearch, closeInspector, toggleTerminalView, returnToMap: () => { void returnToMap() },
     clearSelection: () => selectTask(null),
   }
@@ -379,10 +502,10 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   return {
     app, run,
     parseView,
-    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closePalette, openPalette, closeInterop, openInterop, closeEditor,
+    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closePalette, openPalette, closeInterop, openInterop, openQuickCapture, closeQuickCapture, handleQuickCaptured, handleDeepLink, handleStartupDeepLink, closeEditor,
     closeInspector, dismissOptions, restore, imageDrop, pasteOverview, searchConfirm, focusMindInspector,
     navigateScope, switchView, toggleTerminalView, toggleDependencyGraph, pickMindTask, inspectMindTask, toggleMindDetails,
-    selectTask, editProject, archiveProject, handleTaskReviewed, handleInteropImported, cloneSelectedBranch, createLocalSnapshot, cycleTheme, toggleMindAlign, jumpToTask, addTask, editTask, returnToMap, acceptImages, saveNewTasks, saveTaskDetails,
+    selectTask, editProject, archiveProject, handleTaskReviewed, handleInteropImported, cloneSelectedBranch, createLocalSnapshot, cycleTheme, toggleMindAlign, setMindLayout, exportRoadmapHtml, jumpToTask, addTask, editTask, returnToMap, acceptImages, saveNewTasks, saveTaskDetails,
     writeTask, writeTopicGroups, changeStatus, changeMarks, pastePlan, replayTaskChange,
     openSettings: () => run('runOpenSettings'),
     toggleOptions: () => run('runToggleOptions', app.optionsOpen, () => focusEl(app.optionsButton.value)),

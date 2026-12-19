@@ -95,6 +95,7 @@ export interface Task extends TaskFields {
   version: number
   parentId: number
   position: number
+  sortKey?: string
   images?: TaskImage[]
   noteSnippet?: string
   imageCount?: number

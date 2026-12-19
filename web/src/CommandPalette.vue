@@ -4,7 +4,7 @@ import Icon from './Icon.vue'
 import { buildCommandPaletteItems, filterCommandSections, readRecentCommands, recordRecentCommand } from './commandPalette'
 import type { CommandItem } from './commandPalette'
 import type { Project, Task } from './model'
-import type { MindAlign, Theme } from './preferences'
+import type { MindAlign, MindLayout, Theme } from './preferences'
 import type { WorkspaceView } from './workspaceViews'
 import { t } from './locale'
 
@@ -15,6 +15,7 @@ const props = defineProps<{
   currentView: WorkspaceView
   theme: Theme
   mindAlign: MindAlign
+  mindLayout?: MindLayout
   hasSelectedTask?: boolean
 }>()
 
@@ -24,12 +25,15 @@ const emit = defineEmits<{
   jumpToProject: [projectId: number]
   jumpToTask: [taskId: number]
   createTask: []
+  openQuickCapture: []
   createProject: []
   cycleTheme: []
   toggleMindAlign: []
+  setMindLayout: [layout: MindLayout]
   openSettings: []
   createSnapshot: []
   openInterop: [tab: 'export' | 'import']
+  exportRoadmapHtml: []
   cloneBranch: []
 }>()
 
@@ -46,17 +50,21 @@ const allItems = computed(() => buildCommandPaletteItems({
   currentView: props.currentView,
   theme: props.theme,
   mindAlign: props.mindAlign,
+  mindLayout: props.mindLayout,
   t,
   switchView: view => emit('switchView', view),
   jumpToProject: id => emit('jumpToProject', id),
   jumpToTask: id => emit('jumpToTask', id),
   createTask: () => emit('createTask'),
+  openQuickCapture: () => emit('openQuickCapture'),
   createProject: () => emit('createProject'),
   cycleTheme: () => emit('cycleTheme'),
   toggleMindAlign: () => emit('toggleMindAlign'),
+  setMindLayout: layout => emit('setMindLayout', layout),
   openSettings: () => emit('openSettings'),
   createSnapshot: () => emit('createSnapshot'),
   openInterop: (tab = 'export') => emit('openInterop', tab),
+  exportRoadmapHtml: () => emit('exportRoadmapHtml'),
   cloneBranch: () => emit('cloneBranch'),
   hasSelectedTask: props.hasSelectedTask,
 }))

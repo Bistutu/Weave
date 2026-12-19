@@ -61,6 +61,7 @@ const emit = defineEmits<{
   status: [task: Task, status: Status]; marks: []; foldCompleted: []; add: [action: 'after' | 'child']
   rename: []; focusBranch: []; editProject: [id: number]
   copy: [format: PlanFormat]
+  copyLink: []
   clone: []
   delete: [task: Task]
 }>()
@@ -124,6 +125,7 @@ function chooseWithArrow(e: KeyboardEvent) {
             <Icon name="smile" :size="16" /><span>{{ t('等级与表情标记') }}</span><kbd aria-hidden="true">E</kbd>
           </button>
           <div class="menu-rule"></div>
+          <button type="button" @click="emit('copyLink')"><Icon name="link" :size="15" /><span>{{ t('复制 weave:// 链接') }}</span></button>
           <button type="button" @click="emit('locate', task.id)"><Icon name="focus" :size="16" /><span>{{ t('在导图中定位') }}</span></button>
         </template>
         <button v-else type="button" @click="emit('returnToDiagram')"><Icon name="back" :size="16" /><span>{{ t('返回导图') }}</span></button>
@@ -162,6 +164,7 @@ function chooseWithArrow(e: KeyboardEvent) {
             <Icon name="copy" :size="15" /><span>{{ t('克隆分支') }}</span><kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'D')">{{ shortcutLabel('CmdOrCtrl', 'D') }}</kbd>
           </button>
           <button type="button" @click="emit('copy', 'markdown')"><span>{{ t('复制 Markdown') }}</span><kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'C')">{{ shortcutLabel('CmdOrCtrl', 'C') }}</kbd></button>
+          <button type="button" @click="emit('copyLink')"><Icon name="link" :size="15" /><span>{{ t('复制 weave:// 链接') }}</span></button>
           <div class="menu-rule"></div>
           <button type="button" class="danger-text" @click="emit('delete', task)">
             <span>{{ t(graph.topics.get(topic.key)?.children.length ? '删除分支…' : '删除任务…') }}</span>

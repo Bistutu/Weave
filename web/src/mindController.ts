@@ -366,6 +366,16 @@ export function createMindController(s: MindState) {
     void loadMindAct().then(m => m.runCloneBranch(s.base.value, roots, s.props.pastePlan, text => { s.notice.value = text }, e => { s.error.value = e }))
   }
 
+  function copyDeepLink() {
+    const task = s.activeTask.value
+    if (!task) return
+    s.closeMenu()
+    void import('./deepLinks.ts').then(async m => {
+      const ok = await m.copyDeepLink(m.buildTaskDeepLink(task.id))
+      s.notice.value = ok ? `已复制 weave://task/${task.id}` : `weave://task/${task.id}`
+    })
+  }
+
   let marqueeMod: typeof import('./canvasMarquee.ts') | undefined
   function beginMarquee(event: PointerEvent) {
     const el = s.camera.viewport.value
@@ -475,7 +485,7 @@ export function createMindController(s: MindState) {
     showCompleted, foldCompleted, toggle, start, rename, resumeInline, commitInline,
     selectNode, move, arrange, focusBranch, setStatus, toggleDone, markTask,
     beginResize, resizeCard, blank, startDrag, stopDrag, refreshDrop, handleBranchDrag, leaveCanvasDrag,
-    openMove, deletedTopic, cancelDeletion, menuEmit, menuMarks, showDetails, inspectCard, copyBranch, cloneBranch, beginMarquee, pasteBranch,
+    openMove, deletedTopic, cancelDeletion, menuEmit, menuMarks, showDetails, inspectCard, copyBranch, copyDeepLink, cloneBranch, beginMarquee, pasteBranch,
     leaveScope: () => { inlineEditor?.leave() },
     dispose: () => { inlineEditor?.dispose(); dragCtrl?.dispose() },
     beforeLeave: () => { stopDrag(); if (!s.inline.value) s.invalidateInlineOpening(); return commitInline() },

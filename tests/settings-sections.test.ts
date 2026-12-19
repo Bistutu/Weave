@@ -5,7 +5,7 @@ import { diagramViewLabels, isWorkspaceView } from '../web/src/workspaceViews.ts
 
 test('settings section registry validates IDs, metadata, and resettable sections', () => {
   const ids = settingsSections.map(section => section.id)
-  assert.deepEqual(ids, ['general', 'canvas', 'motion', 'data', 'trash', 'agent', 'shortcuts'])
+  assert.deepEqual(ids, ['general', 'canvas', 'motion', 'data', 'sync', 'trash', 'agent', 'shortcuts'])
   for (const section of settingsSections) {
     assert.equal(isSettingsSection(section.id), true)
     assert.equal(settingsSectionById(section.id), section)
@@ -17,6 +17,7 @@ test('settings section registry validates IDs, metadata, and resettable sections
   assert.equal(canResetPreferences('motion'), true)
   assert.equal(canResetPreferences('shortcuts'), false)
   assert.equal(canResetPreferences('data'), false)
+  assert.equal(canResetPreferences('sync'), false)
   assert.equal(canResetPreferences('trash'), false)
   assert.equal(canResetPreferences('agent'), false)
 })

@@ -18,7 +18,7 @@ import type { TerminalGrid } from './terminalGrid'
 import { shortcutLabel } from './shortcuts'
 import { inheritsCompletion, taskState, toggledCompletion } from './completion'
 import { completedCollectKey, groupCompletedNodes } from './completedGroups'
-import type { CardSize, MindAlign, MotionStyle } from './preferences'
+import type { CardSize, MindAlign, MindLayout, MotionStyle } from './preferences'
 import { hasCardPreview } from './cardWidths'
 import type { CanvasPosition, CanvasPositions } from './canvasPositions'
 import type { CanvasFolds } from './useCanvasFolds'
@@ -41,6 +41,7 @@ const props = defineProps<{
   selected: number | null; index: TaskIndex; background: 'plain' | 'dots'; motion: MotionStyle; theme: 'light' | 'dark'; changing: boolean
   cardSize: CardSize; cardWidth: number | null; cardHeight: number | null; cardFontSize: number; showOwner: boolean; showLevels: boolean
   mindAlign?: MindAlign
+  mindLayout?: MindLayout
   hideProjectHeading?: boolean
   positions: CanvasPositions; folds: CanvasFolds; resumePosition: boolean
   toolbar?: HTMLElement; tools?: HTMLElement; inspecting: boolean
@@ -117,17 +118,23 @@ watch(() => props.mindAlign, align => {
     void import('./flextree').then(m => { flextreeFn.value = m.layoutFlexTree }, () => undefined)
   }
 }, { immediate: true })
+const extraLayoutFn = shallowRef<typeof import('./extraLayouts')['layoutExtraMindScene']>()
+watch(() => props.mindLayout, mode => {
+  if (mode && mode !== 'right' && !extraLayoutFn.value) {
+    void import('./extraLayouts').then(m => { extraLayoutFn.value = m.layoutExtraMindScene }, () => undefined)
+  }
+}, { immediate: true })
 const ungrouped = computed(() => reviewing.value
   ? props.terminals!.layoutTerminals(base.value, grid.value!, props.results && new Set(props.results.map(task => task.id)), props.index, props.cardFontSize)
   : layoutOutline(display.value, foldsInView.value, {
     spacing: spacing.value, layout: props.layout, cardSize: props.cardSize,
-    mindAlign: props.mindAlign, flextree: flextreeFn.value,
+    mindAlign: props.mindAlign, mindLayout: props.mindLayout, flextree: flextreeFn.value, extraLayout: extraLayoutFn.value,
     index: scopedCompletion.value ? undefined : props.index, completed: scopedCompletion.value,
     cardWidth: props.cardWidth, cardHeight: props.cardHeight, cardFontSize: props.cardFontSize,
     hideProjectHeading: Boolean(props.hideProjectHeading && !props.results),
     dependencies: props.dagreLayout ?? props.outlineProjections?.dependencyLayout,
   }))
-const completionGroups = computed(() => reviewing.value || display.value.filtered ? undefined : groupCompletedNodes(ungrouped.value))
+const completionGroups = computed(() => reviewing.value || display.value.filtered || (props.mindLayout && props.mindLayout !== 'right') ? undefined : groupCompletedNodes(ungrouped.value))
 const scene = computed(() => completionGroups.value
   ? props.folds.columns.value?.project(ungrouped.value, revealedColumns.value, completionGroups.value) ?? ungrouped.value
   : ungrouped.value)
@@ -147,7 +154,7 @@ const camera = useMindCamera(scene, active, inlineKey, () => props.motion, () =>
 })
 const { viewport, canvas, visible, viewportX, viewportWidth, bounds, dragging, zoom, origin, extent, frame, poses, ghosts, faded, pulseStart, flowing, tracedNodes } = camera
 const lodMode = computed(() => zoom.value < .55 && !inline.value)
-watch(() => props.mindAlign, () => {
+watch(() => [props.mindAlign, props.mindLayout], () => {
   if (scene.value.nodes.has(active.value)) camera.holdPosition(active.value)
 })
 const visibleKeys = computed(() => new Set(visible.value.map(node => node.topic.key)))
@@ -183,7 +190,7 @@ watch([() => props.results, () => Boolean(props.outlineProjections)], ([results,
     requestAnimationFrame(() => { if (props.results === results && !props.selected && scene.value.nodes.has(n.topic.key)) void camera.reveal(n.topic.key) })
 }, { flush: 'post' })
 const ruler = computed(() => {
-  if (!props.showLevels || reviewing.value || (props.layout === 'mind' && scene.value.columns.length < 2)) return
+  if (!props.showLevels || reviewing.value || (props.layout === 'mind' && (scene.value.columns.length < 2 || (props.mindLayout && props.mindLayout !== 'right')))) return
   const contentTop = origin.value.y + 83 * zoom.value - frame.value.top
   if (contentTop <= 66) return
   const top = Math.max(58, Math.round(contentTop - 26))
@@ -385,7 +392,7 @@ defineExpose({
   <section class="mind-shell" :aria-label="t(diagramViewLabels[layout].region)">
     <div class="mind-stage" :data-background="background">
       <div ref="viewport" class="mind-scroll" :class="{ dragging }" data-testid="mind-scroll"
-        :data-layout="layout" :data-moving="!!poses" :data-pulsing="pulseStart !== undefined"
+        :data-layout="layout" :data-mind-layout="mindLayout || 'right'" :data-moving="!!poses" :data-pulsing="pulseStart !== undefined"
         :data-flowing="flowing || undefined" :data-lod="lodMode || undefined"
         :aria-busy="!!openingInline || undefined"
         :data-drag-preview="dragPoint ? (promoteState?.ready ? 'root' : drop ? 'target' : 'free') : undefined"
@@ -401,7 +408,7 @@ defineExpose({
             width: scene.width+'px', height: scene.height+'px', transform: 'scale('+zoom+')' }">
             <component :is="camera.ghostLayer()" v-if="ghosts.length" :ghosts :index />
             <div v-for="{ node, id } in cardSlots.slots" :key="id" class="mind-mark" :style="boxStyle(node)"
-              :class="{ 'mind-lane': node.progress }" :data-color="node.topic.project?.color" role="presentation"
+              :class="{ 'mind-lane': node.progress }" :data-color="node.topic.project?.color" :data-side="node.side" role="presentation"
               @pointerenter="$event.pointerType !== 'touch' && node.topic.task && (hoveredTopic = node.topic.key)"
               @pointerleave="hoveredTopic === node.topic.key && (hoveredTopic = undefined)">
               <component :is="InlineTopicForm" v-if="inline?.key === node.topic.key && ctrl?.getInlineEditor()" :editor="ctrl.getInlineEditor()" />

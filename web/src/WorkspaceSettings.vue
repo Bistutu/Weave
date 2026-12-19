@@ -10,6 +10,7 @@ import type { MotionStyle, Preferences } from './preferences'
 const ShortcutGuide = defineAsyncComponent(() => import('./ShortcutGuide.vue'))
 const WorkspaceCanvasSettings = defineAsyncComponent(() => import('./WorkspaceCanvasSettings.vue'))
 const WorkspaceBackupSettings = defineAsyncComponent(() => import('./WorkspaceBackupSettings.vue'))
+const WorkspaceSyncSettings = defineAsyncComponent(() => import('./WorkspaceSyncSettings.vue'))
 const WorkspaceAgentSettings = defineAsyncComponent(() => import('./WorkspaceAgentSettings.vue'))
 const WorkspaceTrash = defineAsyncComponent(() => import('./WorkspaceTrash.vue'))
 
@@ -92,6 +93,7 @@ function moveTab(event: KeyboardEvent) {
             v-model:sample="sample" :section="current.id" :preferences :motion :system-reduced="systemReduced" :t
             @change="emit('change', $event)" />
           <WorkspaceAgentSettings v-else-if="current.id === 'agent'" :t />
+          <WorkspaceSyncSettings v-else-if="current.id === 'sync'" :t />
           <WorkspaceTrash v-else-if="current.id === 'trash'" :t />
           <ShortcutGuide v-else />
         </section>

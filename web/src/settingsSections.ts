@@ -3,6 +3,7 @@ export const settingsSections = [
   { id: 'canvas', label: '画布', icon: 'mind', resettable: true },
   { id: 'motion', label: '动效', icon: 'ready', resettable: true },
   { id: 'data', label: '数据', icon: 'export', resettable: false, keepAlive: true },
+  { id: 'sync', label: '同步', icon: 'sync', resettable: false },
   { id: 'trash', label: '回收站', icon: 'trash', resettable: false },
   { id: 'agent', label: 'Agent', icon: 'map', resettable: false },
   { id: 'shortcuts', label: '快捷键', icon: 'keys', resettable: false },

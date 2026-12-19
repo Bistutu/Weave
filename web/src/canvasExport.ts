@@ -86,6 +86,29 @@ function wrapTextLines(title: string, maxChars: number, maxLines: number): strin
   return lines
 }
 
+function arrowSpec(pts: readonly { x: number; y: number }[]) {
+  const end = pts[pts.length - 1]
+  const prev = pts[pts.length - 2]
+  const dx = prev ? end.x - prev.x : 1
+  const dy = prev ? end.y - prev.y : 0
+  if (Math.abs(dy) > Math.abs(dx)) {
+    const dir = dy < 0 ? -1 : 1
+    return {
+      tipX: end.x,
+      tipY: end.y - dir * 4,
+      p1: { x: end.x - 3, y: end.y - dir * 5.5 },
+      p2: { x: end.x + 3, y: end.y - dir * 5.5 },
+    }
+  }
+  const dir = dx < 0 ? -1 : 1
+  return {
+    tipX: end.x - dir * 4,
+    tipY: end.y,
+    p1: { x: end.x - dir * 5.5, y: end.y - 3 },
+    p2: { x: end.x - dir * 5.5, y: end.y + 3 },
+  }
+}
+
 function linkSvgPath(link: FlowLink): string {
   const pts = link.points
   if (pts.length < 2) return ''
@@ -103,8 +126,8 @@ function linkSvgPath(link: FlowLink): string {
     const ex = c.x + dx2 * r, ey = c.y + dy2 * r
     d += ` L${sx.toFixed(1)} ${sy.toFixed(1)} Q${c.x.toFixed(1)} ${c.y.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`
   }
-  const end = pts[pts.length - 1]
-  d += ` L${(end.x - 4).toFixed(1)} ${end.y.toFixed(1)}`
+  const arrow = arrowSpec(pts)
+  d += ` L${arrow.tipX.toFixed(1)} ${arrow.tipY.toFixed(1)}`
   return d
 }
 
@@ -160,7 +183,8 @@ export function renderSceneToSvg(
     const dash = link.style === 'pending' ? ' stroke-dasharray="4 4"' : ''
     parts.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="1.35" stroke-linecap="round"${dash}/>`)
     const end = link.points[link.points.length - 1]
-    parts.push(`<polygon points="${end.x.toFixed(1)},${end.y.toFixed(1)} ${(end.x - 5.5).toFixed(1)},${(end.y - 3).toFixed(1)} ${(end.x - 5.5).toFixed(1)},${(end.y + 3).toFixed(1)}" fill="${color}"/>`)
+    const arrow = arrowSpec(link.points)
+    parts.push(`<polygon points="${end.x.toFixed(1)},${end.y.toFixed(1)} ${arrow.p1.x.toFixed(1)},${arrow.p1.y.toFixed(1)} ${arrow.p2.x.toFixed(1)},${arrow.p2.y.toFixed(1)}" fill="${color}"/>`)
   }
 
   // Nodes
@@ -239,13 +263,14 @@ export function renderSceneToCanvas(
       ctx.arcTo(c.x, c.y, b.x, b.y, r)
     }
     const end = pts[pts.length - 1]
-    ctx.lineTo(end.x - 4, end.y)
+    const arrow = arrowSpec(pts)
+    ctx.lineTo(arrow.tipX, arrow.tipY)
     ctx.stroke()
     ctx.setLineDash([])
     ctx.beginPath()
     ctx.moveTo(end.x, end.y)
-    ctx.lineTo(end.x - 5.5, end.y - 3)
-    ctx.lineTo(end.x - 5.5, end.y + 3)
+    ctx.lineTo(arrow.p1.x, arrow.p1.y)
+    ctx.lineTo(arrow.p2.x, arrow.p2.y)
     ctx.closePath()
     ctx.fill()
   }

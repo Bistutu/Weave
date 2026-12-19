@@ -1,14 +1,14 @@
 import { isComposing, isMac } from './shortcuts.ts'
 
 export const workspaceCommands = {
-  settings: ',', newTask: 'n', search: 'f', palette: 'k', fit: '0', zoomActual: '1', zoomIn: '+', zoomOut: '-', undo: 'z', redo: 'y',
+  settings: ',', newTask: 'n', quickCapture: 'N', search: 'f', palette: 'k', fit: '0', zoomActual: '1', zoomIn: '+', zoomOut: '-', undo: 'z', redo: 'y',
 } as const
 
 export type WorkspaceCommand = keyof typeof workspaceCommands
 
 const directCommands = new Map<string, WorkspaceCommand>()
 for (const [cmd, key] of Object.entries(workspaceCommands) as [WorkspaceCommand, string][]) {
-  if (cmd !== 'zoomIn' && cmd !== 'zoomOut' && cmd !== 'redo') directCommands.set(key, cmd)
+  if (cmd !== 'zoomIn' && cmd !== 'zoomOut' && cmd !== 'redo' && cmd !== 'quickCapture') directCommands.set(key, cmd)
 }
 
 export function shortcutCommand(event: Pick<KeyboardEvent,
@@ -17,7 +17,7 @@ export function shortcutCommand(event: Pick<KeyboardEvent,
   const key = event.key.toLowerCase()
   if (key === '+' || key === '=' && !event.shiftKey) return 'zoomIn'
   if (key === '-' && !event.shiftKey) return 'zoomOut'
-  if (event.shiftKey) return key === 'z' ? 'redo' : undefined
+  if (event.shiftKey) return key === 'z' ? 'redo' : key === 'n' ? 'quickCapture' : undefined
   if (!mac && !event.metaKey && key === 'y') return 'redo'
   return directCommands.get(key)
 }

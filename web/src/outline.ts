@@ -2,7 +2,7 @@ import { firstAtOrAfter } from './layout.ts'
 import type { Box, Point } from './layout.ts'
 import type { Project, Task, TaskIndex } from './model.ts'
 import { cardMarkersHeight, cardPreviewHeight, cardTitleHeight, defaultCardHeight, defaultCardWidth, hasCardMarkers, hasCardPreview } from './cardWidths.ts'
-import type { CardSize, MindAlign } from './preferences.ts'
+import type { CardSize, MindAlign, MindLayout } from './preferences.ts'
 import type { FlexTreeInput } from './flextree.ts'
 
 export const workspaceKey = 'workspace'
@@ -125,6 +125,7 @@ export interface MindNode extends Box {
   children: string[]
   rank: number
   row: number
+  side?: 'left' | 'right' | 'center' | 'down'
   done?: boolean
   rollup?: TaskRollup
   progress?: { done: number; count: number }
@@ -179,7 +180,9 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
   spacing?: OutlineSpacing
   layout?: FlowLayout
   mindAlign?: MindAlign
+  mindLayout?: MindLayout
   flextree?: (roots: readonly FlexTreeInput[], rowGap: number, startY: number) => Map<string, number>
+  extraLayout?: (scene: MindScene, mode: Exclude<MindLayout, 'right'>) => MindScene
   dependencies?: Pick<typeof import('./outlineProjections.ts')['dependencyLayout'], 'ranks' | 'place' | 'connect'>
   index?: TaskIndex
   completed?: ReadonlySet<number>
@@ -370,9 +373,11 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
     } else dependencies?.connect(to, nodes, addLink)
   }
 
-  return { root, nodes, columns, headings, links, incoming, outgoing, layout, cardWidth, margin, gap,
+  const scene: MindScene = { root, nodes, columns, headings, links, incoming, outgoing, layout, cardWidth, margin, gap,
     width: Math.max(260+2*margin, (columns.at(-1)?.right ?? 0)+margin),
     height: y+12 }
+  return layout === 'mind' && options.mindLayout && options.mindLayout !== 'right' && options.extraLayout
+    ? options.extraLayout(scene, options.mindLayout) : scene
 }
 
 export function visibleTopics(scene: MindScene, box: Box): MindNode[] {

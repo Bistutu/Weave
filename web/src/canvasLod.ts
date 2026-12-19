@@ -191,14 +191,16 @@ export function hitTestLodNode(scene: MindScene, point: Point): MindNode | undef
         point.y >= heading.y && point.y <= heading.y + heading.height) return heading
   }
   const colIdx = firstAtOrAfter(scene.columns, point.x, col => col.right)
-  const col = scene.columns[colIdx]
-  if (!col || point.x < col.left || point.x > col.right) return undefined
-  const nodeIdx = firstAtOrAfter(col.nodes, point.y, node => node.y + node.height)
-  for (let i = nodeIdx; i < col.nodes.length; i++) {
-    const node = col.nodes[i]
-    if (node.y > point.y) break
-    if (point.x >= node.x && point.x <= node.x + node.width && point.y >= node.y && point.y <= node.y + node.height) {
-      return node
+  for (let ci = colIdx; ci < scene.columns.length && scene.columns[ci].left <= point.x; ci++) {
+    const col = scene.columns[ci]
+    if (point.x < col.left || point.x > col.right) continue
+    const nodeIdx = firstAtOrAfter(col.nodes, point.y, node => node.y + node.height)
+    for (let i = nodeIdx; i < col.nodes.length; i++) {
+      const node = col.nodes[i]
+      if (node.y > point.y) break
+      if (point.x >= node.x && point.x <= node.x + node.width && point.y >= node.y && point.y <= node.y + node.height) {
+        return node
+      }
     }
   }
   return undefined

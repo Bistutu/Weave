@@ -9,7 +9,7 @@ import type { CanvasPosition, CanvasPositions } from './canvasPositions'
 import { pendingLinkDash, traceLinks } from './canvasLinks'
 import type { BranchDrop } from './canvasLinks'
 import type { DragPromoteState } from './canvasDrop'
-import { appendInkArrow, clipInkArea, denseInkArea, linkInView, openInkSurface, releaseInkSurface, retainedInkArea, sparseInkArea } from './canvasInk'
+import { appendInkArrow, clipInkArea, denseInkArea, linkInView, linkTipOffset, openInkSurface, releaseInkSurface, retainedInkArea, sparseInkArea } from './canvasInk'
 import type { InkInputs, InkRaster } from './canvasInk'
 import type { LodPalette } from './canvasLod'
 import type { TaskIndex } from './model'
@@ -435,8 +435,10 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
         const a = points[i-1], c = points[i], b = points[i+1]
         path.arcTo(c.x, c.y, b.x, b.y, Math.min(10, (Math.abs(c.x-a.x)+Math.abs(c.y-a.y))/2, (Math.abs(b.x-c.x)+Math.abs(b.y-c.y))/2))
       }
-      path.lineTo(end.x-4, end.y)
-      appendInkArrow(tips, end)
+      const prev = points.at(-2)
+      const tip = linkTipOffset(end, prev)
+      path.lineTo(tip.x, tip.y)
+      appendInkArrow(tips, end, prev)
     }
     return groups
   }
