@@ -1,5 +1,5 @@
 import type { Project, Task } from './model.ts'
-import type { MindAlign, Theme } from './preferences.ts'
+import type { MindAlign, MindLayout, Theme } from './preferences.ts'
 import type { WorkspaceView } from './workspaceViews.ts'
 
 export type CommandGroup = 'recent' | 'views' | 'actions' | 'projects' | 'tasks'
@@ -22,17 +22,21 @@ export interface CommandPaletteContext {
   currentView: WorkspaceView
   theme: Theme
   mindAlign: MindAlign
+  mindLayout?: MindLayout
   t: (text: string, vars?: Record<string, string | number>) => string
   switchView: (view: WorkspaceView) => void
   jumpToProject: (projectId: number) => void
   jumpToTask: (taskId: number) => void
   createTask: () => void
+  openQuickCapture?: () => void
   createProject: () => void
   cycleTheme: () => void
   toggleMindAlign: () => void
+  setMindLayout?: (layout: MindLayout) => void
   openSettings: () => void
   createSnapshot: () => void
   openInterop?: (tab?: 'export' | 'import') => void
+  exportRoadmapHtml?: () => void
   cloneBranch?: () => void
   hasSelectedTask?: boolean
 }
@@ -131,6 +135,60 @@ export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandIte
     { id: 'action:settings', group: 'actions', label: t('打开设置'), shortcut: '⌘,', icon: 'settings', keywords: 'settings preferences 设置', run: ctx.openSettings },
     { id: 'action:snapshot', group: 'actions', label: t('创建本地安全快照'), icon: 'export', keywords: 'backup snapshot local 备份 快照', run: ctx.createSnapshot },
   ]
+  if (ctx.openQuickCapture) {
+    items.push({
+      id: 'action:quick-capture',
+      group: 'actions',
+      label: t('快速速记…'),
+      shortcut: '⇧⌘N',
+      icon: 'plus',
+      keywords: 'quick capture inbox add 速记 收集箱 快速',
+      run: ctx.openQuickCapture,
+    })
+  }
+  if (ctx.setMindLayout) {
+    const setMindLayout = ctx.setMindLayout
+    const current = ctx.mindLayout ?? 'right'
+    items.push(
+      {
+        id: 'action:layout-right',
+        group: 'actions',
+        label: t('导图结构：逻辑图（向右）'),
+        hint: current === 'right' ? t('当前') : undefined,
+        icon: 'mind',
+        keywords: 'right logic map layout 逻辑图 向右 布局',
+        run: () => setMindLayout('right'),
+      },
+      {
+        id: 'action:layout-two-sided',
+        group: 'actions',
+        label: t('导图结构：双向导图'),
+        hint: current === 'two-sided' ? t('当前') : undefined,
+        icon: 'mind',
+        keywords: 'two-sided balanced mind map layout 双向 导图 布局',
+        run: () => setMindLayout('two-sided'),
+      },
+      {
+        id: 'action:layout-org-chart',
+        group: 'actions',
+        label: t('导图结构：组织架构图'),
+        hint: current === 'org-chart' ? t('当前') : undefined,
+        icon: 'mind',
+        keywords: 'org-chart org chart hierarchy top-down layout 组织 架构图 布局',
+        run: () => setMindLayout('org-chart'),
+      },
+    )
+  }
+  if (ctx.exportRoadmapHtml) {
+    items.push({
+      id: 'action:export-roadmap-html',
+      group: 'actions',
+      label: t('导出只读路线图网页 (.html)'),
+      icon: 'external',
+      keywords: 'roadmap share html static export 路线图 分享 网页 导出',
+      run: ctx.exportRoadmapHtml,
+    })
+  }
   if (ctx.hasSelectedTask && ctx.cloneBranch) {
     items.push({
       id: 'action:clone-branch',

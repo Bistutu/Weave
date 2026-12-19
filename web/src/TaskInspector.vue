@@ -120,6 +120,18 @@ const reviewingAction = ref<'approve' | 'reject' | ''>('')
 const reviewError = ref('')
 const showHitlSection = computed(() => Boolean(runs.value.length || task.value.status === 'review' || task.value.activeRun))
 const safeArtifacts = computed(() => safeArtifactLinks(latestRun.value?.artifactLinks))
+const copiedDeepLink = ref(false)
+let copiedLinkTimer = 0
+
+async function copyTaskDeepLink() {
+  moreOpen.value = false
+  const mod = await import('./deepLinks')
+  const url = mod.buildTaskDeepLink(taskId.value)
+  await mod.copyDeepLink(url)
+  copiedDeepLink.value = true
+  clearTimeout(copiedLinkTimer)
+  copiedLinkTimer = window.setTimeout(() => { copiedDeepLink.value = false }, 1600)
+}
 
 async function decideReview(action: 'approve' | 'reject') {
   if (reviewingAction.value || props.busy || completionSource.value) return
@@ -467,6 +479,9 @@ watch(() => [taskId.value, task.value.version, task.value.activeRun?.id, reload.
     if (active && runs.value[0]?.taskId !== id) runs.value = []
   }
 }, { immediate: true })
+onBeforeUnmount(() => {
+  clearTimeout(copiedLinkTimer)
+})
 onBeforeUnmount(observeImageUploads((id, uploading) => {
   if (id !== taskId.value) return
   uploadingImages.value = uploading
@@ -530,6 +545,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
             :aria-expanded="moreOpen" :disabled="busy" @click="moreOpen = !moreOpen"><Icon name="menu" :size="16" /></button>
           <Transition name="task-menu" @before-leave="el => el.setAttribute('inert', '')">
             <div v-if="moreOpen" class="inspector-more-menu" role="menu" :aria-label="t('更多任务操作')">
+              <button type="button" role="menuitem" data-testid="copy-deeplink-btn" @click="copyTaskDeepLink">{{ t(copiedDeepLink ? '已复制 weave:// 链接' : '复制 weave:// 链接') }}</button>
               <button type="button" role="menuitem" :disabled="busy" @click="openHistory">{{ t('版本历史') }}</button>
               <button type="button" role="menuitem" class="danger-text" :disabled="busy" @click="requestDelete">{{ t('删除任务…') }}</button>
             </div>

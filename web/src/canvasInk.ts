@@ -20,10 +20,19 @@ export function linkInView(points: Point[], box: Box, bleed = 0) {
     bottom >= box.y-bleed && top <= box.y+box.height+bleed
 }
 
-export function appendInkArrow(path: Path2D, end: Point) {
+export function linkTipOffset(end: Point, prev?: Point): Point {
+  const dx = prev ? end.x - prev.x : 1, dy = prev ? end.y - prev.y : 0
+  return Math.abs(dy) > Math.abs(dx)
+    ? { x: end.x, y: end.y - (dy < 0 ? -4 : 4) }
+    : { x: end.x - (dx < 0 ? -4 : 4), y: end.y }
+}
+
+export function appendInkArrow(path: Path2D, end: Point, prev?: Point) {
+  const dx = prev ? end.x - prev.x : 1, dy = prev ? end.y - prev.y : 0, v = Math.abs(dy) > Math.abs(dx)
+  const dir = (v ? dy : dx) < 0 ? -5 : 5
   path.moveTo(end.x, end.y)
-  path.lineTo(end.x-5, end.y-2.6)
-  path.lineTo(end.x-5, end.y+2.6)
+  path.lineTo(end.x - (v ? 2.6 : dir), end.y - (v ? dir : 2.6))
+  path.lineTo(end.x + (v ? 2.6 : -dir), end.y + (v ? -dir : 2.6))
   path.closePath()
 }
 

@@ -5,9 +5,10 @@ import { message } from './api'
 import { exportScenePngBlob, exportSceneSvgBlob, readExportPalette, triggerBlobDownload } from './canvasExport'
 import { detectInteropFormat, exportFormatURL, importInteropFile, importInteropText, interopFormats } from './interopApi'
 import type { InteropFormat, InteropImportResult, MermaidFormat } from './interopApi'
-import { t } from './locale'
+import { currentLocale, t } from './locale'
 import type { Project, Task, TaskIndex } from './model'
 import { layoutOutline, scopedOutline } from './outline'
+import type { MindLayout } from './preferences'
 import { announceWorkspaceImport } from './useWorkspaceBackup'
 
 const props = defineProps<{
@@ -17,6 +18,8 @@ const props = defineProps<{
   initialProjectId?: number
   initialTab?: 'export' | 'import'
   cardFontSize: number
+  mindLayout?: MindLayout
+  theme?: 'light' | 'dark'
   refresh: () => Promise<void>
 }>()
 
@@ -39,7 +42,7 @@ watch(() => props.initialProjectId, id => {
 
 const selectedProject = computed(() => props.projects.find(p => p.id === selectedProjectId.value))
 const mermaidStyle = ref<MermaidFormat>('mindmap')
-const exportingVisual = ref<'svg' | 'png' | ''>('')
+const exportingVisual = ref<'svg' | 'png' | 'html' | ''>('')
 const exportStatus = ref('')
 const exportError = ref('')
 
@@ -73,24 +76,30 @@ function onPickFile(event: Event) {
   }
 }
 
-function buildExportScene() {
+async function buildExportScene() {
   const pid = selectedProjectId.value
   const projectList = pid ? props.projects.filter(p => p.id === pid) : [...props.projects]
   const graph = scopedOutline(projectList, [...props.tasks], { projectId: pid || undefined })
-  return layoutOutline(graph, new Set(), {
+  const extra = props.mindLayout && props.mindLayout !== 'right'
+    ? (await import('./extraLayouts')).layoutExtraMindScene
+    : undefined
+  const scene = layoutOutline(graph, new Set(), {
     layout: 'mind',
+    mindLayout: props.mindLayout,
+    extraLayout: extra,
     index: props.index,
     cardFontSize: props.cardFontSize,
   })
+  return { graph, scene }
 }
 
-async function exportVisual(kind: 'svg' | 'png') {
+async function exportVisual(kind: 'svg' | 'png' | 'html') {
   if (exportingVisual.value) return
   exportingVisual.value = kind
   exportError.value = ''
   exportStatus.value = ''
   try {
-    const scene = buildExportScene()
+    const { graph, scene } = await buildExportScene()
     const palette = readExportPalette(document.documentElement)
     const baseName = (selectedProject.value?.name || 'weave-map').replace(/[\\/:*?"<>|]/g, '_')
     if (kind === 'svg') {
@@ -100,13 +109,32 @@ async function exportVisual(kind: 'svg' | 'png') {
       })
       triggerBlobDownload(blob, `${baseName}.svg`)
       exportStatus.value = t('已导出 SVG 矢量图')
-    } else {
+    } else if (kind === 'png') {
       const blob = await exportScenePngBlob(scene, props.index, palette, {
         scale: 2,
         fontSize: props.cardFontSize,
       })
       triggerBlobDownload(blob, `${baseName}.png`)
       exportStatus.value = t('已导出高清 PNG 图片')
+    } else {
+      const { exportRoadmapHtmlBlob } = await import('./roadmapShareExport')
+      const scopedTasks = selectedProjectId.value
+        ? props.tasks.filter(task => task.projectId === selectedProjectId.value)
+        : props.tasks
+      const blob = exportRoadmapHtmlBlob({
+        title: selectedProject.value?.name || t('任务总览'),
+        project: selectedProject.value,
+        tasks: scopedTasks,
+        graph,
+        scene,
+        index: props.index,
+        palette,
+        theme: props.theme,
+        fontSize: props.cardFontSize,
+        locale: currentLocale.value,
+      })
+      triggerBlobDownload(blob, `${baseName}-roadmap.html`)
+      exportStatus.value = t('已导出只读 HTML 路线图网页')
     }
   } catch (error) {
     exportError.value = message(error)
@@ -210,6 +238,10 @@ async function submitImport() {
             <button type="button" class="button quiet" :disabled="!!exportingVisual || !selectedProjectId"
               @click="exportVisual('png')">
               <Icon name="image" :size="15" />{{ t(exportingVisual === 'png' ? '正在导出 PNG…' : '导出高清 PNG 图片') }}
+            </button>
+            <button type="button" class="button quiet" data-testid="export-roadmap-html-btn"
+              :disabled="!!exportingVisual || !selectedProjectId" @click="exportVisual('html')">
+              <Icon name="external" :size="15" />{{ t(exportingVisual === 'html' ? '正在生成 HTML…' : '导出只读路线图网页 (.html)') }}
             </button>
           </div>
         </div>

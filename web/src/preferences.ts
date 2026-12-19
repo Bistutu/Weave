@@ -4,6 +4,7 @@ import type { mainWorkspaceViews } from './workspaceViews.ts'
 export type Background = 'plain' | 'dots'
 export type CardSize = 'compact' | 'roomy'
 export type MindAlign = 'top' | 'compact'
+export type MindLayout = 'right' | 'two-sided' | 'org-chart'
 export type MotionStyle = 'expressive' | 'quiet' | 'reduced'
 export type Theme = 'system' | 'light' | 'dark'
 export type Locale = 'zh-CN' | 'en'
@@ -24,6 +25,7 @@ export interface Preferences {
   showOwner: boolean
   showLevels: boolean
   mindAlign: MindAlign
+  mindLayout: MindLayout
 }
 
 export const preferencesKey = 'parallel.preferences'
@@ -41,6 +43,7 @@ export const defaultPreferences = {
   showOwner: true,
   showLevels: true,
   mindAlign: 'top',
+  mindLayout: 'right',
 } as const satisfies Preferences
 
 type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>
@@ -68,6 +71,7 @@ export function readPreferences(storage: PreferenceStorage): Preferences {
       showOwner: value?.showOwner !== false,
       showLevels: value?.showLevels !== false,
       mindAlign: value?.mindAlign === 'compact' ? 'compact' : 'top',
+      mindLayout: value?.mindLayout === 'two-sided' || value?.mindLayout === 'org-chart' ? value.mindLayout : 'right',
     }
   } catch { return { ...defaultPreferences } }
 }

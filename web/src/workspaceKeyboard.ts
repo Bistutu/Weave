@@ -20,6 +20,7 @@ export interface WorkspaceKeyHost {
   settingsOpen: () => boolean
   paletteOpen?: () => boolean
   interopOpen?: () => boolean
+  quickCaptureOpen?: () => boolean
   navOpen: () => boolean
   optionsOpen: () => boolean
   projectMenuOpen: () => boolean
@@ -31,12 +32,14 @@ export interface WorkspaceKeyHost {
   replayTaskChange: (command: HistoryCommand) => void
   openSettings: () => void
   openPalette?: () => void
+  openQuickCapture?: () => void
   addTask: () => void
   showSearch: () => void
   openHelp: () => void
   closeSettings: () => void
   closePalette?: () => void
   closeInterop?: () => void
+  closeQuickCapture?: () => void
   closeProjectMenu: () => void
   closeNavigation: () => void
   closeOptions: (focus?: boolean) => void
@@ -63,6 +66,13 @@ export function runWorkspaceCommand(command: WorkspaceCommand, target: EventTarg
     if (host.paletteOpen?.()) { host.closePalette?.(); return true }
     if (modalOpen) return true
     host.openPalette?.()
+    return true
+  }
+  if (command === 'quickCapture') {
+    if (repeat) return true
+    if (host.quickCaptureOpen?.()) { host.closeQuickCapture?.(); return true }
+    if (modalOpen) return true
+    if (host.hasSnapshot()) host.openQuickCapture?.()
     return true
   }
   if (modalOpen || repeat) return true
@@ -92,10 +102,11 @@ export function handleWorkspaceKey(event: KeyboardEvent, host: WorkspaceKeyHost)
     return
   }
   if (host.modalOpen() || host.openDialog()) {
-    if (event.key === 'Escape' && (host.paletteOpen?.() || host.interopOpen?.() || host.settingsOpen() || host.mind()?.helpOpen) && !host.openDialog()) {
+    if (event.key === 'Escape' && (host.paletteOpen?.() || host.interopOpen?.() || host.quickCaptureOpen?.() || host.settingsOpen() || host.mind()?.helpOpen) && !host.openDialog()) {
       event.preventDefault()
       if (host.paletteOpen?.()) host.closePalette?.()
       else if (host.interopOpen?.()) host.closeInterop?.()
+      else if (host.quickCaptureOpen?.()) host.closeQuickCapture?.()
       else host.settingsOpen() ? host.closeSettings() : host.mind()?.closeHelp()
     }
     return

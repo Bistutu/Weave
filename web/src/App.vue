@@ -21,6 +21,7 @@ import { filterLabels, indexTasks, matches, matchesPriority, parseView, priority
 import type { Project, Task, ViewState } from './model'
 import type { EditorState, WorkspaceWriteState } from './workspaceActions'
 import type { SearchMatch } from './workspaceSearch'
+import type { QuickCapturePreset } from './deepLinks'
 import type { WorkspaceController } from './workspaceController'
 
 const WorkspaceDialogs = defineAsyncComponent(() => import('./WorkspaceDialogs.vue'))
@@ -43,7 +44,8 @@ const quickLinks = [{ filter: 'all', icon: 'overview' }, { filter: 'ready', icon
 
 const { preferences, updatePreferences } = useWorkspacePreferences()
 const windowEvents = new AbortController()
-const launch = launchWorkspace(location.search, preferences.value.startupView, localStorage)
+const startupSearch = location.search
+const launch = launchWorkspace(startupSearch, preferences.value.startupView, localStorage)
 const folds = useCanvasFolds(localStorage)
 const state = reactive(launch?.state ?? parseView(location.search))
 let routeRevision = 0
@@ -107,6 +109,7 @@ const imagesRevision = ref(0)
 const settingsOpen = ref(false)
 const paletteOpen = ref(false)
 const interopDialog = shallowRef<{ projectId?: number; tab?: 'export' | 'import' }>()
+const quickCaptureDialog = shallowRef<QuickCapturePreset>()
 const archivedExpanded = ref(false)
 const editor = shallowRef<EditorState>()
 const projectMenu = shallowRef<{ project: Project; e: MouseEvent | KeyboardEvent }>()
@@ -226,9 +229,9 @@ const clearMindFilters = () => navigate({ filter: 'all', priority: '', query: ''
 const focusMindBranch = (branch: number | null) => navigate({ branch })
 
 const appRefs = {
-  state, preferences, motion, systemReduced, snapshot, projects, allTasks, projectIndex, project, index, counts,
+  state, preferences, motion, theme, systemReduced, snapshot, projects, allTasks, projectIndex, project, index, counts,
   graph, scope, visible, selected, filtering, resumed, error, changing, navOpen, canDockSidebar, sidebarDocked,
-  sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, paletteOpen, interopDialog, editor, projectMenu, toast, showInspector,
+  sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, paletteOpen, interopDialog, quickCaptureDialog, editor, projectMenu, toast, showInspector,
   workspaceActions, optionsButton, searchButton, navButton, emptyAdd, search, canvas, mind, board, outline, inspector,
   writeState, isDisposed: () => disposed, getRouteRevision: () => routeRevision, bumpRouteRevision: () => { routeRevision++ },
   getReviewFrom: () => reviewFrom, setReviewFrom: (v: string | undefined) => { reviewFrom = v },
@@ -271,7 +274,7 @@ onMounted(() => {
   for (const [n, fn] of [
     ['popstate', () => act('restore')], ['keydown', onKeyboard], ['beforepaste', (e: Event) => act('pasteOverview', e)],
     ['paste', (e: Event) => act('pasteOverview', e)], ['pointerdown', (e: PointerEvent) => act('dismissOptions', e)],
-    ['parallel:command', (e: Event) => act('desktopCommand', e)], ['focus', () => snapshot.value && refresh()],
+    ['parallel:command', (e: Event) => act('desktopCommand', e)], ['weave:deeplink', (e: Event) => act('handleDeepLink', (e as CustomEvent<unknown>).detail)], ['focus', () => snapshot.value && refresh()],
   ] as const) window.addEventListener(n, fn as EventListener, opt)
   if (typeof BroadcastChannel !== 'undefined') (channel = new BroadcastChannel(workspaceChannel)).onmessage = ({ data }) => { void receiveNotice(data) }
   agentEvents = connectWorkspaceEvents({
@@ -280,7 +283,12 @@ onMounted(() => {
     onNotice: data => { void receiveNotice(data) },
     onFallback: () => { void refresh() },
   })
-  void refresh().then(() => nextTick(() => { if (snapshot.value) performance.mark('parallel-workspace-ready') }))
+  void refresh().then(() => nextTick(() => {
+    if (snapshot.value) {
+      performance.mark('parallel-workspace-ready')
+      if (startupSearch.includes('deeplink=')) act('handleStartupDeepLink', startupSearch)
+    }
+  }))
 })
 onBeforeUnmount(() => {
   disposed = true
@@ -302,7 +310,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       <div v-if="sidebarOverlay" class="nav-scrim" aria-hidden="true" @click="act('closeNavigation')"></div>
     </Transition>
     <Transition name="sidebar-panel" @before-leave="hideLeavingPanel">
-      <aside v-if="sidebarOverlay || sidebarDocked" class="sidebar" id="workspace-navigation" :aria-label="t('工作区导航')" :inert="settingsOpen || paletteOpen || !!interopDialog || undefined">
+      <aside v-if="sidebarOverlay || sidebarDocked" class="sidebar" id="workspace-navigation" :aria-label="t('工作区导航')" :inert="settingsOpen || paletteOpen || !!interopDialog || !!quickCaptureDialog || undefined">
       <div class="brand">
         <img src="/brand.svg" alt="" width="39" height="39">
         <strong>Weave</strong>
@@ -381,7 +389,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       </aside>
     </Transition>
 
-    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || paletteOpen || !!interopDialog || undefined">
+    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || paletteOpen || !!interopDialog || !!quickCaptureDialog || undefined">
       <header class="workspace-overlay">
         <div ref="workspaceOverlay" class="workspace-context">
           <button v-if="!sidebarDocked && !sidebarOverlay" ref="navButton" class="document-trigger" type="button"
@@ -475,7 +483,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             :layout="diagramLayout" :background="preferences.background" :motion :theme :changing :tasks="allTasks" :projects :index :graph
             :terminals :outline-projections :dagre-layout="dagreLayout" :load-outline-projections="loadOutlineProjections"
             :card-size="preferences.cardSize" :card-width="preferences.cardWidth" :card-height="preferences.cardHeight" :card-font-size="preferences.cardFontSize"
-            :show-owner="preferences.showOwner" :show-levels="preferences.showLevels" :mind-align="preferences.mindAlign"
+            :show-owner="preferences.showOwner" :show-levels="preferences.showLevels" :mind-align="preferences.mindAlign" :mind-layout="preferences.mindLayout"
             :hide-project-heading="Boolean(canDockSidebar && !sidebarDocked && !sidebarOverlay && project && !state.branch && !filtering && (state.view === 'mind' || state.view === 'map'))"
             :results="filtering ? visible : undefined" :project-id="project?.id" :branch="state.branch" :selected="state.task"
             :positions="canvasPositions" :folds :resume-position="resumed"
@@ -527,6 +535,6 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       <WorkspaceNotice v-if="toast !== undefined" :feedback="toast" :changing @dismiss="toast = null" @replay="c => act('replayTaskChange', c)" />
     </main>
 
-    <WorkspaceDialogs v-if="(settingsOpen || editor || projectMenu || paletteOpen || interopDialog) && ctrl" :ctrl />
+    <WorkspaceDialogs v-if="(settingsOpen || editor || projectMenu || paletteOpen || interopDialog || quickCaptureDialog) && ctrl" :ctrl />
   </div>
 </template>
