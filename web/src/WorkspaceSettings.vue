@@ -77,6 +77,7 @@ function moveTab(event: KeyboardEvent) {
               <label for="startup-view">{{ t('下次启动打开') }}</label>
               <select id="startup-view" :value="preferences.startupView" @change="pick('startupView', $event)">
                 <option value="mind">{{ t('任务导图') }}</option>
+                <option value="map">{{ t('依赖图') }}</option>
                 <option value="board">{{ t('看板') }}</option>
                 <option value="last">{{ t('恢复上次视图') }}</option>
               </select>

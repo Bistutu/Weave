@@ -150,6 +150,7 @@ export function taskQuery(query: string): (task: Task) => boolean {
     return task => String(task.id).startsWith(prefix)
   }
   return task => task.title.toLowerCase().includes(query) || task.owner.toLowerCase().includes(query) ||
+    Boolean(task.noteSnippet?.toLowerCase().includes(query) || task.notes?.toLowerCase().includes(query)) ||
     Boolean(task.markers?.some(m => m.toLowerCase().includes(query))) ||
     Boolean(task.priority && (priorityLabels[task.priority].includes(query) || task.priority.includes(query)))
 }

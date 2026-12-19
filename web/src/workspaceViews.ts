@@ -1,13 +1,15 @@
 export const mainWorkspaceViews = {
   mind: '任务导图',
+  map: '依赖图',
   board: '看板',
 } as const
 export type MainWorkspaceView = keyof typeof mainWorkspaceViews
 
 export const workspaceViews = {
-  ...mainWorkspaceViews,
-  leaves: '末端任务',
+  mind: '任务导图',
   map: '依赖图',
+  leaves: '末端任务',
+  board: '看板',
 } as const
 
 export type WorkspaceView = keyof typeof workspaceViews

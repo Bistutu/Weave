@@ -47,12 +47,12 @@ Weave's brand mark pairs **slate blue** (`--ui-brand`) and **soft violet thread*
 
 | Status | Light Ink / Card Surface | Dark Ink / Card Surface | Meaning |
 | :--- | :--- | :--- | :--- |
-| `todo` | `#586b64` / `#f5f7fa` | `#9fb3ab` / `#1a1f28` | Queued, neutral calm |
-| `doing` | `#28678f` / `#f1f6fb` | `#73b4e0` / `#162331` | Active work in progress |
-| `waiting` | `#606874` / `#f5f7fa` | `#a1aab8` / `#1a1f28` | Waiting on external input |
+| `todo` | `#606972` / `#f4f5f6` | `#98a2ad` / `#1b1e24` | Queued, neutral calm |
+| `doing` | `#1d63b8` / `#e8f2fd` | `#6cb4ff` / `#142a44` | Active work in progress |
+| `waiting` | `#9a6718` / `#fdf8ee` | `#e2b15c` / `#262015` | Waiting on external input |
 | `review` | `#67509d` / `#f6f3fb` | `#b69ee6` / `#221c30` | Ready for verification |
-| `done` | `#2f7252` / `#eef8f1` | `#6ec498` / `#15261e` | Completed (green title, never strike-through) |
-| `blocked` | `#944a2b` / `#fbf5ef` | `#e09873` / `#2a1e18` | Blocked by unfinished prerequisite |
+| `done` | `#26744c` / `#eef8f1` | `#6ec498` / `#15261e` | Completed (green title, never strike-through) |
+| `blocked` | `#b54333` / `#fdf2f0` | `#ea8679` / `#2c1b1a` | Blocked by unfinished prerequisite |
 
 ### 2.3 Canvas 2D Connector Ink (Theme-Synced)
 
@@ -108,7 +108,7 @@ Strict `4 / 8 / 12 / 16 / 24 px` rhythm across cards, inspector sections, dialog
 - **Keyboard-First**: Every view, tablist, popover, menu, and dialog is 100% keyboard-operable (`Tab`, `Arrow`, `Home`/`End`, `Enter`, `Escape`, `Shift+F10`, `⌘/Ctrl+Z`).
 - **Focus Integrity**: Visible 2 px `--ui-focus` ring on `:focus-visible`; focus always restores to the originating card or trigger when closing dialogs, menus, or inspectors.
 - **Scroll Discipline**: `overscroll-behavior: contain` on all scrollable panels, modals, and canvas viewports.
-- **Contrast**: ≥ 4.5:1 for all text and status labels in both light and dark modes; no color-only status encoding (every status pairs color + distinct geometric icon + text label).
+- **Contrast & Status Encoding**: ≥ 4.5:1 for all text and status labels in both light and dark modes; no color-only status encoding. All five active/non-default states (`doing`, `waiting`, `review`, `blocked`, `done`) always pair color + distinct geometric icon + text label. The default neutral `todo` state uses its semantic dashed-circle checkbox button + `aria-label` beside the title and reveals the full status label & status picker on hover, focus, or selection, keeping large maps visually quiet without losing contrast or screen-reader clarity.
 - **Touch & Narrow Screens**: `font-size: 16px` on mobile form inputs to prevent iOS zoom; `-webkit-tap-highlight-color: transparent`; horizontal card drag vs vertical page scroll separated cleanly.
 
 ---

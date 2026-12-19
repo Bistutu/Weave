@@ -18,6 +18,10 @@ export async function loadLocaleMessages(locale: Locale): Promise<Record<string,
 
 export async function applyLocale(locale: Locale) {
   currentLocale.value = locale
+  try {
+    const webkit = (globalThis as { webkit?: { messageHandlers?: { weaveLocale?: { postMessage?: (value: string) => void } } } }).webkit
+    webkit?.messageHandlers?.weaveLocale?.postMessage?.(locale)
+  } catch { /* Non-macOS host. */ }
   const next = await loadLocaleMessages(locale)
   if (currentLocale.value !== locale) return
   setActiveMessages(next)

@@ -93,7 +93,7 @@ test('reads a legacy view and discards malformed or transient saved routes', () 
 test('starts in a primary workspace and opens deep links to auxiliary views', () => {
   for (const view of Object.keys(workspaceViews)) {
     const preferences = readPreferences(storage({ [preferencesKey]: JSON.stringify({ startupView: view }) }))
-    const primary = view === 'board' ? 'board' : 'mind'
+    const primary = view === 'board' || view === 'map' ? view : 'mind'
     assert.equal(launchWorkspace('?desktop=1', preferences.startupView, storage())?.state.view, primary)
     assert.equal(launchWorkspace('?desktop=1', 'last', storage({ 'parallel.lastView': view }))?.state.view, primary)
     const route = parseView(`?view=${view}&project=4&branch=5`)

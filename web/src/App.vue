@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import Icon from './Icon.vue'
 import MindMap from './MindMap.vue'
-import { mainWorkspaceViews } from './workspaceViews'
+import { workspaceViews } from './workspaceViews'
 import type { MainWorkspaceView } from './workspaceViews'
 import { launchWorkspace, recallWorkspace, rememberWorkspace } from './workspaceSession'
 import { useWorkspacePreferences } from './useWorkspacePreferences'
@@ -12,29 +12,30 @@ import { useThemePreference } from './useThemePreference'
 import { t } from './locale'
 import { useCanvasFolds } from './useCanvasFolds'
 import { createCanvasPositions } from './canvasPositions'
-import type { HistoryCommand, HistoryStep, TaskDetails, TaskWrite } from './taskUndo'
-import type { createTaskHistoryReplay } from './taskHistoryReplay'
-import type { CommitTask, TaskWriteModule } from './taskHistoryReplay'
-import { isWorkspaceCommand, shortcutCommand } from './workspaceCommands'
-import type { WorkspaceCommand } from './workspaceCommands'
-import { readTextPaste } from './clipboardInput'
+import type { HistoryStep } from './taskUndo'
 import { api, message, workspaceResourceURL } from './api'
 import { scopedOutline, topicsInScope } from './outline'
 import type { Outline } from './outline'
-import { isComposing, isEditingTarget, shortcutLabel } from './shortcuts'
+import { shortcutLabel } from './shortcuts'
 import { filterLabels, indexTasks, matches, matchesPriority, parseView, priorityLabels, taskQuery, viewQuery, workspaceCounts } from './model'
-import type { Change, Project, Snapshot, Status, Task, TaskBatch, TopicMoveGroup, ViewState } from './model'
-import type { AppActionHost, EditorState, TaskCommands, WorkspaceWriteState } from './workspaceActions'
+import type { Project, Task, ViewState } from './model'
+import type { EditorState, WorkspaceWriteState } from './workspaceActions'
+import type { SearchMatch } from './workspaceSearch'
+import type { WorkspaceController } from './workspaceController'
 
-const WorkspaceSettingsDialog = defineAsyncComponent(() => import('./WorkspaceSettingsDialog.vue'))
+const WorkspaceDialogs = defineAsyncComponent(() => import('./WorkspaceDialogs.vue'))
 const WorkspaceOptions = defineAsyncComponent(() => import('./WorkspaceOptions.vue'))
 const WorkspaceNotice = defineAsyncComponent(() => import('./WorkspaceNotice.vue'))
-const loadTaskEditor = () => import('./TaskEditor.vue')
-const TaskEditor = defineAsyncComponent(loadTaskEditor)
-const ProjectEditor = defineAsyncComponent(() => import('./ProjectEditor.vue'))
-const ProjectMenu = defineAsyncComponent(() => import('./ProjectMenu.vue'))
 const TaskBoard = defineAsyncComponent(() => import('./TaskBoard.vue'))
 const TaskInspector = defineAsyncComponent(() => import('./TaskInspector.vue'))
+const viewEntries = [
+  { view: 'mind' as const, icon: 'mind' as const, key: '' },
+  { view: 'map' as const, icon: 'map' as const, key: 'G' },
+  { view: 'leaves' as const, icon: 'branch' as const, key: 'L' },
+  { view: 'board' as const, icon: 'board' as const, key: '' },
+] as const
+const quickLinks = [{ filter: 'all', icon: 'overview' }, { filter: 'ready', icon: 'ready' }, { filter: 'blocked', icon: 'blocked' }] as const
+
 const { preferences, updatePreferences } = useWorkspacePreferences()
 const windowEvents = new AbortController()
 const launch = launchWorkspace(location.search, preferences.value.startupView, localStorage)
@@ -42,14 +43,11 @@ const folds = useCanvasFolds(localStorage)
 const state = reactive(launch?.state ?? parseView(location.search))
 let routeRevision = 0
 const terminals = shallowRef<typeof import('./terminalTopics')>()
-async function loadTerminals() { terminals.value ??= await import('./terminalTopics') }
+const loadTerminals = async () => { terminals.value ??= await import('./terminalTopics') }
 const outlineProjections = shallowRef<typeof import('./outlineProjections')>()
-async function loadOutlineProjections() {
-  outlineProjections.value ??= await import('./outlineProjections')
-}
+const loadOutlineProjections = async () => { outlineProjections.value ??= await import('./outlineProjections') }
 const lastView: Partial<Record<MainWorkspaceView, ViewState>> = {}
-const savedReview = () => typeof history.state === 'string' ? history.state : undefined
-let reviewFrom = savedReview()
+let reviewFrom = typeof history.state === 'string' ? history.state : undefined
 const resumed = ref(launch?.resumed ?? false)
 if (launch) history.replaceState(null, '', location.pathname + viewQuery(state))
 const { motion, systemReduced } = useMotionPreference(preferences)
@@ -57,22 +55,16 @@ const { theme } = useThemePreference(preferences)
 const error = ref('')
 function readWorkspace(revision?: number) {
   const deps = [folds.restoring, state.view === 'leaves' && !terminals.value && loadTerminals(), projectionPending.value && loadOutlineProjections()].filter(Boolean)
-  const snapshot = api.snapshot(revision)
-  return deps.length ? Promise.all([snapshot, ...deps]).then(([data]) => data) : snapshot
+  const snap = api.snapshot(revision)
+  return deps.length ? Promise.all([snap, ...deps]).then(([data]) => data) : snap
 }
 const { snapshot, loading, refresh, receive, accept: applyWorkspaceChange, adoptSnapshot } =
   useWorkspaceSync(readWorkspace, text => { error.value = text })
-let replayHistory: { fn?: ReturnType<typeof createTaskHistoryReplay> } = {}
-let taskWritesMod: TaskWriteModule | undefined
-const loadTaskWrites = async () => taskWritesMod ??= await import('./taskWrites')
 const canvasPositions = createCanvasPositions(localStorage)
-// Undefined is the unopened notice. Null lets a mounted notice finish leaving.
 const toast = shallowRef<{ text: string; step?: HistoryStep } | null>()
 const pendingTaskWrite = shallowRef<Promise<void>>()
 const writeState: WorkspaceWriteState = {
-  historyCutBeforeLoad: -1,
-  pendingTaskWrite,
-  applyWorkspaceChange,
+  historyCutBeforeLoad: -1, pendingTaskWrite, applyWorkspaceChange,
   broadcast: announcement => channel?.postMessage(announcement),
 }
 const changing = computed(() => pendingTaskWrite.value !== undefined)
@@ -95,27 +87,16 @@ const searchHasFocus = () => document.activeElement === search.value
 const canvas = ref<InstanceType<typeof MindMap>>()
 const board = ref<InstanceType<typeof TaskBoard>>()
 let boardFocus: ((view: NonNullable<typeof board.value>) => void) | undefined
-watch(board, view => {
-  if (!view) return
-  boardFocus?.(view)
-  boardFocus = undefined
-})
-const leaveCanvas = () => mind.value?.beforeLeave() ?? true
+watch(board, view => { if (view) { boardFocus?.(view); boardFocus = undefined } })
 const inspector = ref<InstanceType<typeof TaskInspector>>()
 const detailsOpen = ref(false)
 const imagesRevision = ref(0)
 const settingsOpen = ref(false)
-const quickLinks = [
-  { filter: 'all', icon: 'overview' }, { filter: 'ready', icon: 'ready' }, { filter: 'blocked', icon: 'blocked' },
-] as const
-const projectDragType = 'application/x-weave-project'
-let projectTools: typeof import('./projectOrder') | undefined
-async function loadProjectTools() { return projectTools ??= await import('./projectOrder') }
 const editor = shallowRef<EditorState>()
 const projectMenu = shallowRef<{ project: Project; e: MouseEvent | KeyboardEvent }>()
-const openingEditor = { value: false }
+const ctrl = shallowRef<WorkspaceController>()
+let loadingCtrl: Promise<WorkspaceController | undefined> | undefined
 let disposed = false
-let dialogFocus: HTMLElement | 'navigation' | 'selection' | undefined
 let channel: BroadcastChannel | undefined
 let agentEvents: EventSource | undefined
 
@@ -128,23 +109,44 @@ const counts = computed(() => workspaceCounts(allTasks.value, index.value))
 const graph = computed<Outline>(previous =>
   scopedOutline(projects.value, allTasks.value, { projectId: project.value?.id, branch: state.branch }, previous))
 const scope = computed(() => {
-  const terminals = state.view === 'leaves'
-  if (!state.branch && !terminals) return project.value ? graph.value.projectTasks! : allTasks.value
+  const onlyLeaves = state.view === 'leaves'
+  if (!state.branch && !onlyLeaves) return project.value ? graph.value.projectTasks! : allTasks.value
   const tasks: Task[] = []
-  for (const topic of topicsInScope(graph.value)) {
-    if (topic.task && (!terminals || !topic.children.length)) tasks.push(topic.task)
-  }
+  for (const topic of topicsInScope(graph.value)) if (topic.task && (!onlyLeaves || !topic.children.length)) tasks.push(topic.task)
   return tasks
+})
+const serverSearch = shallowRef<ReadonlyMap<number, SearchMatch>>()
+let searchTimer = 0
+let searchAbort: AbortController | undefined
+watch([() => state.query, () => project.value?.id, () => snapshot.value?.revision], ([raw, pid]) => {
+  clearTimeout(searchTimer)
+  searchAbort?.abort()
+  const trimmed = raw.trim()
+  if (!trimmed) { serverSearch.value = undefined; return }
+  const controller = searchAbort = new AbortController()
+  searchTimer = setTimeout(() => {
+    void import('./workspaceSearch').then(m => m.searchWorkspaceTasks(trimmed, pid, controller.signal)).then(found => {
+      if (!disposed && searchAbort === controller) serverSearch.value = found
+    })
+  }, 110)
 })
 const visible = computed<Task[]>(previous => {
   const { filter, priority, owner, query } = state
   const text = query.trim().toLowerCase()
   if (filter === 'all' && !priority && !text && !owner) return scope.value
-  const matchesText = text && taskQuery(text)
-  const indexed = index.value
-  const result = scope.value.filter(task => (!owner || task.owner === owner) && (!matchesText || matchesText(task)) &&
+  const matchesText = text && taskQuery(text), remote = text ? serverSearch.value : undefined, indexed = index.value
+  const result = scope.value.filter(task => (!owner || task.owner === owner) &&
+    (!matchesText || matchesText(task) || Boolean(remote?.has(task.id))) &&
     matches(task, filter, indexed) && matchesPriority(task, priority))
   return result.length === previous?.length && result.every((task, i) => task === previous[i]) ? previous : result
+})
+const collapsedProjectProgress = computed(() => {
+  if (sidebarDocked.value || sidebarOverlay.value || !project.value || state.branch || filtering.value || state.view === 'board' || state.view === 'leaves') return ''
+  const tasks = graph.value.projectTasks
+  if (!tasks?.length) return ''
+  let done = 0
+  for (const item of tasks) if (index.value.completed.has(item.id)) done++
+  return `${done}/${tasks.length}`
 })
 const selected = computed(() => index.value.tasks.get(state.task ?? 0))
 const title = computed(() => project.value?.name ?? t('任务总览'))
@@ -155,33 +157,26 @@ const scopeLabel = computed(() => {
   return state.view !== 'leaves' ? name : (name ? name + ' · ' : '') + t('末端任务')
 })
 const filtering = computed(() => state.filter !== 'all' || Boolean(state.priority || state.query || state.owner))
-const projectionPending = computed(() => !outlineProjections.value &&
-  (state.view === 'map' || state.view === 'mind' && filtering.value))
+const projectionPending = computed(() => !outlineProjections.value && (state.view === 'map' || state.view === 'mind' && filtering.value))
 watch(projectionPending, needed => {
-  if (needed && snapshot.value) void loadOutlineProjections().catch(e => {
-    if (projectionPending.value) error.value = message(e)
-  })
+  if (needed && snapshot.value) void loadOutlineProjections().catch(e => { if (projectionPending.value) error.value = message(e) })
 })
 const emptyView = computed(() => projectionPending.value || !visible.value.length &&
   (!projects.value.length || state.view === 'board' || filtering.value && state.view !== 'leaves'))
 const mind = computed(() => emptyView.value ? undefined : canvas.value)
 watch(() => snapshot.value && state.view !== 'leaves' && !filtering.value ? viewQuery(state) : undefined, query => {
-  if (query !== undefined) rememberWorkspace(localStorage, query, state.view === 'board' ? 'board' : 'mind')
+  if (query !== undefined) rememberWorkspace(localStorage, query, state.view === 'board' ? 'board' : state.view === 'map' ? 'map' : 'mind')
 }, { flush: 'post' })
 const showInspector = computed(() => state.view === 'board' || detailsOpen.value ? selected.value : undefined)
-const reviewingRelatedTask = (id: number) => id !== state.task && id === inspector.value?.taskId
-
-function reviewOrigin() { return state.view === 'leaves' && reviewFrom ? parseView(reviewFrom) : undefined }
+const reviewOrigin = () => state.view === 'leaves' && reviewFrom ? parseView(reviewFrom) : undefined
 const previousView = (view: MainWorkspaceView) => lastView[view] ?? recallWorkspace(localStorage, view)
-
 function rememberLeavingView(next: ViewState['view']) {
   const current = state.view
   if (next !== current && (next === 'board' || current === 'board')) {
-    const view = current === 'board' ? 'board' : 'mind'
+    const view: MainWorkspaceView = current === 'board' ? 'board' : current === 'map' ? 'map' : 'mind'
     lastView[view] = { ...(reviewOrigin() ?? state), view }
   }
 }
-
 function navigate(fields: Partial<ViewState>, replace = false) {
   inspector.value?.resetTrail()
   const next = { ...state, ...fields }
@@ -190,268 +185,67 @@ function navigate(fields: Partial<ViewState>, replace = false) {
   else if (state.view !== 'leaves') reviewFrom = viewQuery(state)
   const url = location.pathname + viewQuery(next)
   if (url !== location.pathname + location.search) {
-    routeRevision++
-    resumed.value = false
+    routeRevision++; resumed.value = false
     history[replace ? 'replaceState' : 'pushState'](reviewFrom, '', url)
   }
   Object.assign(state, next)
-}
-type Actions = typeof import('./workspaceActions')
-type ActionKey = { [K in keyof Actions]: Actions[K] extends (ctx: AppActionHost, ...a: never[]) => unknown ? K : never }[keyof Actions]
-let actionsMod: Actions | undefined
-const loadActions = () => import('./workspaceActions').then(m => actionsMod = m)
-const run = <K extends ActionKey>(name: K, ...args: Parameters<Actions[K]> extends [AppActionHost, ...infer A] ? A : never): Promise<void> => {
-  const call = (m: Actions) => (m[name] as (ctx: AppActionHost, ...a: unknown[]) => unknown)(actionHost, ...args)
-  return (actionsMod ? Promise.resolve(call(actionsMod)) : loadActions().then(call)).then(() => undefined)
-}
-const act = <K extends ActionKey>(name: K) =>
-  (...args: Parameters<Actions[K]> extends [AppActionHost, ...infer A] ? A : never) => run(name, ...args)
-const navigateScope = act('runNavigateScope')
-const editProject = (project?: Project, remove = false) => { void openEditor({ type: 'project', project, remove }) }
-const openProjectMenu = (project: Project, e: MouseEvent | KeyboardEvent) => { projectMenu.value = { project, e } }
-function startProjectDrag(event: DragEvent, id: number) {
-  if (!event.dataTransfer) return
-  event.dataTransfer.effectAllowed = 'move'
-  event.dataTransfer.setData(projectDragType, String(id))
-  void loadProjectTools().catch(() => undefined)
-}
-const projectDrop = (e: DragEvent, target: number) =>
-  projectTools?.handleProjectDrop(e, target, projectDragType, (id, dest, after) => { void moveProject(id, dest, after) })
-const moveProject = (id: number, anchor: number | undefined, after: boolean) =>
-  loadProjectTools().then(m => m.reorderProjects(projects, id, anchor, after, accept, refresh, notice), e => notice(message(e)))
-function restore() {
-  routeRevision++
-  inspector.value?.resetTrail()
-  void loadActions().then(m => { reviewFrom = m.runRestore(actionHost, savedReview()) })
-}
-const focusEl = (el?: HTMLElement | null) => el?.focus({ preventScroll: true })
-const openDialog = () => document.querySelector('dialog[open]')
-const closePopups = () => { projectMenu.value = undefined; closeNavigation(false); closeOptions() }
-function closeSearch() {
-  searchOpen.value = false
-  if (state.query) navigate({ query: '', task: null }, true)
-  void nextTick(() => focusEl(searchButton.value))
-}
-function closeOptions(focus = false) {
-  if (!optionsOpen.value) return
-  optionsOpen.value = false
-  if (focus) void nextTick(() => focusEl(optionsButton.value))
-}
-const toggleOptions = () => run('runToggleOptions', optionsOpen, () => focusEl(optionsButton.value))
-function dismissOptions(event: PointerEvent) {
-  if (optionsOpen.value && event.target instanceof Node && !workspaceActions.value?.contains(event.target)) closeOptions()
-}
-function closeNavigation(focus = true) {
-  navOpen.value = false
-  if (focus) void nextTick(() => focusEl(navButton.value))
-}
-function checkRoute(before?: Snapshot) {
-  const branch = state.branch && index.value.tasks.get(state.branch)
-  const expectedProject = (branch || (resumed.value && selected.value)) || undefined
-  if (state.project && expectedProject && expectedProject.projectId !== state.project) {
-    navigate({ project: expectedProject.projectId }, true)
-  } else if (state.project && !project.value) navigate({ project: null }, true)
-  if (state.branch && !branch) navigate({ branch: null }, true)
-  if (state.task && !selected.value) {
-    const removed = before?.tasks.find(task => task.id === state.task)
-    if (!before || !removed) { navigate({ task: null }, true); return }
-    detailsOpen.value = false
-    const editingRemoved = Boolean(editor.value?.type === 'task' && editor.value.task && !index.value.tasks.has(editor.value.task.id))
-    if (editingRemoved) dialogFocus = 'selection'
-    const activeEl = document.activeElement, deleting = Boolean(canvas.value?.deletionOpen() || editingRemoved)
-    void run('runTaskRemoved', removed, before.tasks, deleting || (activeEl?.closest('[data-task]')?.getAttribute('data-task') === String(removed.id) && !changing.value), deleting, activeEl)
-  }
-}
-watch(snapshot, (_, before) => checkRoute(before), { flush: 'sync' })
-const resetFilters = act('runResetFilters')
-const clearMindFilters = () => navigate({ filter: 'all', priority: '', query: '', owner: '' }, true)
-const switchView = act('runSwitchView')
-const toggleTerminalView = () => { void switchView(state.view === 'leaves' ? 'mind' : 'leaves') }
-function pickMindTask(id: number | null) {
-  if (!id) detailsOpen.value = false
-  const task = id ? index.value.tasks.get(id) : undefined
-  navigate({ task: id, project: state.project && task ? task.projectId : state.project }, true)
-}
-function inspectMindTask(id: number) {
-  pickMindTask(id)
-  detailsOpen.value = true
-  void nextTick(focusMindInspector)
-}
-function toggleMindDetails(id: number) {
-  if (detailsOpen.value && state.task === id) closeInspector()
-  else inspectMindTask(id)
 }
 const activeFilterChips = computed(() => ([
   state.filter !== 'all' ? ['filter', t(filterLabels[state.filter])] as const : null,
   state.priority ? ['priority', state.priority === 'any' ? t('已设等级') : t(priorityLabels[state.priority])] as const : null,
   state.owner ? ['owner', state.owner] as const : null,
 ]).filter((x): x is readonly ['filter' | 'priority' | 'owner', string] => x !== null))
-const clearFilterChip = (key: 'filter' | 'priority' | 'owner') => {
-  detailsOpen.value = false
-  navigate({ [key]: key === 'filter' ? 'all' : '', task: null }, true)
-}
-let imageDropHandler: ((event: DragEvent) => void) | undefined
-function imageDrop(event: DragEvent) {
-  if (imageDropHandler) return imageDropHandler(event)
-  if (event.type === 'dragleave' || !event.dataTransfer?.types.includes('Files')) return
-  event.preventDefault(); event.stopPropagation()
-  void run('runLazyImageDrop', event.type, event.target, event.type === 'drop' ? Array.from(event.dataTransfer.files) : [], h => { imageDropHandler = h })
-}
-function focusMindInspector() {
-  if (state.view !== 'board' && detailsOpen.value) inspector.value?.focusClose()
-}
-const closeInspector = () => { void run('runCloseInspector', () => focusEl(navButton.value)) }
+const clearFilterChip = (key: 'filter' | 'priority' | 'owner') => { detailsOpen.value = false; navigate({ [key]: key === 'filter' ? 'all' : '', task: null }, true) }
+const queryChanged = (event: Event) => { detailsOpen.value = false; navigate({ query: (event.target as HTMLInputElement).value, task: null }, true) }
+const clearMindFilters = () => navigate({ filter: 'all', priority: '', query: '', owner: '' }, true)
 const focusMindBranch = (branch: number | null) => navigate({ branch })
-const returnToMap = act('runReturnToMap')
-function searchConfirm(event: KeyboardEvent) {
-  if (!isComposing(event)) void run('runSearchConfirm')
-}
-function selectTask(id: number | null, replace = false) {
-  if (!id || visible.value.some(task => task.id === id)) navigate({ task: id }, replace)
-  else void run('runSelectHiddenTask', scope.value, id, replace)
-}
-function queryChanged(event: Event) {
-  detailsOpen.value = false
-  navigate({ query: (event.target as HTMLInputElement).value, task: null }, true)
-}
-function runCommand(command: WorkspaceCommand, target: EventTarget | null, repeat = false) {
-  const modal = openDialog()
-  const modalOpen = openingEditor.value || editor.value || settingsOpen.value || mind.value?.helpOpen || modal
-  if (command === 'undo' || command === 'redo') {
-    const action = writeState.undoHistory?.get(command)
-    const imagePreview = action?.kind === 'images' && action.id === inspector.value?.taskId &&
-      modal?.matches('.image-preview:not([aria-busy="true"])')
-    if ((modalOpen && !imagePreview) || !action || isEditingTarget(target) || mind.value?.inlineOpening) return false
-    if (!repeat) void replayTaskChange(command)
-    return true
-  }
-  if (modalOpen || repeat) return true
-  if (command === 'settings') void openSettings()
-  else if (command === 'newTask') { if (snapshot.value) addTask() }
-  else if (command === 'search') void run('runShowSearch')
-  else if (command === 'fit') {
-    if (mind.value) { mind.value.fit(); if (navOpen.value) closeNavigation(); closeOptions() }
-  } else {
-    if (!mind.value || isEditingTarget(target)) return false
-    if (command === 'zoomActual') void mind.value.zoomTo(1)
-    else void mind.value.zoomBy(command === 'zoomIn' ? .15 : -.15)
-  }
-  return true
-}
-function desktopCommand(event: Event) {
-  const command = (event as CustomEvent<unknown>).detail
-  if (isWorkspaceCommand(command) && runCommand(command, document.activeElement)) event.preventDefault()
-}
-function keyboard(event: KeyboardEvent) {
-  if (event.defaultPrevented || isComposing(event)) return
-  const command = shortcutCommand(event)
-  if (command) {
-    if (runCommand(command, event.target, event.repeat)) event.preventDefault()
-    return
-  }
-  if (openingEditor.value || editor.value || openDialog()) return
-  const key = event.key
-  if (settingsOpen.value || mind.value?.helpOpen) {
-    if (key === 'Escape') { event.preventDefault(); settingsOpen.value ? closeSettings() : mind.value?.closeHelp() }
-    return
-  }
-  if ((key === '?' || key === 'F1') && mind.value && !isEditingTarget(event.target)) { event.preventDefault(); void run('runOpenHelp') }
-  if (key === 'Escape') {
-    if (projectMenu.value) projectMenu.value = undefined
-    else if (navOpen.value) closeNavigation()
-    else if (optionsOpen.value) closeOptions(true)
-    else if (searchHasFocus() || searchOpen.value) closeSearch()
-    else if (showInspector.value) closeInspector()
-    else if (state.view === 'leaves') toggleTerminalView()
-    else if (state.branch) void returnToMap()
-    else if (selected.value) selectTask(null)
-  }
-}
-function pendingPanelKey(event: KeyboardEvent) {
-  if ((settingsOpen.value || mind.value?.helpOpen) && !openDialog()) {
-    keyboard(event)
-    event.stopPropagation()
-  }
-}
-const openSettings = act('runOpenSettings')
-const closeSettings = () => { settingsOpen.value = false; restoreDialogFocus() }
-const closeEditor = () => { editor.value = undefined; restoreDialogFocus() }
-const notice = (text: string, step?: HistoryStep) => { toast.value = { text, step } }
-function focusWorkspace() { mind.value ? mind.value.focusCanvas() : focusEl(emptyAdd.value ?? navButton.value) }
-function focusWorkspaceSelection() { state.task ? void run('runFocusTaskResult', state.task, true, true) : focusWorkspace() }
-const canRestoreFocus = (focused: Element | null) => document.activeElement === focused || document.activeElement === document.body
-function captureViewFocus() {
-  const revision = routeRevision, focused = document.activeElement
-  return () => !disposed && revision === routeRevision && canRestoreFocus(focused)
-}
-const finishStatusChange = act('runFinishStatusChange')
-watch(snapshot, () => {
-  if (state.task && !changing.value && filtering.value) void run('runCheckPeerFilter', state.task, document.activeElement, location.search)
-})
-const replayTaskChange = (command: HistoryCommand) => { if (writeState.undoHistory && !changing.value) void run('runReplayTaskChange', writeState.undoHistory, command, replayHistory) }
 
-function cutHistory(revision: number) {
-  if (writeState.undoHistory) writeState.undoHistory.cut(revision)
-  else writeState.historyCutBeforeLoad = Math.max(writeState.historyCutBeforeLoad, revision)
-  const step = toast.value?.step
-  if (step && step.revision <= revision) toast.value = null
-}
-const accept = act('runAccept')
-const acceptImages = (change: Change, writes?: readonly Change[]) => run('runAcceptImages', () => pendingTaskWrite.value, change, writes)
-const runTaskAction = (exec: (commands: TaskCommands) => Promise<Change | undefined>): Promise<Change | undefined> =>
-  (actionsMod ? Promise.resolve(actionsMod) : loadActions()).then(m => m.runTaskWrite(actionHost, exec))
-const commitTask: CommitTask = (...args) => runTaskAction(c => c.commit(...args))
-const writeTask = (task: Task, mutation: TaskWrite, replay?: HistoryStep) => runTaskAction(c => c.writeTask(task, mutation, replay))
-const writeTopicGroups = (moves: TopicMoveGroup[], id: number, replay?: HistoryStep) => runTaskAction(c => c.writeTopicGroups(moves, id, replay))
-const changeStatus = act('runChangeTaskStatus')
-const changeMarks = act('runChangeMarks')
-const openEditor = act('runOpenEditor')
-const addTask = (status: Status = 'todo') => { void openEditor({ type: 'task', status }) }
-const editTask = (task: Task) => openEditor({ type: 'task', status: task.status, task })
-function rememberDialogFocus() {
-  const f = document.activeElement
-  dialogFocus = navOpen.value ? 'navigation' : optionsOpen.value && workspaceActions.value?.contains(f) ? optionsButton.value : f instanceof HTMLElement ? f : undefined
-}
-function restoreDialogFocus() {
-  const t = dialogFocus; dialogFocus = undefined
-  void nextTick(() => t === 'navigation' ? focusEl(navButton.value) : t === 'selection' ? focusWorkspaceSelection() : t?.isConnected && t !== document.body ? focusEl(t) : focusWorkspace())
-}
-async function saveNewTasks(batch: TaskBatch, published?: () => void) {
-  return await runTaskAction(c => c.addTasks(batch, published)) ?? Promise.reject((await loadTaskWrites()).busyTaskError())
-}
-const pastePlan = act('runPastePlan')
-function pasteOverview(event: Event) {
-  const target = event.target
-  if ((target !== document.body && !(target instanceof Element && target.closest('.empty-view'))) ||
-      event.defaultPrevented || !snapshot.value || changing.value || editor.value || openingEditor.value || settingsOpen.value ||
-      sidebarOverlay.value || openDialog() || isEditingTarget(target) ||
-      state.view === 'board' || state.view === 'leaves' || state.project || state.branch || state.task) return
-  const text = readTextPaste(event)
-  if (text) void pastePlan(text, 0).catch(e => { if (!disposed) error.value = message(e) })
-}
-function saveTaskDetails(task: Task, details: TaskDetails) {
-  return writeTask(task, { kind: 'details', value: details })
-}
-
-const actionHost = {
-  state, graph, scope, visible, detailsOpen, searchOpen, navOpen, resumed, sidebarDocked, canDockSidebar,
-  error, changing, index, projectIndex, search, board, mind, inspector, selected, settingsOpen, editor, openingEditor,
-  rememberDialogFocus, loadTaskEditor, loadTaskWrites, writeState,
-  isDisposed: () => disposed,
-  leaveCanvas, captureViewFocus, canRestoreFocus,
-  loadOutlineProjections, hasTerminals: () => Boolean(terminals.value), loadTerminals, reviewOrigin, rememberLeavingView, previousView, switchView, reviewingRelatedTask, navigate, navigateScope,
-  checkRoute, closePopups, closeNavigation, closeOptions, closeEditor, updatePreferences,
+const appRefs = {
+  state, preferences, motion, systemReduced, snapshot, projects, allTasks, projectIndex, project, index, counts,
+  graph, scope, visible, selected, filtering, resumed, error, changing, navOpen, canDockSidebar, sidebarDocked,
+  sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, editor, projectMenu, toast, showInspector,
+  workspaceActions, optionsButton, searchButton, navButton, emptyAdd, search, canvas, mind, board, inspector,
+  writeState, isDisposed: () => disposed, getRouteRevision: () => routeRevision, bumpRouteRevision: () => { routeRevision++ },
+  getReviewFrom: () => reviewFrom, setReviewFrom: (v: string | undefined) => { reviewFrom = v },
+  reviewOrigin, rememberLeavingView, previousView, navigate, updatePreferences, refresh, adoptSnapshot,
+  loadOutlineProjections, hasTerminals: () => Boolean(terminals.value), loadTerminals,
   setBoardFocus: (fn: (view: { focusTask: (id: number) => Promise<boolean> | boolean }) => void) => { boardFocus = fn },
-  focusWorkspace, focusWorkspaceSelection, selectTask, inspectMindTask, accept, acceptImages,
-  commitTask, writeTask, writeTopicGroups, refresh, cutHistory, finishStatusChange, notice,
 }
-const receiveNotice = (data: unknown) => receive(data, cutHistory, task => { if (inspector.value?.taskId === task) imagesRevision.value++ })
+const loadCtrl = () => ctrl.value ? Promise.resolve(ctrl.value)
+  : loadingCtrl ??= import('./workspaceController').then(m => ctrl.value = m.createWorkspaceController(appRefs), () => { loadingCtrl = undefined; return undefined })
+const act = <K extends keyof WorkspaceController>(fn: K, ...args: unknown[]) =>
+  void (ctrl.value ? (ctrl.value[fn] as (...a: unknown[]) => unknown)(...args) : loadCtrl().then(c => (c?.[fn] as ((...a: unknown[]) => unknown) | undefined)?.(...args)))
+const actAsync = <K extends keyof WorkspaceController>(fn: K, ...args: unknown[]) =>
+  (ctrl.value ? Promise.resolve(ctrl.value) : loadCtrl()).then(c => (c?.[fn] as ((...a: unknown[]) => unknown) | undefined)?.(...args)) as Promise<never>
+
+watch(snapshot, (_, before) => {
+  if (ctrl.value) ctrl.value.checkRoute(before)
+  else if (state.project && !project.value) navigate({ project: null }, true)
+}, { flush: 'sync' })
+watch(snapshot, () => {
+  if (state.task && !changing.value && filtering.value) void act('run', 'runCheckPeerFilter', state.task, document.activeElement, location.search)
+})
+const receiveNotice = (data: unknown) => receive(data, rev => {
+  if (ctrl.value) ctrl.value.cutHistory(rev)
+  else writeState.historyCutBeforeLoad = Math.max(writeState.historyCutBeforeLoad, rev)
+}, task => { if (inspector.value?.taskId === task) imagesRevision.value++ })
 const hideLeavingPanel = (el: Element) => el.setAttribute('aria-hidden', 'true')
+const captureViewFocus = () => {
+  const revision = routeRevision, focused = document.activeElement
+  return () => !disposed && revision === routeRevision && (document.activeElement === focused || document.activeElement === document.body)
+}
+function onKeyboard(event: KeyboardEvent) {
+  if (ctrl.value) { ctrl.value.keyboard(event); return }
+  if ((event.metaKey || event.ctrlKey) && !event.altKey) event.preventDefault()
+  void loadCtrl().then(c => c?.keyboard(event))
+}
 onMounted(() => {
+  void loadCtrl()
   const opt = { signal: windowEvents.signal }
   for (const [n, fn] of [
-    ['popstate', restore], ['keydown', keyboard], ['beforepaste', pasteOverview], ['paste', pasteOverview],
-    ['pointerdown', dismissOptions], ['parallel:command', desktopCommand], ['focus', () => snapshot.value && refresh()],
+    ['popstate', () => act('restore')], ['keydown', onKeyboard], ['beforepaste', (e: Event) => act('pasteOverview', e)],
+    ['paste', (e: Event) => act('pasteOverview', e)], ['pointerdown', (e: PointerEvent) => act('dismissOptions', e)],
+    ['parallel:command', (e: Event) => act('desktopCommand', e)], ['focus', () => snapshot.value && refresh()],
   ] as const) window.addEventListener(n, fn as EventListener, opt)
   if (typeof BroadcastChannel !== 'undefined') (channel = new BroadcastChannel(workspaceChannel)).onmessage = ({ data }) => { void receiveNotice(data) }
   ;(agentEvents = new EventSource(workspaceResourceURL('/api/agent/v1/revisions?changes=1'))).onmessage = ({ data }) => {
@@ -461,6 +255,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  clearTimeout(searchTimer)
+  searchAbort?.abort()
   windowEvents.abort()
   channel?.close()
   agentEvents?.close()
@@ -471,9 +267,10 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
 <template>
   <div class="app-shell" :class="{ 'is-mind': state.view !== 'board', 'sidebar-docked': sidebarDocked }" :data-motion="motion"
     :style="{ '--ui-text-card': preferences.cardFontSize + 'px' }"
-    @keydown.capture="pendingPanelKey" @dragover.capture="imageDrop" @dragleave.capture="imageDrop" @drop.capture="imageDrop">
+    @keydown.capture="ctrl?.pendingPanelKey($event)"
+    @dragover.capture="act('imageDrop', $event)" @dragleave.capture="act('imageDrop', $event)" @drop.capture="act('imageDrop', $event)">
     <Transition name="overlay-fade" @before-leave="hideLeavingPanel">
-      <div v-if="sidebarOverlay" class="nav-scrim" aria-hidden="true" @click="closeNavigation()"></div>
+      <div v-if="sidebarOverlay" class="nav-scrim" aria-hidden="true" @click="act('closeNavigation')"></div>
     </Transition>
     <Transition name="sidebar-panel" @before-leave="hideLeavingPanel">
       <aside v-if="sidebarOverlay || sidebarDocked" class="sidebar" id="workspace-navigation" :aria-label="t('工作区导航')" :inert="settingsOpen || undefined">
@@ -482,59 +279,54 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
         <strong>Weave</strong>
         <button ref="navButton" class="icon-button sidebar-toggle" type="button" data-sidebar-toggle
           :aria-label="sidebarToggleLabel" :title="sidebarToggleLabel"
-          aria-expanded="true" aria-controls="workspace-navigation" @click="run('runToggleNavigation')">
+          aria-expanded="true" aria-controls="workspace-navigation" @click="act('run', 'runToggleNavigation')">
           <Icon :name="sidebarDocked ? 'pin' : 'close'" :size="16" />
         </button>
       </div>
       <nav class="sidebar-scroll">
         <div class="menu-section view-switch" :aria-label="t('视图')">
-          <button v-for="(label, view) in mainWorkspaceViews" :key="view" type="button" class="nav-item"
-            :aria-pressed="view === 'board' ? state.view === 'board' : state.view !== 'board' && state.view !== 'leaves'" @click="switchView(view)">
-            <Icon :name="view" :size="17" /><span>{{ t(label) }}</span>
-          </button>
-          <button type="button" class="nav-item" :aria-pressed="state.view === 'leaves'" aria-keyshortcuts="L" @click="switchView('leaves')">
-            <Icon name="branch" :size="17" /><span>{{ t('末端任务') }}</span><kbd aria-hidden="true">L</kbd>
+          <button v-for="item in viewEntries" :key="item.view" type="button" class="nav-item"
+            :aria-pressed="state.view === item.view" :aria-keyshortcuts="item.key || undefined" @click="act('switchView', item.view)">
+            <Icon :name="item.icon" :size="17" /><span>{{ t(workspaceViews[item.view]) }}</span><kbd v-if="item.key" aria-hidden="true">{{ item.key }}</kbd>
           </button>
         </div>
         <div class="nav-group">
           <h2>{{ t('工作区') }}</h2>
           <button v-for="item in quickLinks" :key="item.filter" class="nav-item" type="button"
             :aria-current="!project && !state.branch && state.filter === item.filter && !state.priority && !state.query && !state.owner ? 'page' : undefined"
-            @click="navigateScope(item.filter, null)">
+            @click="act('navigateScope', item.filter, null)">
             <Icon :name="item.icon" :size="17" />
             <span>{{ t(filterLabels[item.filter]) }}</span>
             <small v-if="snapshot">{{ counts[item.filter] }}</small>
           </button>
         </div>
-        <div class="nav-group projects-group" @dragend="projectTools?.clearProjectHint()">
+        <div class="nav-group projects-group" @dragend="ctrl?.clearProjectHint()">
           <div class="nav-group-header">
             <h2>{{ t('项目') }}</h2>
-            <button class="icon-button" :aria-label="t('新建项目')" :title="t('新建项目')" :disabled="!snapshot" @click="editProject()"><Icon name="plus" :size="17" /></button>
+            <button class="icon-button" :aria-label="t('新建项目')" :title="t('新建项目')" :disabled="!snapshot" @click="act('editProject')"><Icon name="plus" :size="17" /></button>
           </div>
           <div v-for="p in projects" :key="p.id" class="project-row">
             <button class="nav-item project-item" type="button" draggable="true"
               aria-keyshortcuts="F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown" :title="t('{name} · 拖动排序，右键菜单', { name: p.name })"
-              :aria-current="project?.id === p.id ? 'page' : undefined" @click="navigateScope('all', p.id)"
-              @contextmenu.prevent="openProjectMenu(p, $event)" @keydown.shift.f10.stop.prevent="openProjectMenu(p, $event)" @keydown.f2.stop.prevent="editProject(p)"
-              @keydown.alt.up.exact.prevent="moveProject(p.id, undefined, false)"
-              @keydown.alt.down.exact.prevent="moveProject(p.id, undefined, true)"
-              @dragstart="startProjectDrag($event, p.id)" @dragover="projectDrop($event, p.id)"
-              @dragleave="projectTools?.clearProjectHint($event)" @drop="projectDrop($event, p.id)">
+              :aria-current="project?.id === p.id ? 'page' : undefined" @click="act('navigateScope', 'all', p.id)"
+              @contextmenu.prevent="projectMenu = { project: p, e: $event }" @keydown="ctrl?.projectKey($event, p)"
+              @dragstart="act('startProjectDrag', $event, p.id)" @dragover="ctrl?.projectDrop($event, p.id)"
+              @dragleave="ctrl?.clearProjectHint($event)" @drop="ctrl?.projectDrop($event, p.id)">
               <span class="project-glyph" :data-color="p.color"><Icon name="project" :size="13" /></span>
               <span :title="p.name">{{ p.name }}</span>
               <small>{{ counts.projects.get(p.id) ?? 0 }}</small>
             </button>
             <button type="button" class="icon-button project-row-more" :aria-label="t('项目操作')"
-              :title="t('项目操作')" @click.stop="openProjectMenu(p, $event)"><Icon name="menu" :size="14" /></button>
+              :title="t('项目操作')" @click.stop="projectMenu = { project: p, e: $event }"><Icon name="menu" :size="14" /></button>
           </div>
         </div>
       </nav>
       <div class="sidebar-footer">
-        <button type="button" class="nav-item" @click="openSettings">
+        <button type="button" class="nav-item" @click="act('openSettings')">
           <Icon name="settings" :size="16" /><span>{{ t('设置') }}</span>
         </button>
         <button v-if="mind" type="button" class="icon-button sidebar-help" :aria-label="t('导图快捷键')" :title="t('导图快捷键') + ' · ?'"
-          @click="run('runOpenHelp')"><Icon name="keys" :size="16" /></button>
+          @click="act('run', 'runOpenHelp')"><Icon name="keys" :size="16" /></button>
       </div>
       </aside>
     </Transition>
@@ -543,51 +335,59 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       <header class="workspace-overlay">
         <div ref="workspaceOverlay" class="workspace-context">
           <button v-if="!sidebarDocked && !sidebarOverlay" ref="navButton" class="document-trigger" type="button"
-            data-sidebar-toggle :aria-label="t('打开工作区导航')" :title="t('工作区导航')" aria-expanded="false" @click="run('runToggleNavigation')">
+            data-sidebar-toggle :aria-label="t('打开工作区导航')" :title="t('工作区导航')" aria-expanded="false" @click="act('run', 'runToggleNavigation')">
             <img src="/brand.svg" width="22" height="22" alt="">
             <span>Weave</span>
             <Icon name="down" :size="13" />
           </button>
           <button v-if="project && !state.branch && state.view !== 'leaves' && state.view !== 'board'" type="button"
             class="document-scope document-project" :aria-label="t('编辑项目') + ' ' + project.name" aria-haspopup="dialog"
-            :title="t('编辑项目') + ' · ' + project.name" @click="editProject(project)">
+            :title="t('编辑项目') + ' · ' + project.name" @click="act('editProject', project)">
             <span>{{ project.name }}</span><Icon name="edit" :size="12" />
           </button>
           <span v-else-if="scopeLabel && (state.view !== 'board' || filtering || state.branch)" class="document-scope" :title="scopeLabel">{{ scopeLabel }}</span>
+          <span v-if="collapsedProjectProgress" class="document-progress">{{ collapsedProjectProgress }}</span>
+          <div v-if="!sidebarDocked && !sidebarOverlay" class="compact-views" role="group" :aria-label="t('切换视图')">
+            <button v-for="item in viewEntries" :key="item.view" type="button" class="compact-view-btn"
+              :aria-pressed="state.view === item.view" :aria-label="t(workspaceViews[item.view])"
+              :title="t(workspaceViews[item.view]) + (item.key ? ' · ' + item.key : '')" @click="act('switchView', item.view)">
+              <Icon :name="item.icon" :size="14" />
+            </button>
+          </div>
           <button v-for="[key, label] in activeFilterChips" :key="key" type="button" class="filter-chip"
             :aria-label="t('清除筛选') + ' ' + label" :title="t('清除筛选')" @click="clearFilterChip(key)">
             <span>{{ label }}</span><Icon name="close" :size="11" />
           </button>
           <button v-if="state.view === 'leaves' || state.branch" type="button" class="mind-back"
-            @click="state.view === 'leaves' ? toggleTerminalView() : returnToMap()">
+            @click="state.view === 'leaves' ? act('toggleTerminalView') : act('returnToMap')">
             <Icon name="back" :size="14" />{{ t(state.view === 'leaves' ? '返回导图' : '返回全图') }}
           </button>
         </div>
         <div ref="workspaceActions" class="workspace-tools" role="group" :aria-label="t('工作区工具')">
           <button ref="searchButton" type="button" class="icon-button" :aria-label="t('打开任务搜索')"
             :title="t('搜索任务') + ' · ' + shortcutLabel('CmdOrCtrl', 'F')" :aria-expanded="Boolean((searchOpen || state.query) && !optionsOpen)"
-            @click="run('runShowSearch')"><Icon name="search" :size="17" /></button>
+            @click="act('run', 'runShowSearch')"><Icon name="search" :size="17" /></button>
           <button type="button" class="icon-button tool-add" :aria-label="t('新建任务')" :disabled="!snapshot"
-            :title="t('新建任务') + ' · ' + shortcutLabel('CmdOrCtrl', 'N')" @click="addTask()"><Icon name="plus" :size="18" /></button>
+            :title="t('新建任务') + ' · ' + shortcutLabel('CmdOrCtrl', 'N')" @click="act('addTask')"><Icon name="plus" :size="18" /></button>
           <button ref="optionsButton" type="button" class="icon-button" :aria-label="t('工作区选项')" :title="t('筛选与画布选项')"
             :aria-expanded="optionsOpen" :aria-controls="optionsOpen ? 'workspace-options' : undefined" :data-filtered="state.filter !== 'all' || !!state.priority || !!state.owner"
-            @click="toggleOptions"><Icon name="controls" :size="17" /></button>
+            @click="act('toggleOptions')"><Icon name="controls" :size="17" /></button>
           <Transition name="task-menu" @before-leave="hideLeavingPanel">
             <form v-if="(searchOpen || state.query) && !optionsOpen" class="search-field document-search" role="search" @submit.prevent>
               <Icon name="search" :size="16" />
               <input ref="search" :aria-label="t('搜索任务')" type="search" :value="state.query" maxlength="140" :placeholder="t('搜索任务')"
-                @input="queryChanged" @keydown.enter="searchConfirm">
+                @input="queryChanged" @keydown.enter="act('searchConfirm', $event)">
               <span v-if="state.query" class="search-count">{{ visible.length }}</span>
-              <button class="icon-button" type="button" :aria-label="t('关闭搜索')" @click="closeSearch"><Icon name="close" :size="15" /></button>
+              <button class="icon-button" type="button" :aria-label="t('关闭搜索')" @click="act('closeSearch')"><Icon name="close" :size="15" /></button>
             </form>
           </Transition>
           <Transition name="task-menu" @before-leave="hideLeavingPanel">
             <WorkspaceOptions v-if="optionsOpen" :filter="state.filter" :priority="state.priority" :owner="state.owner" :tasks="scope"
               :filtered="filtering" :visible-count="visible.length"
               :overview-open="mind?.overviewOpen"
-              @filter="(e, f) => run('runScopeFilterChanged', e, f)" @reset="resetFilters"
-              @overview="mind?.toggleOverview(); closeOptions()"
-              @help="run('runOpenHelp')" @settings="openSettings" />
+              @filter="(e, f) => act('run', 'runScopeFilterChanged', e, f)" @reset="act('resetFilters')"
+              @overview="mind?.toggleOverview(); act('closeOptions')"
+              @help="act('run', 'runOpenHelp')" @settings="act('openSettings')" />
           </Transition>
         </div>
       </header>
@@ -596,7 +396,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
         <div v-if="state.view === 'board'" class="workspace-heading">
           <div class="heading-line">
             <h1 :title="title">{{ title }}</h1>
-            <button v-if="project" class="icon-button" :aria-label="t('编辑项目')" @click="editProject(project)"><Icon name="edit" :size="16" /></button>
+            <button v-if="project" class="icon-button" :aria-label="t('编辑项目')" @click="act('editProject', project)"><Icon name="edit" :size="16" /></button>
           </div>
         </div>
 
@@ -610,14 +410,14 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             <h2 v-if="!snapshot || projectionPending">{{ t(error ? '加载失败' : '正在加载…') }}</h2>
             <template v-else-if="filtering">
               <h2>{{ t('没有匹配的任务') }}</h2>
-              <button class="button quiet" @click="resetFilters">{{ t('重置筛选') }}</button>
+              <button class="button quiet" @click="act('resetFilters')">{{ t('重置筛选') }}</button>
             </template>
             <template v-else>
               <h2>{{ t(projects.length ? '这里还没有任务' : '还没有任务') }}</h2>
               <p class="empty-hint">{{ t('新建任务，或直接粘贴缩进清单开始规划') }}</p>
               <div class="empty-actions">
-                <button ref="emptyAdd" class="button primary" @click="addTask()"><Icon name="plus" :size="16" />{{ t('新建任务') }}</button>
-                <button v-if="!projects.length" type="button" class="button quiet" @click="editProject()">{{ t('新建项目') }}</button>
+                <button ref="emptyAdd" class="button primary" @click="act('addTask')"><Icon name="plus" :size="16" />{{ t('新建任务') }}</button>
+                <button v-if="!projects.length" type="button" class="button quiet" @click="act('editProject')">{{ t('新建项目') }}</button>
               </div>
             </template>
           </div>
@@ -626,46 +426,43 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             :terminals :outline-projections :load-outline-projections="loadOutlineProjections"
             :card-size="preferences.cardSize" :card-width="preferences.cardWidth" :card-height="preferences.cardHeight" :card-font-size="preferences.cardFontSize"
             :show-owner="preferences.showOwner" :show-levels="preferences.showLevels"
+            :hide-project-heading="Boolean(!sidebarDocked && !sidebarOverlay && project && !state.branch && !filtering && (state.view === 'mind' || state.view === 'map'))"
             :results="filtering ? visible : undefined" :project-id="project?.id" :branch="state.branch" :selected="state.task"
             :positions="canvasPositions" :folds :resume-position="resumed"
             :toolbar="workspaceOverlay" :tools="workspaceActions" :inspecting="Boolean(showInspector)"
-            :create="saveNewTasks" :paste-plan="pastePlan" :write-task="writeTask" :write-topic-groups="writeTopicGroups"
+            :create="(b, p) => actAsync('saveNewTasks', b, p)" :paste-plan="(tx, pid, pa) => actAsync('pastePlan', tx, pid, pa)"
+            :write-task="(tk, m) => actAsync('writeTask', tk, m)" :write-topic-groups="(mv, id) => actAsync('writeTopicGroups', mv, id)"
             :capture-view-focus="captureViewFocus" :refresh
-            @select="pickMindTask" @branch="focusMindBranch" @return-to-map="returnToMap" @details="inspectMindTask" @toggle-details="toggleMindDetails"
-            @toggle-terminals="toggleTerminalView" @review-branch="id => switchView('leaves', id)" @locate-in-diagram="id => run('runLocateInDiagram', id)"
-            @status="changeStatus" @marks="changeMarks" @create-task="addTask()" @clear-filters="clearMindFilters"
+            @select="id => act('pickMindTask', id)" @branch="focusMindBranch" @return-to-map="act('returnToMap')"
+            @details="id => act('inspectMindTask', id)" @toggle-details="id => act('toggleMindDetails', id)"
+            @toggle-terminals="act('toggleTerminalView')" @toggle-dependency-graph="act('toggleDependencyGraph')"
+            @review-branch="id => act('switchView', 'leaves', id)" @locate-in-diagram="id => act('run', 'runLocateInDiagram', id)"
+            @status="(tk, st) => act('changeStatus', tk, st)" @marks="(tk, mk) => act('changeMarks', tk, mk)"
+            @create-task="act('addTask')" @clear-filters="clearMindFilters"
             @card-width="cardWidth => updatePreferences({ cardWidth })"
-            @attach-images="(id, files) => run('runAttachDroppedImages', id, files)"
-            @edit-project="id => editProject(projectIndex.get(id))" />
+            @attach-images="(id, files) => act('run', 'runAttachDroppedImages', id, files)"
+            @edit-project="id => act('editProject', projectIndex.get(id))" />
           <TaskBoard v-else-if="!emptyView" ref="board" :key="project?.id ?? 0" :tasks="visible" :all-tasks="allTasks" :projects="projectIndex" :project-id="project?.id" :index :selected="state.task" :busy="changing"
-            :card-font-size="preferences.cardFontSize" :write-task :refresh
-            @select="selectTask" @move="changeStatus" @add="addTask" />
+            :card-font-size="preferences.cardFontSize" :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
+            @select="id => act('selectTask', id)" @move="(tk, st) => act('changeStatus', tk, st)" @add="st => act('addTask', st)" />
           <Transition name="overlay-fade" @before-leave="hideLeavingPanel">
-            <button v-if="showInspector" class="inspector-scrim" :aria-label="t('收起详情')" @click="closeInspector"></button>
+            <button v-if="showInspector" class="inspector-scrim" :aria-label="t('收起详情')" @click="act('closeInspector')"></button>
           </Transition>
           <Transition name="inspector-panel" @before-leave="hideLeavingPanel">
-            <TaskInspector v-if="showInspector" ref="inspector" :anchor="showInspector" :projects="projectIndex" :index="index" :busy="changing" :apply="acceptImages" :images-revision="imagesRevision"
+            <TaskInspector v-if="showInspector" ref="inspector" :anchor="showInspector" :projects="projectIndex" :index="index" :busy="changing"
+              :apply="(c, w) => actAsync('acceptImages', c, w)" :images-revision="imagesRevision"
               :locate-in-map="state.view === 'board' || state.view === 'leaves'"
-              :save-details="saveTaskDetails" :all-tasks="allTasks" :write-task :refresh
-              @close="closeInspector" @locate="id => run('runLocateInDiagram', id)"
-              @edit="editTask" @status="changeStatus" @marks="changeMarks" @ready="focusMindInspector" />
+              :save-details="(tk, d) => actAsync('saveTaskDetails', tk, d)" :all-tasks="allTasks"
+              :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
+              @close="act('closeInspector')" @locate="id => act('run', 'runLocateInDiagram', id)"
+              @edit="tk => act('editTask', tk)" @status="(tk, st) => act('changeStatus', tk, st)"
+              @marks="(tk, mk) => act('changeMarks', tk, mk)" @ready="act('focusMindInspector')" />
           </Transition>
         </div>
       </div>
-      <WorkspaceNotice v-if="toast !== undefined" :feedback="toast" :changing @dismiss="toast = null" @replay="replayTaskChange" />
+      <WorkspaceNotice v-if="toast !== undefined" :feedback="toast" :changing @dismiss="toast = null" @replay="c => act('replayTaskChange', c)" />
     </main>
 
-    <WorkspaceSettingsDialog v-if="settingsOpen" :preferences :motion :system-reduced="systemReduced"
-      @close="closeSettings" @change="updatePreferences" />
-    <TaskEditor v-else-if="editor?.type === 'task'" :task="editor.task" :destination="editor.destination"
-      :draft-slot="editor.draft" :default-status="editor.status" :projects :tasks="allTasks"
-      :create="saveNewTasks" :update="saveTaskDetails" :refresh
-      :remove-task="(task, descendants) => writeTask(task, { kind: 'delete', descendants })"
-      @close="closeEditor" @saved="(c, f) => run('runSavedTask', c, f, writeState.undoHistory?.get('undo'))" />
-    <ProjectEditor v-else-if="editor?.type === 'project'" :project="editor.project" :start-deleting="editor.remove"
-      :task-count="counts.projects.get(editor.project?.id ?? 0) ?? 0" :refresh :adopt-snapshot="adoptSnapshot"
-      @saved="(c, f, u) => run('runSavedProject', c, f, u)" @close="closeEditor" />
-    <ProjectMenu v-if="projectMenu" :menu="projectMenu" :projects @close="projectMenu = undefined"
-      @edit="editProject" @add="projectId => openEditor({ type: 'task', status: 'todo', projectId })" @move="(id, down) => moveProject(id, undefined, down)" />
+    <WorkspaceDialogs v-if="(settingsOpen || editor || projectMenu) && ctrl" :ctrl />
   </div>
 </template>

@@ -109,6 +109,12 @@ export function wouldNestInItself(graph: Outline, source: string, destination: s
   return false
 }
 
+export interface TaskRollup {
+  done: number
+  total: number
+  blocked: number
+}
+
 export interface MindNode extends Box {
   topic: Topic
   layer: number
@@ -119,6 +125,7 @@ export interface MindNode extends Box {
   rank: number
   row: number
   done?: boolean
+  rollup?: TaskRollup
   progress?: { done: number; count: number }
   completed?: { count: number; first: string; dropAfter: string }
 }
@@ -177,8 +184,9 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
   cardWidth?: number | null
   cardHeight?: number | null
   cardFontSize?: number
+  hideProjectHeading?: boolean
 } = {}): MindScene {
-  const { viewport = 1280, layout = 'mind', index, cardSize = 'compact' } = options
+  const { viewport = 1280, layout = 'mind', index, cardSize = 'compact', hideProjectHeading = false } = options
   const dependencies = layout === 'map' ? options.dependencies : undefined
   const dependencyDepth = index && dependencies?.ranks(index)
   const completed = options.completed ?? index?.completed
@@ -193,7 +201,7 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
   const rootProjects = graph.root === workspaceKey ? childrenOf(rootTopic) : [graph.root]
   const ranks = new Set<number>()
   const totals = new Map<number, { done: number; count: number }>()
-  const done = (task?: Task) => task && (completed?.has(task.id) ?? task.status === 'done')
+  const done = (task?: Task) => Boolean(task && (completed?.has(task.id) ?? task.status === 'done'))
   for (const { task, context } of graph.topics.values()) {
     if (!task || context) continue
     let stats = totals.get(task.projectId)
@@ -201,16 +209,52 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
     stats.count++
     if (done(task)) stats.done++
   }
+  const rollups = new Map<string, TaskRollup>()
+  const order: Topic[] = []
+  const walk = [rootTopic]
+  while (walk.length) {
+    const topic = walk.pop()!
+    order.push(topic)
+    for (const childKey of topic.children) {
+      const child = graph.topics.get(childKey)
+      if (child) walk.push(child)
+    }
+  }
+  for (let i = order.length - 1; i >= 0; i--) {
+    const topic = order[i]
+    if (!topic.task || !topic.children.length) continue
+    let doneCount = 0, totalCount = 0, blockedCount = 0
+    for (const childKey of topic.children) {
+      const child = graph.topics.get(childKey)
+      const childTask = child?.task
+      if (childTask && !child.context) {
+        const childDone = done(childTask)
+        totalCount++
+        if (childDone) doneCount++
+        else if (index?.pending.has(childTask.id)) blockedCount++
+      }
+      const sub = rollups.get(childKey)
+      if (sub) {
+        doneCount += sub.done
+        totalCount += sub.total
+        blockedCount += sub.blocked
+      }
+    }
+    if (totalCount > 0) rollups.set(topic.key, { done: doneCount, total: totalCount, blocked: blockedCount })
+  }
 
   const lanes = rootProjects.map((key, laneIndex) => {
     const anchor = graph.topics.get(key)!
-    const heading = anchor.task ? undefined : {
+    const progress = totals.get(anchor.projectId) ?? { done: 0, count: 0 }
+    const anchorChildren = childrenOf(anchor)
+    const omitHeading = hideProjectHeading && rootProjects.length === 1 && !anchor.task && progress.count > 0 && anchorChildren.length > 0
+    const heading = anchor.task || omitHeading ? undefined : {
       topic: anchor, layer: graph.root === workspaceKey ? 2 : 1, parentKey: anchor.parentKey,
-      step: laneIndex + 1, siblings: rootProjects.length, children: childrenOf(anchor),
+      step: laneIndex + 1, siblings: rootProjects.length, children: anchorChildren,
       x: margin, y: 0, width: 260, height: headingHeight, rank: -1, row: 0,
-      progress: totals.get(anchor.projectId) ?? { done: 0, count: 0 },
+      progress,
     }
-    const children = heading ? heading.children : [key]
+    const children = anchor.task ? [key] : anchorChildren
     const stack = children.map((key, i) => ({ key, depth: 0, step: i+1, siblings: children.length })).reverse()
     const byRank = new Map<number, MindNode[]>()
     while (stack.length) {
@@ -224,7 +268,8 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
       const rank = layout === 'map' ? dependencyDepth?.get(topic.task?.id ?? 0) ?? 0 : depth
       const baseHeight = cardHeight + (hasCardPreview(topic.task) ? cardPreviewHeight : 0) +
         (hasCardMarkers(topic.task) ? cardMarkersHeight : 0)
-      const node = { topic, done: done(topic.task), layer: depth+(heading?.layer ?? 0)+1, step, siblings, children,
+      const rollup = rollups.get(key)
+      const node = { topic, done: done(topic.task), rollup, layer: depth+(heading?.layer ?? 0)+1, step, siblings, children,
         parentKey: key === graph.root ? undefined : topic.parentKey,
         x: 0, y: 0, width: cardWidth, height: cardTitleHeight(topic.title, cardWidth, baseHeight, options.cardFontSize), rank, row: 0 }
       const group = byRank.get(rank)
@@ -281,7 +326,7 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
 
   const root: MindNode = nodes.get(graph.root) ?? {
     topic: rootTopic, layer: 1, step: 1, siblings: 1,
-    children: rootTopic.task ? columns[0]?.nodes.map(node => node.topic.key) ?? [] : rootProjects,
+    children: rootTopic.task || hideProjectHeading ? columns[0]?.nodes.map(node => node.topic.key) ?? [] : rootProjects,
     x: margin, y: 66, width: 0, height: 0, rank: -1, row: 0,
   }
   nodes.set(root.topic.key, root)
@@ -333,26 +378,4 @@ export function routeLink(source: Box, target: Box, steps: number, gap: number, 
   const out = columnRight+gap*.33
   const into = to.x-gap*.33
   return [from, { x: out, y: from.y }, { x: out, y: rail }, { x: into, y: rail }, { x: into, y: to.y }, to]
-}
-
-export function moveInOutline(scene: MindScene, key: string, direction: string): string | undefined {
-  const current = scene.nodes.get(key)
-  if (!current) return
-  const shown = (id: string) => scene.foldedTasks?.get(id) ?? id
-  const parent = current.parentKey ? scene.nodes.get(shown(current.parentKey)) : undefined
-  if (direction === 'ArrowRight' || direction === 'ArrowLeft') {
-    if (direction === 'ArrowLeft') return current.rank < 0 ? (parent?.width ? parent.topic.key : undefined) : parent?.topic.key
-    if (current.rank < 0) return current.children.map(shown).find(child => scene.nodes.has(child))
-    if (current.completed) return scene.outgoing.get(key)?.[0]?.to.topic.key
-    return current.children[0] && shown(current.children[0])
-  }
-  const candidates = current.width === 0 ? current.children
-    : current.rank < 0 && scene.headings.length > 1 ? scene.headings.map(node => node.topic.key)
-    : parent?.children ?? current.children
-  const group = scene.foldedTasks ? [...new Set(candidates.map(shown))] : candidates
-  if (direction === 'Home') return group[0]
-  if (direction === 'End') return group.at(-1)
-  const ordinal = group.indexOf(key)
-  if (ordinal < 0) return direction === 'ArrowUp' ? group.at(-1) : group[0]
-  return group[ordinal + (direction === 'ArrowUp' ? -1 : 1)]
 }

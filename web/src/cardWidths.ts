@@ -18,7 +18,7 @@ export function clampCardHeight(height: number) {
 }
 
 export function defaultCardWidth(size: CardSize) {
-  return size === 'roomy' ? 206 : 176
+  return size === 'roomy' ? 236 : 204
 }
 
 export function defaultCardHeight(fontSize = 14) {
@@ -33,7 +33,7 @@ export function hasCardMarkers(task?: Pick<Task, 'markers'>) {
   return Boolean(task?.markers?.length)
 }
 
-export function cardTitleHeight(title: string, width: number, minimum: number, fontSize = 14) {
+export function cardTitleHeight(title: string, width: number, minimum: number, fontSize = 14, maxLines = 3) {
   const room = Math.max(32, width - 26) * 14 / fontSize
   // An astral glyph uses two UTF-16 units, so 15 per unit bounds every estimated glyph.
   if (title.length * 15 <= room && !lineBreak.test(title)) return minimum
@@ -63,7 +63,7 @@ export function cardTitleHeight(title: string, width: number, minimum: number, f
       }
     }
   }
-  return minimum + (lines - 1) * (fontSize + 4)
+  return minimum + (Math.min(lines, maxLines) - 1) * (fontSize + 4)
 }
 
 function titleGlyphWidth(character: string) {

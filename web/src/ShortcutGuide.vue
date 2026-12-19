@@ -21,6 +21,7 @@ const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[
     { label: '等级与表情标记', keys: ['E'] }, { label: '快速设置 / 清除重要等级', keys: ['1-4'], alternative: ['0'] },
     { label: '聚焦分支', keys: ['F'] }, { label: '多选卡片', keys: ['CmdOrCtrl', '点击'], alternative: ['Shift', '空格'] },
   ]),
+  { label: '切换依赖图', keys: ['G'] },
   { label: '切换末端任务', keys: ['L'] },
   { label: '切换小地图', keys: ['M'] },
   { label: '撤销任务操作', keys: ['CmdOrCtrl', 'Z'] },

@@ -6,8 +6,6 @@ import { draftKey, inlineTopicWidth, visibleTopics } from './outline'
 import type { FlowLink, LineStyle, MindNode, MindScene } from './outline'
 import type { MotionStyle } from './preferences'
 import type { CanvasPosition, CanvasPositions } from './canvasPositions'
-import { anchoredScroll, clampCanvasZoom, horizontalCanvasOrigin, wheelZoomDelta } from './canvasZoom'
-import { isEditingTarget } from './shortcuts'
 import { pendingLinkDash, traceLinks } from './canvasLinks'
 import type { BranchDrop } from './canvasLinks'
 import type { DragPromoteState } from './canvasDrop'
@@ -15,6 +13,7 @@ import { appendInkArrow, denseInkArea, linkInView, openInkSurface, releaseInkSur
 import type { InkInputs, InkRaster } from './canvasInk'
 import type { Ghost, PaintedLink, RunningCanvasMotion } from './canvasMotion'
 import type { createFoldViewport } from './foldViewport'
+import type { createCanvasGestures } from './canvasGestures'
 
 const motionLimit = 240
 const pulseDwell = 600
@@ -29,6 +28,8 @@ let animator: typeof import('./canvasMotion.vue') | undefined
 let loadingMotion: Promise<void> | undefined
 let dropTools: typeof import('./canvasDrop') | undefined
 let loadingDrop: Promise<void> | undefined
+let gestureFactory: typeof createCanvasGestures | undefined
+let loadingGestures: Promise<typeof createCanvasGestures | undefined> | undefined
 
 interface CameraInteractions {
   toolbars: () => (HTMLElement | undefined)[]
@@ -84,8 +85,11 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
   const inkInputs = computed<InkInputs>(() => [scene.value, origin.value, zoom.value, canvas.value])
   const tracePaths = computed(() => linkPaths(tracedLinks(trace.value.links, traceKey.value, scene.value), bounds.value))
   function originFor(target: MindScene): Point {
-    return { x: horizontalCanvasOrigin(target.width * zoom.value, cameraWidth.value, target.columns.length),
-      y: Math.max(0, 51*(1-zoom.value), Math.min(54, (cameraHeight.value - target.height*zoom.value)*.35)) }
+    const vw = cameraWidth.value
+    const room = (vw - target.width * zoom.value) / 2
+    const margin = Math.max(48, Math.min(96, vw * .12))
+    const x = vw <= 0 ? 0 : Math.max(margin, target.columns.length > 2 ? room : Math.min(room, 95))
+    return { x, y: Math.max(0, 84*(1-zoom.value), Math.min(54, (cameraHeight.value - target.height*zoom.value)*.35)) }
   }
 
   function focusedCardKey() {
@@ -121,8 +125,7 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
   let zoomRequest: { value: number; point: Point } | undefined
   let positionTimer = 0
   let pendingPosition: CanvasPosition | undefined
-  let gesture: { id: number; x: number; y: number; left: number; top: number } | undefined
-  let dragged = false
+  let gestures: ReturnType<typeof createCanvasGestures> | undefined
   let transition: RunningCanvasMotion | undefined
   let retainedInk: (InkRaster & { area: CameraFrame; highlight?: typeof trace.value; density: number }) | undefined
   let denseInk: typeof import('./canvasDenseInk') | undefined
@@ -168,13 +171,32 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
 
   function schedule() { if (!frame) frame = requestAnimationFrame(renderFrame) }
 
+  function initGestures(factory: typeof createCanvasGestures) {
+    return gestures ??= factory({
+      viewport, zoom, dragging, camera, origin, extent, scope,
+      readCamera, focusedCardKey,
+      setZoomFocus: key => { zoomFocus = key },
+      onFoldZoomTo: offset => foldViewport.value?.zoomTo(offset),
+      scrolled, schedule, navigate: controls.navigate, queueZoom,
+    })
+  }
+  function loadGestures() {
+    if (gestures) return Promise.resolve(gestures)
+    if (gestureFactory) return Promise.resolve(initGestures(gestureFactory))
+    return (loadingGestures ??= import('./canvasGestures').then(m => gestureFactory = m.createCanvasGestures, () => {
+      loadingGestures = undefined
+      return undefined
+    })).then(f => f && initGestures(f))
+  }
+
   function renderFrame(time: number) {
     const req = zoomRequest; zoomRequest = undefined
     const view = viewport.value
     if (!req || !view || req.value === zoom.value) { paint(time); return }
     const rect = view.getBoundingClientRect()
     controls.zoom()
-    void applyZoom(req.value, { x: req.point.x - rect.left, y: req.point.y - rect.top }).then(applied => paint(time, applied))
+    void loadGestures().then(g => g?.applyZoom(req.value, { x: req.point.x - rect.left, y: req.point.y - rect.top }))
+      .then(applied => paint(time, Boolean(applied)))
   }
 
   function readCamera() {
@@ -449,25 +471,11 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     }
   }
 
-  async function applyZoom(value: number, anchor?: Point) {
-    const el = viewport.value
-    if (!el || value === zoom.value) return
-    readCamera()
-    const { left, top, width, height } = camera.value, before = origin.value, ratio = value / zoom.value, key = scope.value
-    zoomFocus = focusedCardKey(); zoom.value = value
-    const offset = anchoredScroll({ x: left, y: top }, anchor ?? { x: width / 2, y: height / 2 }, before, origin.value, ratio)
-    foldViewport.value?.zoomTo(offset)
-    const room = extent.value
-    const pl = Math.max(0, Math.min(Math.round(offset.x), Math.round(room.width) - width))
-    const pt = Math.max(0, Math.min(Math.round(offset.y), Math.round(room.height) - height))
-    if (pl !== left || pt !== top) camera.value = { left: pl, top: pt, width, height }
-    await nextTick()
-    if (viewport.value !== el || scope.value !== key || zoom.value !== value) return
-    el.scrollTo(offset.x, offset.y); readCamera(); zoomFocus = undefined; scrolled()
-    return true
-  }
   const cancelQueuedZoom = () => (zoomRequest = undefined, ++zoomRevision)
-  const setZoom = (value: number) => (cancelQueuedZoom(), applyZoom(clampCanvasZoom(Math.round(value * 100) / 100)))
+  const setZoom = (value: number) => {
+    cancelQueuedZoom()
+    return loadGestures().then(g => g?.applyZoom(g.clampRoundedZoom(value)))
+  }
   async function fit() {
     const el = viewport.value
     if (!el) return
@@ -476,48 +484,25 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     zoomFocus = undefined; foldViewport.value?.reset()
     await tools.fitViewport(el, { scene, selected, editor, zoom, setZoom, reveal, readCamera, scrolled }, focusedCardKey())
   }
-  function wheel(event: WheelEvent) {
-    if (!viewport.value || isEditingTarget(event.target)) return
-    if (!event.ctrlKey && !event.metaKey) { if (event.deltaX || event.deltaY) controls.navigate(); return }
-    event.preventDefault()
-    queueZoom(wheelZoomDelta(event.deltaY, event.deltaMode, event.deltaMode === 2 ? viewport.value.clientHeight : 0), event.clientX, event.clientY)
-  }
-  function magnification(event: Event) {
-    const d = (event as CustomEvent<{ delta: number; x: number; y: number }>).detail
-    if (!d || !viewport.value) return
-    const target = document.elementFromPoint(d.x, d.y)
-    if (viewport.value.contains(target) && !isEditingTarget(target)) queueZoom(d.delta, d.x, d.y)
-  }
   function queueZoom(delta: number, x: number, y: number) {
-    if (!delta || !Number.isFinite(delta)) return
+    if (!delta || !Number.isFinite(delta) || !gestures) return
     zoomRevision++
-    const cur = zoomRequest?.value ?? zoom.value, value = clampCanvasZoom(cur * Math.exp(delta))
+    const cur = zoomRequest?.value ?? zoom.value, value = gestures.nextZoomValue(cur, delta)
     if (value !== cur) { controls.navigate(); zoomRequest = { value, point: { x, y } }; schedule() }
   }
-
-  function begin(event: PointerEvent) {
-    if (event.pointerType !== 'mouse' || event.button !== 0 ||
-        (event.target as HTMLElement).closest('button,form,[data-mind-key],.mind-resize') || !viewport.value) return
-    const { scrollLeft: left, scrollTop: top } = viewport.value
-    dragged = false
-    gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, left, top }
-    viewport.value.setPointerCapture(event.pointerId)
+  function wheel(event: WheelEvent) {
+    if (gestures) { gestures.wheel(event); return }
+    if (event.ctrlKey || event.metaKey) event.preventDefault()
+    void loadGestures().then(g => g?.wheel(event))
   }
-  function pan(event: PointerEvent) {
-    const el = viewport.value
-    if (!el || !gesture || gesture.id !== event.pointerId) return
-    const dx = event.clientX-gesture.x, dy = event.clientY-gesture.y
-    if (!dragged) {
-      if (Math.abs(dx)+Math.abs(dy) <= 5) return
-      dragged = true
-      controls.navigate()
-    }
-    dragging.value = true
-    el.scrollTo(gesture.left-dx, gesture.top-dy)
-    schedule()
+  function magnification(event: Event) {
+    if (gestures) gestures.magnification(event)
+    else void loadGestures().then(g => g?.magnification(event))
   }
-  function finish() { gesture = undefined; dragging.value = false }
-  function wasDrag() { const value = dragged; dragged = false; return value }
+  function begin(event: PointerEvent) { gestures?.begin(event) }
+  function pan(event: PointerEvent) { gestures?.pan(event) }
+  function finish() { gestures?.finish() }
+  function wasDrag() { return gestures?.wasDrag() ?? false }
 
   function holdPosition(from: string, key = from) {
     const node = scene.value.nodes.get(from)
@@ -596,6 +581,7 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     const el = viewport.value
     if (!el) return
     void prepareMotion()
+    void loadGestures()
     readCamera()
     observer = new ResizeObserver(() => {
       schedule()

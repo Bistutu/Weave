@@ -6,7 +6,7 @@ import type { MindScene } from './outline.ts'
 type Size = Pick<Box, 'width' | 'height'>
 
 export function fitDiagram(scene: Size, viewport: Size) {
-  const minimum = .9
+  const minimum = .55
   const gutter = 12
   const widthScale = Math.min(1, (viewport.width-gutter)/scene.width)
   const wholeScale = Math.min(widthScale, (viewport.height-gutter)/scene.height)

@@ -311,10 +311,10 @@ export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView 
     const destination = ctx.previousView(view)
     ctx.searchOpen.value = false
     ctx.navigate({ ...(destination ?? parseView('')), view })
-    ctx.resumed.value = view === 'mind' && Boolean(destination)
+    ctx.resumed.value = view !== 'board' && Boolean(destination)
   } else {
     if (from === 'leaves') ctx.searchOpen.value = false
-    ctx.navigate(ctx.reviewOrigin() ?? { view })
+    ctx.navigate({ ...(ctx.reviewOrigin() ?? {}), view })
   }
   ctx.checkRoute()
   ctx.closePopups()

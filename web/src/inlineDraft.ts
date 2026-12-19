@@ -101,9 +101,28 @@ export function createInlineEditor(
     return true
   }
 
+  function splitToNotes(selectionStart: number, selectionEnd = selectionStart, focus = true) {
+    const draft = edit.value
+    if (!draft) return true
+    if (busy.value || composing.value || conflict.value) return false
+    const raw = title.value
+    let head = raw.slice(0, selectionStart).trim()
+    let tail = raw.slice(selectionEnd).trim()
+    if (!tail) {
+      const newline = raw.indexOf('\n')
+      if (newline > 0) {
+        head = raw.slice(0, newline).trim()
+        tail = raw.slice(newline + 1).trim()
+      }
+    }
+    if (!head || !tail) return false
+    title.value = head
+    return write(draft, { kind: 'save', label: head, notes: tail, focus })
+  }
+
   return {
     edit, title, busy, conflict, composing,
-    begin, commit, cancel, leave,
+    begin, commit, splitToNotes, cancel, leave,
     async restore(opened: DraftSlot<InlineDraft>, saved: InlineStart) {
       slot?.release()
       slot = opened
