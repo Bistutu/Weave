@@ -5,12 +5,12 @@
   const getLang = () => (document.documentElement.dataset.lang === 'en' ? 'en' : 'zh')
 
   const STATUS_META = {
-    todo: { zh: '待开始', en: 'To Do', descZh: '尚未启动的任务，保持轻灰纸面底色，不抢视觉焦点。', descEn: 'Queued work in calm neutral gray so active work stands out.' },
-    doing: { zh: '进行中', en: 'In Progress', descZh: '当前正在推进的重点步骤，以清透海蓝标示。', descEn: 'Active work highlighted in calm slate blue.' },
-    waiting: { zh: '等待中', en: 'Waiting', descZh: '等待外部确认、回复或时机，以柔和暖琥珀提示。', descEn: 'Paused on an external reply or date, tinted in warm amber.' },
-    review: { zh: '待验收', en: 'In Review', descZh: '已完成主体工作、等待复核或测试确认，使用淡紫标识。', descEn: 'Ready for QA or final check, marked in muted violet.' },
-    blocked: { zh: '受阻', en: 'Blocked', descZh: '存在未完成的前置依赖时自动标记为受阻，前置完成后自动解除。', descEn: 'Auto-flagged whenever an upstream prerequisite is incomplete.' },
-    done: { zh: '已完成', en: 'Done', descZh: '保持清晰可读的轻绿状态，不使用删除线破坏阅读体验。', descEn: 'Soft sage green with clean typography (no strikethrough clutter).' },
+    todo: { zh: '待开始', en: 'To Do', descZh: '默认态保持纸面安静：标题旁以语义圆圈按钮呈现，悬停或选中时展开状态选单；父卡片自动汇总子孙进度。', descEn: 'Decluttered calm default: shows a quiet semantic circle beside the title and reveals the full status menu on hover or focus; parent cards roll up progress.' },
+    doing: { zh: '进行中', en: 'In Progress', descZh: '当前正在推进的重点步骤，以清透海蓝标示；被 AI Agent 租约认领时附加克制运行圆点。', descEn: 'Active work highlighted in calm slate blue, with a quiet live dot when claimed by an AI Agent lease.' },
+    waiting: { zh: '等待中', en: 'Waiting', descZh: '等待外部确认、回复或延后日期（defer_until），以柔和暖琥珀提示。', descEn: 'Paused on an external reply or defer date, tinted in warm amber.' },
+    review: { zh: '待验收', en: 'In Review', descZh: '已完成主体工作或由 Agent 通过 MCP v2 提交 Diff/测试证据，支持一键「通过解锁下游 / 打回修改」。', descEn: 'Ready for QA or HITL Agent review (with branch, commit, and diff/test summaries) — approve in one click to unblock downstream tasks.' },
+    blocked: { zh: '受阻', en: 'Blocked', descZh: '存在未完成的前置依赖（blocks）时自动标记为受阻，前置通过或完成后自动解除。', descEn: 'Auto-flagged whenever an upstream prerequisite is incomplete; clears automatically once resolved.' },
+    done: { zh: '已完成', en: 'Done', descZh: '保持清晰可读的轻绿状态与清晰选中描边，不使用删除线破坏阅读体验。', descEn: 'Soft sage green with crisp selection outline and clean typography (no strikethrough clutter).' },
   }
 
   const STATE_ORDER = ['todo', 'doing', 'waiting', 'review', 'done']
@@ -77,7 +77,7 @@
 
       const views = [
         { id: 'map', label: zh ? '任务导图' : 'Task Map', key: '1' },
-        { id: 'dep', label: zh ? '依赖图' : 'Dependencies', key: '2' },
+        { id: 'dep', label: zh ? '依赖图' : 'Dependencies', key: 'G' },
         { id: 'leaves', label: zh ? '末端任务' : 'Terminal Leaves', key: 'L' },
         { id: 'board', label: zh ? '状态看板' : 'Kanban Board', key: '4' },
       ]
@@ -94,7 +94,7 @@
         btn.setAttribute('aria-selected', String(state.view === v.id))
         btn.dataset.viewTab = v.id
         btn.append(el('span', '', v.label))
-        if (v.key === 'L') btn.append(el('kbd', 'wv-mini-kbd', 'L'))
+        if (v.key === 'L' || v.key === 'G') btn.append(el('kbd', 'wv-mini-kbd', v.key))
         btn.addEventListener('click', () => {
           state.view = v.id
           render()
@@ -119,7 +119,7 @@
       if (state.view === 'map') {
         const map = el('div', 'wv-mini-map')
         const root = el('div', 'wv-map-root')
-        root.append(el('strong', '', zh ? 'Weave v0.8 发布' : 'Weave v0.8 Release'), el('span', '', `${doneCount}/${state.tasks.length}`))
+        root.append(el('strong', '', zh ? 'Weave v1.0 发布' : 'Weave v1.0 Release'), el('span', '', `${doneCount}/${state.tasks.length}`))
 
         const branchesWrap = el('div', 'wv-map-branches')
         const branchNames = zh ? ['核心开发', '发布验收'] : ['Core Build', 'Release QA']
@@ -211,8 +211,8 @@
           : `"${selTask.en}" is auto-blocked by unfinished prerequisites (${unmet}). Complete them to unlock.`
       } else {
         tipText = zh
-          ? `点击卡片可推进状态，或在上方切换四种视图——所有视图共享同一份本地 SQLite 状态。`
-          : `Click any card to advance its status, or switch views above — all four share one live local state.`
+          ? `点击卡片推进状态或切换视图——桌面端同步提供大纲、今日焦点与本周回顾，七大视图共享一份 WAL SQLite 状态。`
+          : `Click any card to advance its status or switch views above — desktop also syncs Outline, Today Focus, and Weekly Review.`
       }
       const toggleBtn = el('button', 'wv-demo-action', selTask.status === 'done'
         ? (zh ? `重开「${selTask.zh}」` : `Reopen "${selTask.en}"`)
@@ -351,7 +351,7 @@
         stage.append(leftCard, arrow, result)
       } else {
         const focusBox = el('div', 'wv-focus-preview')
-        const crumb = el('div', 'wv-focus-crumb', zh ? '全部项目 / Weave v0.8 / ▸ 发布验收（按 F 或 Esc 退出）' : 'All Projects / Weave v0.8 / ▸ Release QA (F or Esc to exit)')
+        const crumb = el('div', 'wv-focus-crumb', zh ? '全部项目 / Weave v1.0 / ▸ 发布验收（按 F 或 Esc 退出）' : 'All Projects / Weave v1.0 / ▸ Release QA (F or Esc to exit)')
         const row = el('div', 'wv-focus-row')
         const activeBranch = el('div', 'wv-task-card')
         activeBranch.dataset.state = 'doing'
@@ -376,31 +376,31 @@
     const nodes = [
       {
         id: 'ui',
-        tagZh: '桌面窗口', tagEn: 'Desktop UI',
-        titleZh: 'Vue 3 + Canvas 2D', titleEn: 'Vue 3 + Canvas 2D',
-        detailZh: 'macOS WKWebView / Windows WebView2 / Linux WebKitGTK。启动包严格控制在 65 KiB gzip 内，5,000 任务仍保持 60 FPS。',
-        detailEn: 'Native macOS WKWebView, Windows WebView2, or Linux WebKitGTK. Startup bundle stays under 65 KiB gzipped with 60 FPS at 5,000 tasks.',
+        tagZh: '桌面外壳与画布', tagEn: 'Desktop & Hybrid LOD',
+        titleZh: 'Vue 3 + Canvas 2D LOD', titleEn: 'Vue 3 + Canvas 2D LOD',
+        detailZh: 'macOS WKWebView / Windows WebView2 / Linux WebKitGTK，支持 ⇧⌘N 全局速记与 weave:// 深链；启动包 < 65 KiB gzip，低于 55% 缩放自动切换 Canvas 2D LOD，25% 全览 5,000 任务稳守 60 FPS。',
+        detailEn: 'Native WKWebView, WebView2, or WebKitGTK with ⇧⌘N Quick Capture & weave:// deep links. Startup stays < 65 KiB gzipped, switching to Canvas 2D LOD below 55% zoom for 25% overview at 60 FPS.',
       },
       {
         id: 'core',
-        tagZh: '本地回环', tagEn: 'Loopback Only',
-        titleZh: 'Go 服务 (127.0.0.1)', titleEn: 'Go Core (127.0.0.1)',
-        detailZh: '仅监听 127.0.0.1 本机回环端口（正式 47633 / 演示 47634 / 预览 47635），每次启动生成独立会话凭证，零外网遥测。',
-        detailEn: 'Binds strictly to 127.0.0.1 (47633 prod / 47634 demo / 47635 preview) with per-launch session tokens and zero outbound telemetry.',
+        tagZh: '本地回环核心', tagEn: 'Loopback Go Core',
+        titleZh: 'Go 核心 (127.0.0.1)', titleEn: 'Go Core (127.0.0.1)',
+        detailZh: '严格绑定 127.0.0.1，内置 256 步 SSE 环形 Delta 缓冲、CJK 混合 FTS5 检索引擎与 Go 标准库 Markdown/XMind/OPML/Mermaid 双向转换；本机凭证与同步密钥独立存于 0600 文件，绝不写入数据库。',
+        detailEn: 'Binds strictly to 127.0.0.1 with a 256-step SSE ring buffer, CJK hybrid FTS5 search, and stdlib Markdown/XMind/OPML/Mermaid interop; auth & sync secrets stay in 0600 files outside the DB.',
       },
       {
         id: 'sqlite',
-        tagZh: '单文件数据库', tagEn: 'Single-File DB',
+        tagZh: 'WAL 双连接池', tagEn: 'WAL Dual-Pool DB',
         titleZh: 'SQLite workspace.db', titleEn: 'SQLite workspace.db',
-        detailZh: '所有项目、任务、依赖、原图附件、回收站与历史版本均以事务写入本地 SQLite，关闭应用前提供 5 秒优雅落盘。',
-        detailEn: 'Projects, tasks, dependencies, full-res images, Trash, and Version History live transactionally in one SQLite file.',
+        detailZh: 'Schema v12 采用读写分离 WAL 双连接池（退出自动 TRUNCATE 检查点），事务存储任务、sort_key、tasks_fts、task_runs、op_log、原图附件、回收站与历史版本。',
+        detailEn: 'Schema v12 uses separate WAL write/read pools (auto TRUNCATE checkpoint on exit), storing tasks, sort_key, tasks_fts, task_runs, op_log, full-res images, Trash, and Version History.',
       },
       {
         id: 'backup',
-        tagZh: '离线可迁移', tagEn: 'Portable Backup',
-        titleZh: '.parallel / JSON', titleEn: '.parallel / JSON',
-        detailZh: '通过 SQLite VACUUM INTO 一键导出完整 .parallel 快照（含原图），导入副本带幂等回执保护，永不覆盖现有项目。',
-        detailEn: 'SQLite VACUUM INTO exports a self-contained .parallel snapshot (including images); Copy Import uses idempotent receipts.',
+        tagZh: '同步与备份', tagEn: 'Sync & Backups',
+        titleZh: 'Op-Log 同步 / .parallel', titleEn: 'Op-Log Sync / .parallel',
+        detailZh: '通过 Base-62 分数索引 + Op-Log + 20 节点向量时钟经由本地目录/WebDAV/S3（可选 AES-256-GCM 加密）或 Git JSONL 同步（严禁裸同步 .db）；同时支持 SQLite VACUUM INTO .parallel 完整快照。',
+        detailEn: 'Syncs safely via Base-62 fractional indexing + Op-Log + 20-peer Vector Clock over LocalDir, WebDAV, S3 (optional AES-256-GCM E2EE), or Git JSONL (never raw .db), alongside VACUUM INTO .parallel backups.',
       },
     ]
 
@@ -454,19 +454,20 @@
       const c1 = el('div', 'wv-mcp-zone')
       c1.dataset.tone = 'allow'
       c1.append(
-        el('div', 'wv-mcp-zone-title', zh ? '✓ 已授权（单个项目）' : '✓ Authorized (1 Project)'),
+        el('div', 'wv-mcp-zone-title', zh ? '✓ 已授权（核心 9 个 weave_* 工具 · 支持项目白名单）' : '✓ Authorized (9 Core weave_* Tools · Project Allowlist)'),
         el('ul', 'wv-mcp-list', '')
       )
       const ul1 = c1.querySelector('ul')
       const allowed = [
-        zh ? 'parallel_list_projects（只读）' : 'parallel_list_projects (read)',
-        zh ? 'parallel_list_tasks（分页查询）' : 'parallel_list_tasks (read)',
-        zh ? 'parallel_get_task（备注与依赖）' : 'parallel_get_task (read)',
+        zh ? 'weave_list_projects / weave_search_tasks（全文与状态筛选）' : 'weave_list_projects / weave_search_tasks (full-text + filters)',
+        zh ? 'weave_ready_leaves（就绪可执行叶子队列）' : 'weave_ready_leaves (unblocked executable leaves)',
+        zh ? 'weave_get_task（备注、多链接、租约与 task_runs）' : 'weave_get_task (notes, links, active lease & task_runs)',
       ]
       if (writeEnabled) {
         allowed.push(
-          zh ? 'parallel_create_plan（幂等建树）' : 'parallel_create_plan (write)',
-          zh ? 'parallel_update_task（写入前留存历史）' : 'parallel_update_task (write + history)'
+          zh ? 'weave_claim_task / weave_heartbeat_task（CAS + TTL 租约锁）' : 'weave_claim_task / weave_heartbeat_task (CAS + TTL lease)',
+          zh ? 'weave_submit_for_review（提交 Diff/测试摘要至 HITL 待验收）' : 'weave_submit_for_review (submit diff/tests to HITL Review)',
+          zh ? 'weave_report_discovered_task / weave_batch_mutate（幂等建树与重排）' : 'weave_report_discovered_task / weave_batch_mutate (idempotent batch)'
         )
       }
       for (const item of allowed) ul1.append(el('li', '', item))
@@ -474,13 +475,13 @@
       const c2 = el('div', 'wv-mcp-zone')
       c2.dataset.tone = 'deny'
       c2.append(
-        el('div', 'wv-mcp-zone-title', zh ? '✕ 永不对 Agent 开放' : '✕ Always App-Only'),
+        el('div', 'wv-mcp-zone-title', zh ? '✕ 隔离边界（永不对 Agent 开放）' : '✕ Strictly App-Only Boundary'),
         el('ul', 'wv-mcp-list', '')
       )
       const ul2 = c2.querySelector('ul')
       const denied = zh
-        ? ['工作区内的其他未授权项目', '任务图片附件原图与缩略图', '.parallel 备份与回收站', '关闭 MCP 或退出后自动失效的临时 Token']
-        : ['All other projects in workspace', 'Task image attachments & thumbnails', '.parallel backups & persistent Trash', 'Token auto-revoked on close/quit']
+        ? ['工作区内的未授权项目', '图片工具默认关闭（仅显式开启 allowImages 后开放 media 档位）', '.parallel 备份、回收站与同步加密口令', '0600 本机授权文件绝不写入 workspace.db，可一键轮换或吊销']
+        : ['All unapproved projects in workspace', 'Media tools off by default (opt-in allowImages required)', '.parallel backups, Trash & sync encryption secrets', '0600 local auth file never enters workspace.db; 1-click rotate/revoke']
       for (const item of denied) ul2.append(el('li', '', item))
 
       cols.append(c1, c2)
@@ -497,34 +498,35 @@
     let os = (navigator.platform || navigator.userAgent || '').toLowerCase().includes('mac') ? 'mac' : 'win'
     const groups = [
       {
-        zh: '创建与层级', en: 'Creation & Hierarchy',
+        zh: '创建、速记与层级', en: 'Creation, Capture & Hierarchy',
         rows: [
+          { zh: '全局速记浮窗（Quick Capture）', en: 'Quick Capture floating dialog', mac: ['⇧', '⌘', 'N'], win: ['Ctrl', 'Shift', 'N'] },
           { zh: '快速新建任务（支持批量粘贴最多 200 项）', en: 'Quick create task (batch paste up to 200 items)', mac: ['⌘', 'N'], win: ['Ctrl', 'N'] },
           { zh: '在下方 / 上方添加同级任务', en: 'Add sibling below / above', mac: ['Enter', '/', '⇧', 'Enter'], win: ['Enter', '/', 'Shift', 'Enter'] },
           { zh: '添加子任务 / 提升一级', en: 'Add child / Outdent one level', mac: ['Tab', '/', '⇧', 'Tab'], win: ['Tab', '/', 'Shift', 'Tab'] },
-          { zh: '调整同级顺序或升降层级', en: 'Reorder siblings or adjust depth', mac: ['⌥', '↑ ↓ ← →'], win: ['Alt', '↑ ↓ ← →'] },
+          { zh: '调整同级顺序或升降层级 / 克隆分支', en: 'Reorder siblings or depth / Clone branch', mac: ['⌥', '↑ ↓ ← →', '·', '⌘', 'D'], win: ['Alt', '↑ ↓ ← →', '·', 'Ctrl', 'D'] },
         ],
       },
       {
         zh: '画布与多视图', en: 'Canvas & Synced Views',
         rows: [
           { zh: '展开或折叠当前分支', en: 'Fold or unfold branch', mac: ['Space'], win: ['Space'] },
-          { zh: '聚焦当前分支 / 切换末端任务 / 切换小地图', en: 'Focus branch / Terminal leaves / Minimap', mac: ['F', '·', 'L', '·', 'M'], win: ['F', '·', 'L', '·', 'M'] },
+          { zh: '聚焦分支 / 依赖图 / 末端任务 / 小地图', en: 'Focus branch / Dependency Graph / Leaves / Minimap', mac: ['F', '·', 'G', '·', 'L', '·', 'M'], win: ['F', '·', 'G', '·', 'L', '·', 'M'] },
           { zh: '展开或收起右侧任务详情', en: 'Toggle right-hand Task Inspector', mac: ['I'], win: ['I'] },
-          { zh: '缩放画布 / 适应画布 / 重置 100%', en: 'Zoom / Fit canvas / Reset 100%', mac: ['⌘', '+/-', '·', '⌘', '0', '·', '⌘', '1'], win: ['Ctrl', '+/-', '·', 'Ctrl', '0', '·', 'Ctrl', '1'] },
-          { zh: '多选卡片', en: 'Multi-select cards', mac: ['⌘', 'Click', '/', '⇧', 'Space'], win: ['Ctrl', 'Click', '/', 'Shift', 'Space'] },
+          { zh: '缩放画布（<55% 切 LOD 至 25%）/ 适应 / 100%', en: 'Zoom (<55% Canvas LOD to 25%) / Fit / 100%', mac: ['⌘', '+/-', '·', '⌘', '0', '·', '⌘', '1'], win: ['Ctrl', '+/-', '·', 'Ctrl', '0', '·', 'Ctrl', '1'] },
+          { zh: '多选卡片（或在空白画布拖拽框选）', en: 'Multi-select cards (or drag marquee)', mac: ['⌘', 'Click', '/', '⇧', 'Space'], win: ['Ctrl', 'Click', '/', 'Shift', 'Space'] },
         ],
       },
       {
-        zh: '编辑、标记与全局', en: 'Editing, Marks & Global',
+        zh: '编辑、命令面板与检索', en: 'Editing, Palette & Search',
         rows: [
-          { zh: '画布就地编辑标题', en: 'Edit card title inline', mac: ['F2', '/', '⌘', 'Enter'], win: ['F2', '/', 'Ctrl', 'Enter'] },
-          { zh: '标记完成或重开（导图与看板均支持）', en: 'Toggle done or reopen (Map & Board)', mac: ['D'], win: ['D'] },
+          { zh: '画布就地编辑（Shift+Enter 拆入备注）', en: 'Edit inline (Shift+Enter splits trailing text to notes)', mac: ['F2', '/', '⌘', 'Enter'], win: ['F2', '/', 'Ctrl', 'Enter'] },
+          { zh: '标记完成或重开（导图、大纲与看板）', en: 'Toggle done or reopen (Map, Outline & Board)', mac: ['D'], win: ['D'] },
           { zh: '删除当前选中或聚焦卡片（带确认与回收站）', en: 'Delete selected/focused card (with confirm & Trash)', mac: ['Delete', '/', '⌫'], win: ['Delete', '/', 'Backspace'] },
           { zh: '重要等级（1–4，0 清除）/ 表情标记', en: 'Priority (1–4, 0 clear) / Emoji mark', mac: ['1–4', '·', '0', '/', 'E'], win: ['1–4', '·', '0', '/', 'E'] },
           { zh: '复制 Markdown / 粘贴清单为子任务', en: 'Copy as Markdown / Paste list as subtasks', mac: ['⌘', 'C', '/', '⌘', 'V'], win: ['Ctrl', 'C', '/', 'Ctrl', 'V'] },
-          { zh: '统一撤销 / 重做（含删除与图片）', en: 'Unified Undo / Redo (edits, deletes & images)', mac: ['⌘', 'Z', '/', '⇧', '⌘', 'Z'], win: ['Ctrl', 'Z', '/', 'Ctrl', 'Y'] },
-          { zh: '全局搜索 / 打开设置 / 快捷键面板', en: 'Search / Open Settings / Shortcut guide', mac: ['⌘', 'K', '·', '⌘', ',', '·', '?'], win: ['Ctrl', 'K', '·', 'Ctrl', ',', '·', '?'] },
+          { zh: '统一撤销 / 重做（跨视图、删除与图片）', en: 'Unified Undo / Redo (cross-view, deletes & images)', mac: ['⌘', 'Z', '/', '⇧', '⌘', 'Z'], win: ['Ctrl', 'Z', '/', 'Ctrl', 'Y'] },
+          { zh: '命令面板 / FTS5 全文搜备注 / 设置 / 快捷键', en: 'Command Palette / FTS5 Note Search / Settings / Help', mac: ['⌘', 'K', '·', '⌘', 'F', '·', '⌘', ',', '·', '?'], win: ['Ctrl', 'K', '·', 'Ctrl', 'F', '·', 'Ctrl', ',', '·', '?'] },
         ],
       },
     ]

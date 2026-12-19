@@ -1,26 +1,62 @@
-# 让 Agent 使用 Weave
+# 让 Agent 使用 Weave（MCP v2 技术参考）
 
-1. 在「设置 → Agent」选择一个项目。默认只读。需要在该项目里新建或修改任务时，打开「允许创建和修改」，再启用 MCP。
-2. 展开「查看配置」，把包含本次凭证的配置添加到本机客户端。Codex 使用 TOML，支持 `mcpServers` 的客户端可以使用 JSON。 [Codex MCP 配置指南](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-configtoml)
-3. 点击「复制接入提示词」，连同自己的需求交给 Agent。提示词仅包含连接名和使用说明。
+Weave 内置可选的 **本机 stdio MCP v2 服务**，面向 Claude Code、Codex、Cursor、Claude Desktop 等本机 AI 客户端，支持 **持久化本机授权**、**跨平台自动端口发现**、**原子租约认领** 与 **HITL（Human-in-the-Loop）人工审批流**。
 
-授权期间保持 Weave 打开。关闭 MCP、删除所选项目或退出 Weave 时，当前凭证会失效。修改授权时先关闭，再选择范围和权限，最后复制新的配置。要试用连接，可以先授权范例「周末去看海」。
+## 1. 快速接入与权限边界
 
-Weave 通过本机 stdio MCP 连接，凭证放在客户端配置的环境变量中。服务端检查每次调用的项目和读写权限。项目内的任务标题、负责人、备注和来源链接可供查询。图片、备份、回收站、历史版本和其他项目属于 App 接口。Agent 对文件、终端和桌面的直接访问由客户端自己的权限设置决定。 [MCP 授权规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+1. 打开 **设置 → Agent**，勾选一个或多个允许访问的项目（支持多项目白名单）。默认只读；如需 Agent 认领、修改或建树，再开启 **允许创建和修改**；如需 Agent 读取或附加任务截图，再显式开启 **允许访问图片（`allowImages`）**。
+2. 按需勾选 **记住本机授权（持久化）**：开启后授权凭证将写入独立 `0600` 权限文件（`<dataDir>/runtime/agent-grant.json`，所在目录 `0700`），**绝不写入 `workspace.db` 或 `.parallel` 备份**，跨应用重启自动保持连接；随时可一键 **轮换令牌** 或 **急停吊销**。未勾选持久化时，授权仍为单次会话临时凭证，退出 Weave 即失效。
+3. 在 **查看配置** 中一键复制适配 Claude Code / Claude Desktop / Cursor 的 `mcpServers` JSON 或适配 Codex 的 TOML，也可点击 **复制接入提示词** 连同任务背景交给 Agent。
 
-连接成功后，客户端会列出以下工具。也可以加载 [Weave 计划 Skill](../.agents/skills/parallel-planning/SKILL.md)，让 Agent 知道如何从描述整理成任务树。
+### 跨平台自动端口发现（`runtime.json`）
 
-| 工具 | 用途 |
-| --- | --- |
-| `parallel_list_projects` | 查已授权项目和 ID |
-| `parallel_list_tasks` | 分页查任务、父节点、前置和版本 |
-| `parallel_get_task` | 查一项任务的备注、来源和其他详情 |
-| `parallel_create_plan` | 在已授权项目中一次创建计划分支及前置关系 |
-| `parallel_update_task` | 按版本修改指定字段或完成任务 |
+macOS 正式版使用固定回环端口 `47633`（Demo `47634` / Preview `47635`），而 Windows / Linux 桌面壳会分配动态空闲端口。Weave 启动时会在私有运行时目录写入 `0600` 权限的 `runtime.json`（含 `pid`、`port`、`protocolVersion`、`startedAt`）。
 
-授权「发布」项目的写入权限后，可以说「做一个 0.8 验收计划，Mac 安装和截图复评并行，汇总依赖这两项」。保存后会出现在打开的 App 里，可以继续改标题、挪分支或点完成。
+当客户端以 `parallel-core agent` 启动且**未硬编码 `-port` / `-url`** 时，MCP 适配器会自动读取 `runtime.json` 寻址当前活着的本地 Weave 实例，并在连接重置时自动刷新端口，三端重启零配置重连。
 
-周末出游前可以同时确认路线和住宿，两项就绪后再核对行李。提交时为 `requestId` 生成一个 UUID。
+- 仅允许连接本机回环地址（`127.0.0.1` / `localhost` / `::1`）。
+- 令牌优先从环境变量 `WEAVE_AGENT_TOKEN` 读取；若已开启持久化授权且未传环境变量，也可自动从同目录 `0600` `agent-grant.json` 读取。
+- 常用命令行参数：`-port <n>`、`-url <loopback>`、`-runtime-dir <dir>`、`-demo`、`-preview`、`-read-only`、`-allow-images`。
+
+## 2. MCP v2 工具清单（分层注册，控制 Token 开销）
+
+Weave 启动后会先探测服务端能力（`/api/agent/v1/capabilities`），自动按授权裁剪工具列表。也可加载内置 [Weave 计划 Skill](../.agents/skills/parallel-planning/SKILL.md)。
+
+### 核心档位（`core` · 9 个高密度正交工具）
+
+| 工具 | 权限 | 用途 |
+| --- | --- | --- |
+| `weave_list_projects` | 只读 | 列出所有已授权项目及其稳定 ID |
+| `weave_search_tasks` | 只读 | 跨授权项目全文检索（覆盖 `title`/`notes`/`owner`/`tags`/`links`/`#id`，支持按状态、优先级、标签、`blocked`/`ready`/`leaf` 过滤） |
+| `weave_ready_leaves` | 只读 | 返回无未完成前置、未延后、未被租约占用的可执行末端任务（优先返回 `doing` 父节点下的叶子） |
+| `weave_get_task` | 只读 | 读取单条任务详情，含 Markdown 备注、多链接、标签、日期、依赖边、当前租约、最近 `task_runs` 与 `version` |
+| `weave_claim_task` | 写入 | 基于 `version` CAS 与 TTL 租约原子认领任务（防多 Agent 撞车），自动转为 `doing` 并在超时后释放过期租约 |
+| `weave_heartbeat_task` | 写入 | 续期活跃任务租约，并可增量更新分支名、Commit SHA、Diff 或测试摘要 |
+| `weave_submit_for_review` | 写入 | 挂载分支、Commit SHA、Diff/测试摘要与产物链接，释放租约、写入历史版本并将任务推入 `review` 待验收 |
+| `weave_report_discovered_task` | 写入 | 汇报执行过程中发现的新任务，自动挂载 `discovered_from` 溯源边，并可选添加 `blocks` 阻塞源任务 |
+| `weave_batch_mutate` | 写入 | 单事务幂等批量操作（UUID `requestId`）：创建子树、批量更新状态、同级 `beforeId`/`afterId` 重排或安全移入回收站 |
+
+### 可选媒体档位（`media` · 仅当授权启用 `allowImages` 时注册）
+
+| 工具 | 权限 | 用途 |
+| --- | --- | --- |
+| `weave_get_task_images` | 只读 + 读图 | 列出并获取任务附件的 base64 缩略图或原图 |
+| `weave_attach_image` | 写入 + 读图 | 为任务附加 base64 编码的 PNG / JPEG / WebP / GIF（单张最大 10 MB） |
+
+### 旧版兼容别名（`legacy` · 保留向下兼容）
+
+`parallel_list_projects`、`parallel_list_tasks`、`parallel_get_task`、`parallel_create_plan`、`parallel_update_task` 仍作为兼容别名保留。
+
+## 3. HITL 人工审批流与实时同步
+
+1. **认领与执行**：Agent 调用 `weave_ready_leaves` 获取就绪叶子，用 `weave_claim_task` 原子加锁并在执行期间按需调用 `weave_heartbeat_task`；画布卡片会以克制的运行态圆点提示活跃 Agent。
+2. **提交验收**：完成后调用 `weave_submit_for_review`，提交分支、Commit、Diff 与测试摘要，任务进入 `review` 状态并生成 `task_runs` 记录。
+3. **一键审批**：人类在 Weave 任务详情面板审阅改动摘要与证据后：
+   - 点击 **通过验收**：将任务标记为 `done`，并**自动解除所有下游 `blocked` 任务**；
+   - 点击 **打回修改**：附带批注退回 `doing`，供 Agent 下一轮继续修正。
+4. **256 步 SSE 增量流与版本回滚**：后端通过 256 步环形 Delta 缓冲实时同步 Agent 连续写入，前端平滑增量更新而无需整库重载。每次写入前均自动记录快照至 **任务详情 → 历史**，随时可一键恢复或选择 **仅恢复内容**。
+
+### 幂等批量建树示例（`weave_batch_mutate` / `parallel_create_plan`）
 
 ```json
 {
@@ -34,14 +70,9 @@ Weave 通过本机 stdio MCP 连接，凭证放在客户端配置的环境变量
 }
 ```
 
-省略 `projectId` 时自动使用已授权项目。需要在已有主题下新建时，传入同一项目中的 `parentId`。
-
-同一提交编号和内容可以安全重试，整批写入在一个事务中完成。修改已有任务时使用最新 `version`。用空字符串清除文本字段，用空列表清除当前授权范围内的前置关系。写入返回任务 ID 和版本，详细内容可按 ID 查询。
-
-在任务详情点「历史」查看 Agent 修改前的版本，并按需恢复。恢复会保留被替换的版本。原位置或前置关系失效时，可以选择「仅恢复内容」，取回标题、状态、负责人、备注和来源链接，保留当前任务的位置和前置关系。你在 App 里删除的任务分支会保存在「设置 → 回收站」，重启后仍可恢复。原位置失效时，可以选择恢复到收集箱。
+同一 `requestId` 和内容可以安全重试，整批写入在单个 SQLite 事务中原子完成。
 
 ## 参考
 
-- Taskwarrior 通过结构化数据和命令提供可扩展的任务工作流。 [官方扩展指南](https://taskwarrior.org/docs/3rd-party/)
-- Vikunja 的开源适配器展示了项目与任务的 MCP 工具，以及 Skill 怎样配合结构化命令。 [Vikunja MCP](https://github.com/eargollo/vikunja-mcp) [Vikunja CLI Skill](https://github.com/dzemskov/vikunja-cli)
-- 工具发现使用 MCP 的工具列表和输入结构。Skill 使用 Agent Skills 维护的目录规范。 [MCP 工具规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) [Agent Skills 规范](https://agentskills.io/specification)
+- [MCP 工具规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) · [MCP 授权规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+- [Codex MCP 配置指南](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-configtoml) · [Agent Skills 规范](https://agentskills.io/specification)

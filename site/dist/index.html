@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#324e78">
   <title>Weave · 把手头的事连成一张图</title>
-  <meta name="description" content="用 Weave 整理日常待办、旅行、搬家和工作项目。在同一张导图里理清步骤、进度与资料。">
+  <meta name="description" content="用 Weave 把日常待办、项目规划与 AI Agent 协作连成一张图。七大同步视图、本地 WAL SQLite、无服务器加密同步与 MCP v2 审批台。">
   <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <script>
     (() => {
@@ -60,7 +60,7 @@
       <div class="measure hero-inner">
         <div class="hero-copy">
           <h1 id="hero-title"><span class="hero-lead" data-i18n="hero.titleLead">把手头的事</span><span class="hero-accent" data-i18n="hero.titleAccent">连成一张图</span></h1>
-          <p data-i18n="hero.subtitle">用分支安排旅行、搬家、学习或工作项目。每件事的进度、备注和图片，都留在对应的卡片里。</p>
+          <p data-i18n="hero.subtitle">用清晰分支规划旅行、学习与软件项目，在七大同步视图里推进进度、Markdown 备注与 AI Agent 审批。</p>
           <div class="hero-actions">
             <a class="primary" href="#download" data-i18n="hero.download">下载桌面版</a>
             <a class="secondary" href="./docs.html" data-i18n="hero.docs">在线文档</a>
@@ -147,7 +147,7 @@
       <div id="feature-map" class="feature" role="tabpanel" aria-labelledby="feature-map-tab">
         <div class="feature-words">
           <h3 data-i18n="product.mapTitle">关系和细节放在一起</h3>
-          <p data-i18n="product.mapDesc">拖到卡片中央建立子主题，拖到边缘插到同一级。在画布旁展开备注与原图。</p>
+          <p data-i18n="product.mapDesc">Flextree 紧凑布局与父节点进度聚合，支持 Markdown 清单、多链接、日期与标签，低于 55% 缩放自动切换 Canvas 2D LOD。</p>
         </div>
         <a class="feature-image" href="assets/details.png" target="_blank" rel="noopener" aria-label="查看任务画布原图" data-i18n-attr="aria-label:product.mapLinkAria">
           <img src="assets/details.png" width="1536" height="942" alt="Weave 的任务画布与右侧详情" loading="lazy" data-i18n-attr="alt:product.mapAlt">
@@ -156,7 +156,7 @@
       <div id="feature-status" class="feature" role="tabpanel" aria-labelledby="feature-status-tab" hidden>
         <div class="feature-words">
           <h3 data-i18n="product.statusTitle">看见每个任务的进度</h3>
-          <p data-i18n="product.statusDesc">在依赖图里看哪一步要先做，在看板里跟进每件事的状态。</p>
+          <p data-i18n="product.statusDesc">Sugiyama 依赖图自动分层防交叉，看板支持隐藏空列与同列拖拽排序，联动大纲、今日焦点与本周回顾。</p>
         </div>
         <a class="feature-image" href="assets/status.png" target="_blank" rel="noopener" aria-label="查看任务进度原图" data-i18n-attr="aria-label:product.statusLinkAria">
           <img src="assets/status.png" width="1536" height="942" alt="Weave 按状态排列任务的看板" loading="lazy" data-i18n-attr="alt:product.statusAlt">
@@ -165,7 +165,7 @@
       <div id="feature-review" class="feature" role="tabpanel" aria-labelledby="feature-review-tab" hidden>
         <div class="feature-words">
           <h3 data-i18n="product.reviewTitle">把图片留在任务里</h3>
-          <p data-i18n="product.reviewDesc">路线图、收据和验收截图都可以随任务保存。用左右键翻阅，也可以下载当前原图。</p>
+          <p data-i18n="product.reviewDesc">原图随任务保存在本地 SQLite，并支持 Markdown、XMind、OPML、Mermaid 双向导入导出与高清 SVG/PNG/HTML 路线图导出。</p>
         </div>
         <a class="feature-image" href="assets/image-review-desktop.png" target="_blank" rel="noopener" aria-label="查看桌面图片预览原图" data-i18n-attr="aria-label:product.reviewLinkAria">
           <picture>
@@ -177,14 +177,14 @@
       <div id="feature-settings" class="feature" role="tabpanel" aria-labelledby="feature-settings-tab" hidden>
         <div class="feature-words">
           <h3 data-i18n="product.settingsTitle">让画布适合你的习惯</h3>
-          <p data-i18n="product.settingsDesc">固定侧栏，调整卡片与动效。从设置里保存工作区备份，保留任务和原图。</p>
+          <p data-i18n="product.settingsDesc">自由切换主题、布局与动效；通过本地目录、WebDAV、S3（可选 AES-256-GCM 加密）或 Git JSONL 安全多端同步。</p>
         </div>
         <a class="feature-image" href="assets/settings.png" target="_blank" rel="noopener" aria-label="查看独立设置原图" data-i18n-attr="aria-label:product.settingsLinkAria">
           <img src="assets/settings.png" width="1408" height="968" alt="Weave 的双栏设置窗口" loading="lazy" data-i18n-attr="alt:product.settingsAlt">
         </a>
       </div>
       <p class="product-more">
-        <a href="./docs.html#agent" data-i18n="product.agentLink">支持可选本机 MCP 接入 AI Agent，查看使用指南 →</a>
+        <a href="./docs.html#agent" data-i18n="product.agentLink">内置本机 MCP v2 与 HITL 审批驾驶舱，查看 AI Agent 接入指南 →</a>
       </p>
     </section>
 
@@ -192,12 +192,12 @@
       <div class="measure">
         <div class="section-intro">
           <span class="section-eyebrow" data-i18n="views.eyebrow">实时交互演示</span>
-          <h2 id="views-title" data-i18n="views.title">同一份本地数据，四种同步视角</h2>
-          <p data-i18n="views.subtitle">在下方直接点击卡片推进状态，再切换任务导图、依赖图、末端任务与状态看板——感受前置依赖自动解除受阻的顺滑联动。</p>
+          <h2 id="views-title" data-i18n="views.title">同一份本地数据，七大同步视角</h2>
+          <p data-i18n="views.subtitle">点击下方卡片推进状态，切换任务导图、Sugiyama 依赖图、末端任务与看板（桌面端同步提供大纲、今日焦点与本周回顾）——感受前置依赖自动解锁的顺滑联动。</p>
         </div>
         <div data-weave-demo="views-sync" data-initial-view="map"></div>
         <p class="section-foot-link">
-          <a href="./docs.html#views" data-i18n="views.guideLink">阅读四视图与画布完整指南 →</a>
+          <a href="./docs.html#views" data-i18n="views.guideLink">阅读七大视图与多布局完整指南 →</a>
         </p>
       </div>
     </section>
@@ -209,24 +209,24 @@
       </div>
       <div class="pillar-grid">
         <article class="pillar">
-          <span class="pillar-tag" data-i18n="pillars.p1Tag">LOCAL-FIRST</span>
-          <h3 data-i18n="pillars.p1Title">本地 SQLite · 零遥测</h3>
-          <p data-i18n="pillars.p1Desc">无需账号，内嵌 Go 服务严格绑定 127.0.0.1；支持 .parallel 完整备份、持久化回收站与逐次修改历史。</p>
+          <span class="pillar-tag" data-i18n="pillars.p1Tag">LOCAL-FIRST &amp; SYNC</span>
+          <h3 data-i18n="pillars.p1Title">本地 SQLite · 无服务器安全同步</h3>
+          <p data-i18n="pillars.p1Desc">WAL 双连接池严格绑定 127.0.0.1；支持 Op-Log + 向量时钟多端加密同步（本地目录/WebDAV/S3/Git JSONL）与 .parallel 完整备份。</p>
         </article>
         <article class="pillar">
-          <span class="pillar-tag" data-i18n="pillars.p2Tag">KEYBOARD &amp; 60 FPS</span>
-          <h3 data-i18n="pillars.p2Title">键盘优先 · 5,000 任务不卡顿</h3>
-          <p data-i18n="pillars.p2Desc">纯键盘完成建树、升降级、就地编辑与 200 项批量粘贴；统一撤销覆盖编辑、删除与图片附件。</p>
+          <span class="pillar-tag" data-i18n="pillars.p2Tag">KEYBOARD &amp; 60 FPS LOD</span>
+          <h3 data-i18n="pillars.p2Title">⌘K 命令面板 · 25% 全览 60 FPS</h3>
+          <p data-i18n="pillars.p2Desc">⌘K 全局命令、⌘F CJK 混合 FTS5 全文搜索备注、⇧⌘N 全局速记与 weave:// 深链；混合 Canvas 2D LOD 让 5,000 任务始终顺滑。</p>
         </article>
         <article class="pillar">
-          <span class="pillar-tag" data-i18n="pillars.p3Tag">CALM CRAFT</span>
-          <h3 data-i18n="pillars.p3Title">纸面留白 · 双主题三档动效</h3>
-          <p data-i18n="pillars.p3Desc">浅色/深色/跟随系统与简体中文/English 免重载切换；提供细腻、简洁、减少动效三档克制动效。</p>
+          <span class="pillar-tag" data-i18n="pillars.p3Tag">CALM CRAFT &amp; OPEN FORMATS</span>
+          <h3 data-i18n="pillars.p3Title">克制纸面 · 开放格式自由流转</h3>
+          <p data-i18n="pillars.p3Desc">Flextree 紧凑/双向/组织图多布局、双主题与 Markdown 清单；原生支持 Markdown、XMind、OPML、Mermaid 及 SVG/PNG/HTML 导出。</p>
         </article>
         <article class="pillar">
-          <span class="pillar-tag" data-i18n="pillars.p4Tag">OPT-IN MCP</span>
-          <h3 data-i18n="pillars.p4Title">可选本机 AI Agent 协作</h3>
-          <p data-i18n="pillars.p4Desc">按单项目授权 stdio MCP，默认只读、按需开启写入；每次 Agent 写入自动留存历史版本随时回滚。</p>
+          <span class="pillar-tag" data-i18n="pillars.p4Tag">MCP v2 &amp; HITL COCKPIT</span>
+          <h3 data-i18n="pillars.p4Title">本机 AI Agent 审批驾驶舱</h3>
+          <p data-i18n="pillars.p4Desc">0600 持久化本机授权（禁入 DB）与 runtime.json 自动端口发现；9 个核心 weave_* 工具配合 TTL 租约、一键验收解锁下游与 256 步 SSE。</p>
         </article>
       </div>
     </section>
@@ -243,27 +243,27 @@
         <div class="docs-card-grid">
           <a class="docs-entry" href="./docs.html#guide">
             <strong data-i18n="docsStrip.c1Title">快速开始</strong>
-            <span data-i18n="docsStrip.c1Desc">全平台安装、数据目录、端口说明与外观偏好。</span>
+            <span data-i18n="docsStrip.c1Desc">全平台安装、数据目录、全局速记与 weave:// 深链。</span>
           </a>
           <a class="docs-entry" href="./docs.html#views">
-            <strong data-i18n="docsStrip.c2Title">四视图与六种状态</strong>
-            <span data-i18n="docsStrip.c2Desc">任务导图、依赖图、末端任务与状态看板的联动逻辑。</span>
+            <strong data-i18n="docsStrip.c2Title">七大视图与多布局</strong>
+            <span data-i18n="docsStrip.c2Desc">导图、Sugiyama 依赖图、末端、看板、大纲、今日焦点与周回顾。</span>
           </a>
           <a class="docs-entry" href="./docs.html#canvas">
-            <strong data-i18n="docsStrip.c3Title">画布交互与拖拽</strong>
-            <span data-i18n="docsStrip.c3Desc">中心建子级、边缘排同级、分支聚焦与卡片调宽。</span>
+            <strong data-i18n="docsStrip.c3Title">画布、命令面板与检索</strong>
+            <span data-i18n="docsStrip.c3Desc">混合 LOD 全览、⌘K 命令面板、⌘F CJK FTS5 搜备注与框选克隆。</span>
           </a>
           <a class="docs-entry" href="./docs.html#shortcuts">
             <strong data-i18n="docsStrip.c4Title">快捷键速查表</strong>
             <span data-i18n="docsStrip.c4Desc">支持 macOS 与 Windows/Linux 一键切换按键提示。</span>
           </a>
           <a class="docs-entry" href="./docs.html#backup">
-            <strong data-i18n="docsStrip.c5Title">本地数据与备份</strong>
-            <span data-i18n="docsStrip.c5Desc">.parallel 完整快照、JSON 导出、回收站与版本历史。</span>
+            <strong data-i18n="docsStrip.c5Title">无服务器同步与开放格式</strong>
+            <span data-i18n="docsStrip.c5Desc">Op-Log 加密同步、Git JSONL、XMind/Markdown 互通与 .parallel 快照。</span>
           </a>
           <a class="docs-entry" href="./docs.html#agent">
-            <strong data-i18n="docsStrip.c6Title">接入 AI Agent（MCP）</strong>
-            <span data-i18n="docsStrip.c6Desc">三步连接 Codex / Claude / Cursor，默认只读安全边界。</span>
+            <strong data-i18n="docsStrip.c6Title">接入 AI Agent（MCP v2）</strong>
+            <span data-i18n="docsStrip.c6Desc">0600 持久化授权、9 个 weave_* 工具、HITL 审批与 256 步 SSE。</span>
           </a>
         </div>
       </div>
