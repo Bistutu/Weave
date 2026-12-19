@@ -174,8 +174,10 @@ jobs:
         env:
           CGO_ENABLED: '1'
         run: |
-          go vet -tags sqlite_fts5 ./...
           npx vue-tsc --noEmit
+          node tools/build-frontend.mjs
+          node tools/build-frontend.mjs --check-startup
+          go vet -tags sqlite_fts5 ./...
           npm run test:coverage
           node tools/check-site.mjs --require-pages-files
           python3 -B tests/package-notices.test.py
