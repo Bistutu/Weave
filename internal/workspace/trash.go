@@ -121,7 +121,7 @@ func relocateTrashToInbox(ctx context.Context, tx *sql.Tx, id int64, change *Cha
 	if created {
 		change.Projects = []Project{project}
 	}
-	position, _, siblings, err := reservePositions(ctx, tx, project.ID, 0, Placement{}, 1)
+	position, _, sortKeys, siblings, err := reservePlacement(ctx, tx, project.ID, 0, Placement{}, 1)
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func relocateTrashToInbox(ctx context.Context, tx *sql.Tx, id int64, change *Cha
 		AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.id = e.prerequisite_id)`, id); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE task_deletions SET parent_id = NULL, position = ?, before_id = 0, after_id = 0
-		WHERE id = ?`, position, id)
+	_, err = tx.ExecContext(ctx, `UPDATE task_deletions SET parent_id = NULL, position = ?, sort_key = ?, before_id = 0, after_id = 0
+		WHERE id = ?`, position, sortKeys[0], id)
 	return err
 }

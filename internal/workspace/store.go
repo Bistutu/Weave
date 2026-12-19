@@ -46,11 +46,12 @@ CREATE INDEX tasks_by_parent ON tasks(parent_id);
 PRAGMA user_version = 2;
 `
 
-const taskColumns = "id, project_id, title, status, priority, markers, owner, version, COALESCE(parent_id, 0), position, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, tags"
-const legacyV10TaskColumns = "id, project_id, title, status, priority, markers, owner, version, COALESCE(parent_id, 0), position, '', '', '', '', '', '', '[]'"
-const legacyMarksTaskColumns = "id, project_id, title, status, '', '', owner, version, COALESCE(parent_id, 0), position, '', '', '', '', '', '', '[]'"
+const taskColumns = "id, project_id, title, status, priority, markers, owner, version, COALESCE(parent_id, 0), position, sort_key, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, tags"
+const legacyV11TaskColumns = "id, project_id, title, status, priority, markers, owner, version, COALESCE(parent_id, 0), position, '', created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, tags"
+const legacyV10TaskColumns = "id, project_id, title, status, priority, markers, owner, version, COALESCE(parent_id, 0), position, '', '', '', '', '', '', '', '[]'"
+const legacyMarksTaskColumns = "id, project_id, title, status, '', '', owner, version, COALESCE(parent_id, 0), position, '', '', '', '', '', '', '', '[]'"
 const taskSummaryColumns = taskColumns + ", SUBSTR(notes, 1, 200), (link != '' OR (links != '' AND links != '[]'))"
-const currentSchemaVersion = 11
+const currentSchemaVersion = 12
 
 const taskRunsSchema = `
 CREATE TABLE IF NOT EXISTS task_runs (
@@ -333,7 +334,7 @@ func (s *Store) migrate(ctx context.Context, example bool) error {
 		return err
 	}
 	var orderedBackup, markedBackup bool
-	if version == backupSchemaVersion || version == backupSchemaV6 || version == backupSchemaV5 || version == backupSchemaBeforeMarks {
+	if version == backupSchemaVersion || version == backupSchemaV7 || version == backupSchemaV6 || version == backupSchemaV5 || version == backupSchemaBeforeMarks {
 		var applicationID int
 		if err := tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationID); err != nil {
 			return err
@@ -410,6 +411,11 @@ func (s *Store) migrate(ctx context.Context, example bool) error {
 		if err := migrateToV11(ctx, tx); err != nil {
 			return err
 		}
+		fallthrough
+	case 11:
+		if err := migrateToV12(ctx, tx); err != nil {
+			return err
+		}
 	case currentSchemaVersion:
 	default:
 		return fmt.Errorf("database format %d is newer than this version", version)
@@ -437,6 +443,7 @@ type snapshotLegacy struct {
 	marks        bool
 	v10          bool
 	v11          bool
+	v12          bool
 }
 
 func (s *Store) Snapshot(ctx context.Context, detail bool) (Snapshot, error) {
@@ -483,6 +490,8 @@ func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int6
 		baseCols = legacyMarksTaskColumns
 	case legacy.v10:
 		baseCols = legacyV10TaskColumns
+	case legacy.v12:
+		baseCols = legacyV11TaskColumns
 	}
 	var columns string
 	if detail {
@@ -613,7 +622,7 @@ func scanTask(row scanner, t *Task, detail bool) error {
 	if detail {
 		var rawLinks string
 		if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Status, &t.Priority, &rawMarkers, &t.Owner,
-			&t.Version, &t.ParentID, &t.Position, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
+			&t.Version, &t.ParentID, &t.Position, &t.SortKey, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
 			&t.DueAt, &t.DeferUntil, &t.RecurrenceRule, &rawTags, &t.Notes, &t.Link, &rawLinks); err != nil {
 			return err
 		}
@@ -627,7 +636,7 @@ func scanTask(row scanner, t *Task, detail bool) error {
 	var rawNotes string
 	var hasLink bool
 	if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Status, &t.Priority, &rawMarkers, &t.Owner,
-		&t.Version, &t.ParentID, &t.Position, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
+		&t.Version, &t.ParentID, &t.Position, &t.SortKey, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
 		&t.DueAt, &t.DeferUntil, &t.RecurrenceRule, &rawTags, &rawNotes, &hasLink); err != nil {
 		return err
 	}
@@ -746,6 +755,11 @@ func revisionedChange(ctx context.Context, tx *sql.Tx, mutate func(*sql.Tx) (Cha
 	change, err := mutate(tx)
 	if err != nil {
 		return Change{}, err
+	}
+	if !change.Replayed {
+		if err := recordChangeOpsTx(ctx, tx, change); err != nil {
+			return Change{}, err
+		}
 	}
 	revision := "UPDATE workspace_meta SET revision = revision + 1 RETURNING revision"
 	if change.Replayed {
@@ -895,15 +909,23 @@ func insertTypedEdge(ctx context.Context, tx *sql.Tx, taskID, prerequisiteID int
 }
 
 func insertTask(ctx context.Context, tx *sql.Tx, title string, fields TaskFields, parentID, position int64) (Task, error) {
+	return insertTaskWithSortKey(ctx, tx, title, fields, parentID, position, "")
+}
+
+func insertTaskWithSortKey(ctx context.Context, tx *sql.Tx, title string, fields TaskFields, parentID, position int64, sortKey string) (Task, error) {
 	now := nowUTC()
 	completedAt := ""
 	if fields.Status == "done" {
 		completedAt = now
 	}
-	return insertTaskWithTimestamps(ctx, tx, title, fields, parentID, position, now, now, completedAt)
+	return insertTaskWithTimestampsAndSortKey(ctx, tx, title, fields, parentID, position, sortKey, now, now, completedAt)
 }
 
 func insertTaskWithTimestamps(ctx context.Context, tx *sql.Tx, title string, fields TaskFields, parentID, position int64, createdAt, updatedAt, completedAt string) (Task, error) {
+	return insertTaskWithTimestampsAndSortKey(ctx, tx, title, fields, parentID, position, "", createdAt, updatedAt, completedAt)
+}
+
+func insertTaskWithTimestampsAndSortKey(ctx context.Context, tx *sql.Tx, title string, fields TaskFields, parentID, position int64, sortKey, createdAt, updatedAt, completedAt string) (Task, error) {
 	if createdAt == "" {
 		createdAt = nowUTC()
 	}
@@ -915,13 +937,31 @@ func insertTaskWithTimestamps(ctx context.Context, tx *sql.Tx, title string, fie
 	} else if fields.Status != "done" {
 		completedAt = ""
 	}
+	if sortKey == "" {
+		var lastKey string
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sort_key FROM tasks
+			WHERE project_id = ? AND parent_id IS NULLIF(?, 0) AND sort_key <> ''
+			ORDER BY sort_key DESC, position DESC, id DESC LIMIT 1), '')`, fields.ProjectID, parentID).Scan(&lastKey)
+		if err == nil {
+			if lastKey != "" && ValidateSortKey(lastKey) != nil {
+				lastKey = ""
+			}
+			if gen, genErr := GenerateSortKeyBetween(lastKey, ""); genErr == nil {
+				sortKey = gen
+			}
+		}
+		if sortKey == "" {
+			sortKey = "a0"
+		}
+	}
 	q := `INSERT INTO tasks(project_id, title, status, priority, markers, owner, notes, link, links, tags,
-		created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, parent_id, position)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?) RETURNING id`
+		created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, parent_id, position, sort_key)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?) RETURNING id`
 	task := Task{
 		ProjectID:      fields.ProjectID,
 		ParentID:       parentID,
 		Position:       position,
+		SortKey:        sortKey,
 		Title:          title,
 		Status:         fields.Status,
 		Priority:       fields.Priority,
@@ -945,7 +985,7 @@ func insertTaskWithTimestamps(ctx context.Context, tx *sql.Tx, title string, fie
 	err := tx.QueryRowContext(ctx, q, task.ProjectID, task.Title, task.Status, task.Priority,
 		encodeMarkers(task.Markers), task.Owner, task.Notes, task.Link, encodeTaskLinks(task.Links),
 		encodeTags(task.Tags), task.CreatedAt, task.UpdatedAt, task.CompletedAt, task.DueAt,
-		task.DeferUntil, task.RecurrenceRule, parentID, position).Scan(&task.ID)
+		task.DeferUntil, task.RecurrenceRule, parentID, position, sortKey).Scan(&task.ID)
 	if err != nil {
 		return task, err
 	}
@@ -989,13 +1029,13 @@ func editTask(ctx context.Context, tx *sql.Tx, id int64, from topicLocation, tit
 	}
 	var change Change
 	var err error
-	parentID, position := from.parentID, from.position
+	parentID, position, sortKey := from.parentID, from.position, from.sortKey
 	if input.Placement != nil || from.projectID != input.ProjectID {
 		to := TopicPlacement{ProjectID: input.ProjectID}
 		if input.Placement != nil {
 			to.Placement = *input.Placement
 		}
-		position, change, err = prepareTopicMove(ctx, tx, id, from, to)
+		position, sortKey, change, err = prepareTopicMove(ctx, tx, id, from, to)
 		if err != nil {
 			return Change{}, err
 		}
@@ -1004,11 +1044,11 @@ func editTask(ctx context.Context, tx *sql.Tx, id int64, from topicLocation, tit
 	nowTime := time.Now().UTC()
 	nowStr := nowTime.Format(time.RFC3339)
 	completedAt := nextCompletedTimestamp(oldStatus, input.Status, oldCompletedAt, nowStr)
-	_, err = tx.ExecContext(ctx, `UPDATE tasks SET project_id = ?, parent_id = NULLIF(?, 0), position = ?,
+	_, err = tx.ExecContext(ctx, `UPDATE tasks SET project_id = ?, parent_id = NULLIF(?, 0), position = ?, sort_key = ?,
 		title = ?, status = ?, priority = ?, markers = ?, owner = ?, notes = ?, link = ?, links = ?,
 		tags = ?, due_at = ?, defer_until = ?, recurrence_rule = ?, updated_at = ?, completed_at = ?,
 		version = version + 1 WHERE id = ?`,
-		input.ProjectID, parentID, position, title, input.Status, input.Priority, encodeMarkers(input.Markers),
+		input.ProjectID, parentID, position, sortKey, title, input.Status, input.Priority, encodeMarkers(input.Markers),
 		input.Owner, input.Notes, input.Link, encodeTaskLinks(input.Links), encodeTags(input.Tags),
 		input.DueAt, input.DeferUntil, input.RecurrenceRule, nowStr, completedAt, id)
 	if err != nil {

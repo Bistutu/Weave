@@ -85,9 +85,9 @@ func archiveTaskRow(ctx context.Context, tx *sql.Tx, id int64, location topicLoc
 	}
 	var imageBytes int64
 	if err := tx.QueryRowContext(ctx, `INSERT INTO task_deletions (
-		id, project_id, parent_id, position, before_id, after_id, title, status, priority, markers, owner, notes, link,
+		id, project_id, parent_id, position, sort_key, before_id, after_id, title, status, priority, markers, owner, notes, link,
 		links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version, deleted_at, image_bytes, creation_id
-	) SELECT id, project_id, parent_id, position, ?, ?, title, status, priority, markers, owner, notes, link,
+	) SELECT id, project_id, parent_id, position, sort_key, ?, ?, title, status, priority, markers, owner, notes, link,
 		links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1,
 		(SELECT revision FROM workspace_meta),
 		(SELECT COALESCE(SUM(length(original) + length(thumbnail)), 0) FROM task_images WHERE task_id = tasks.id), ?
@@ -168,18 +168,65 @@ func restoreArchivedRow(ctx context.Context, tx *sql.Tx, deleted TopicVersion, c
 		return nil, err
 	}
 	position := location.position
+	sortKey := location.sortKey
 	var positions []TaskPosition
 	if !fixedPosition && (placement.BeforeID != 0 || placement.AfterID != 0) {
-		position, _, positions, err = reservePositions(ctx, tx, location.projectID, id, placement, 1)
+		var sortKeys []string
+		position, _, sortKeys, positions, err = reservePlacement(ctx, tx, location.projectID, id, placement, 1)
 		if err != nil {
 			return nil, err
 		}
+		// Keep the original sort_key if it still sits strictly between the restored neighbors
+		// so deleting and restoring a task preserves its exact sort_key.
+		if sortKey == "" || ValidateSortKey(sortKey) != nil {
+			sortKey = sortKeys[0]
+		} else {
+			keepOriginal := true
+			if placement.BeforeID != 0 {
+				var nextKey string
+				if err := tx.QueryRowContext(ctx, "SELECT sort_key FROM tasks WHERE id = ?", placement.BeforeID).Scan(&nextKey); err == nil {
+					if nextKey != "" && sortKey >= nextKey {
+						keepOriginal = false
+					}
+					var prevKey string
+					if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sort_key FROM tasks
+						WHERE project_id = ? AND parent_id IS NULLIF(?, 0) AND id <> ? AND sort_key < ?
+						ORDER BY sort_key DESC, position DESC, id DESC LIMIT 1), '')`,
+						location.projectID, location.parentID, id, nextKey).Scan(&prevKey); err == nil && prevKey != "" && sortKey <= prevKey {
+						keepOriginal = false
+					}
+				}
+			} else if placement.AfterID != 0 {
+				var prevKey string
+				if err := tx.QueryRowContext(ctx, "SELECT sort_key FROM tasks WHERE id = ?", placement.AfterID).Scan(&prevKey); err == nil {
+					if prevKey != "" && sortKey <= prevKey {
+						keepOriginal = false
+					}
+					var nextKey string
+					if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sort_key FROM tasks
+						WHERE project_id = ? AND parent_id IS NULLIF(?, 0) AND id <> ? AND sort_key > ?
+						ORDER BY sort_key, position, id LIMIT 1), '')`,
+						location.projectID, location.parentID, id, prevKey).Scan(&nextKey); err == nil && nextKey != "" && sortKey >= nextKey {
+						keepOriginal = false
+					}
+				}
+			}
+			if !keepOriginal {
+				sortKey = sortKeys[0]
+			}
+		}
+	} else if sortKey == "" || ValidateSortKey(sortKey) != nil {
+		sortKeys, err := reserveSortKeys(ctx, tx, location.projectID, id, Placement{ParentID: location.parentID}, 1)
+		if err != nil {
+			return nil, err
+		}
+		sortKey = sortKeys[0]
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, parent_id, position, title, status, priority, markers, owner, notes, link,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, parent_id, position, sort_key, title, status, priority, markers, owner, notes, link,
 			links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version)
-			SELECT id, project_id, parent_id, ?, title, status, priority, markers, owner, notes, link,
+			SELECT id, project_id, parent_id, ?, ?, title, status, priority, markers, owner, notes, link,
 				links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1 FROM task_deletions WHERE id = ?`,
-		position, id); err != nil {
+		position, sortKey, id); err != nil {
 		return nil, err
 	}
 	return positions, nil
@@ -203,7 +250,7 @@ func restorationPlacement(ctx context.Context, tx *sql.Tx, deleted TopicVersion,
 	var placement Placement
 	var version int
 	var validReferences bool
-	err := tx.QueryRowContext(ctx, `SELECT d.project_id, COALESCE(d.parent_id, 0), d.position, d.version,
+	err := tx.QueryRowContext(ctx, `SELECT d.project_id, COALESCE(d.parent_id, 0), d.position, d.sort_key, d.version,
 		COALESCE(next.id, 0), COALESCE(previous.id, 0),
 		p.id IS NOT NULL AND (d.parent_id IS NULL OR parent.id IS NOT NULL) AND NOT EXISTS(
 			SELECT 1 FROM deleted_dependencies AS e LEFT JOIN tasks AS t ON t.id = e.prerequisite_id
@@ -217,7 +264,7 @@ func restorationPlacement(ctx context.Context, tx *sql.Tx, deleted TopicVersion,
 		LEFT JOIN tasks AS parent ON parent.id = d.parent_id AND parent.project_id = d.project_id
 		LEFT JOIN tasks AS next ON next.id = d.before_id AND next.project_id = d.project_id AND next.parent_id IS d.parent_id
 		LEFT JOIN tasks AS previous ON previous.id = d.after_id AND previous.project_id = d.project_id AND previous.parent_id IS d.parent_id
-		WHERE d.id = ? AND d.creation_id = ?`, deleted.ID, creationID).Scan(&location.projectID, &location.parentID, &location.position, &version,
+		WHERE d.id = ? AND d.creation_id = ?`, deleted.ID, creationID).Scan(&location.projectID, &location.parentID, &location.position, &location.sortKey, &version,
 		&placement.BeforeID, &placement.AfterID, &validReferences)
 	if errors.Is(err, sql.ErrNoRows) {
 		return topicLocation{}, Placement{}, ErrNotFound

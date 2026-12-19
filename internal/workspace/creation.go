@@ -83,13 +83,13 @@ func (s *Store) CreateTasks(ctx context.Context, input TaskBatch) (Change, error
 		if err := validateReferences(ctx, tx, 0, fields); err != nil {
 			return Change{}, err
 		}
-		first, gap, positions, err := reservePositions(ctx, tx, fields.ProjectID, 0, input.Placement, int64(len(titles)))
+		first, gap, sortKeys, positions, err := reservePlacement(ctx, tx, fields.ProjectID, 0, input.Placement, int64(len(titles)))
 		if err != nil {
 			return Change{}, err
 		}
 		change.includeTaskPositions(positions)
 		for i, title := range titles {
-			task, err := insertTask(ctx, tx, title, fields, input.ParentID, first+int64(i)*gap)
+			task, err := insertTaskWithSortKey(ctx, tx, title, fields, input.ParentID, first+int64(i)*gap, sortKeys[i])
 			if err != nil {
 				return Change{}, err
 			}

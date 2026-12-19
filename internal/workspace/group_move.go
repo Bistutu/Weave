@@ -33,7 +33,7 @@ func (s *Store) MoveTopicGroups(ctx context.Context, input TopicGroupEdit) (Chan
 		}
 		change := Change{PreviousMoves: previous}
 		for _, group := range groups {
-			first, gap, positions, err := reservePositions(ctx, tx, group.ProjectID, 0, group.Placement, int64(len(group.Tasks)))
+			first, gap, sortKeys, positions, err := reservePlacement(ctx, tx, group.ProjectID, 0, group.Placement, int64(len(group.Tasks)))
 			if err != nil {
 				return Change{}, err
 			}
@@ -46,7 +46,7 @@ func (s *Store) MoveTopicGroups(ctx context.Context, input TopicGroupEdit) (Chan
 					}
 					change.MovedDescendants = append(change.MovedDescendants, moved...)
 				}
-				if err := placeTopic(ctx, tx, task.ID, group.ProjectID, group.ParentID, first+int64(i)*gap); err != nil {
+				if err := placeTopic(ctx, tx, task.ID, group.ProjectID, group.ParentID, first+int64(i)*gap, sortKeys[i]); err != nil {
 					return Change{}, err
 				}
 			}
@@ -173,7 +173,7 @@ func previousMoveGroups(ctx context.Context, tx *sql.Tx, groups []TopicMoveGroup
 // list restores in order at the end of its original parent.
 func siblingMoveRuns(ctx context.Context, tx *sql.Tx, from topicLocation, versions map[int64]int) ([]TopicMoveGroup, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM tasks WHERE project_id = ? AND parent_id IS NULLIF(?, 0)
-		ORDER BY position, id`, from.projectID, from.parentID)
+		ORDER BY CASE WHEN sort_key = '' THEN 1 ELSE 0 END, sort_key, position, id`, from.projectID, from.parentID)
 	if err != nil {
 		return nil, err
 	}

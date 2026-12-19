@@ -124,8 +124,96 @@ func moveDescendants(ctx context.Context, tx *sql.Tx, id, projectID int64) ([]in
 	return moved, rows.Err()
 }
 
+// reservePlacement allocates both integer positions (for backward compatibility)
+// and Base-62 fractional sort_keys so single drags/reorders update 1 row and
+// never collide across offline devices.
+func reservePlacement(ctx context.Context, tx *sql.Tx, projectID, movingID int64, p Placement, count int64) (first, step int64, sortKeys []string, positions []TaskPosition, err error) {
+	first, step, positions, err = reservePositions(ctx, tx, projectID, movingID, p, count)
+	if err != nil {
+		return 0, 0, nil, nil, err
+	}
+	sortKeys, err = reserveSortKeys(ctx, tx, projectID, movingID, p, int(count))
+	if err != nil {
+		return 0, 0, nil, nil, err
+	}
+	return first, step, sortKeys, positions, nil
+}
+
+func reserveSortKeys(ctx context.Context, tx *sql.Tx, projectID, movingID int64, p Placement, count int) ([]string, error) {
+	if count <= 0 {
+		return nil, nil
+	}
+	if err := backfillSiblingGroupSortKeys(ctx, tx, projectID, p.ParentID); err != nil {
+		return nil, err
+	}
+	args := []any{projectID, p.ParentID, movingID}
+	anchor := p.BeforeID
+	if p.AfterID != 0 {
+		anchor = p.AfterID
+	}
+	if anchor == 0 {
+		var lastKey string
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sort_key FROM tasks WHERE `+placementSiblings+`
+			AND sort_key <> '' ORDER BY sort_key DESC, position DESC, id DESC LIMIT 1), '')`, args...).Scan(&lastKey)
+		if err != nil {
+			return nil, err
+		}
+		if lastKey != "" && ValidateSortKey(lastKey) != nil {
+			lastKey = ""
+		}
+		return GenerateNSortKeysBetween(lastKey, "", count)
+	}
+
+	var anchorKey string
+	var anchorPos int64
+	err := tx.QueryRowContext(ctx, "SELECT sort_key, position FROM tasks WHERE "+placementSiblings+" AND id = ?", append(args, anchor)...).
+		Scan(&anchorKey, &anchorPos)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrConflict
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.BeforeID != 0 {
+		var leftKey string
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sort_key FROM tasks WHERE `+placementSiblings+`
+			AND (sort_key, position, id) < (?, ?, ?) ORDER BY sort_key DESC, position DESC, id DESC LIMIT 1), '')`,
+			append(args, anchorKey, anchorPos, anchor)...).Scan(&leftKey)
+		if err != nil {
+			return nil, err
+		}
+		if leftKey != "" && leftKey >= anchorKey {
+			if err := backfillSiblingGroupSortKeys(ctx, tx, projectID, p.ParentID); err != nil {
+				return nil, err
+			}
+			leftKey = ""
+		}
+		return GenerateNSortKeysBetween(leftKey, anchorKey, count)
+	}
+	var rightKey string
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sort_key FROM tasks WHERE `+placementSiblings+`
+		AND (sort_key, position, id) > (?, ?, ?) ORDER BY sort_key, position, id LIMIT 1), '')`,
+		append(args, anchorKey, anchorPos, anchor)...).Scan(&rightKey)
+	if err != nil {
+		return nil, err
+	}
+	if rightKey != "" && anchorKey >= rightKey {
+		rightKey = ""
+	}
+	return GenerateNSortKeysBetween(anchorKey, rightKey, count)
+}
+
 func siblingAnchors(ctx context.Context, tx *sql.Tx, id int64, location topicLocation) (before, after int64, err error) {
 	group := "project_id = ? AND parent_id IS NULLIF(?, 0)"
+	if location.sortKey != "" {
+		err = tx.QueryRowContext(ctx, `SELECT
+			COALESCE((SELECT id FROM tasks WHERE `+group+` AND (sort_key, position, id) > (?, ?, ?) ORDER BY sort_key, position, id LIMIT 1), 0),
+			COALESCE((SELECT id FROM tasks WHERE `+group+` AND (sort_key, position, id) < (?, ?, ?) ORDER BY sort_key DESC, position DESC, id DESC LIMIT 1), 0)`,
+			location.projectID, location.parentID, location.sortKey, location.position, id,
+			location.projectID, location.parentID, location.sortKey, location.position, id).
+			Scan(&before, &after)
+		return
+	}
 	err = tx.QueryRowContext(ctx, `SELECT
 		COALESCE((SELECT id FROM tasks WHERE `+group+` AND (position, id) > (?, ?) ORDER BY position, id LIMIT 1), 0),
 		COALESCE((SELECT id FROM tasks WHERE `+group+` AND (position, id) < (?, ?) ORDER BY position DESC, id DESC LIMIT 1), 0)`,
@@ -145,13 +233,14 @@ func previousPlacement(ctx context.Context, tx *sql.Tx, id int64, from topicLoca
 
 type topicLocation struct {
 	projectID, parentID, position int64
+	sortKey                       string
 }
 
 func checkedTopicLocation(ctx context.Context, tx *sql.Tx, id int64, expected int) (topicLocation, error) {
 	var location topicLocation
 	var version int
-	err := tx.QueryRowContext(ctx, "SELECT project_id, COALESCE(parent_id, 0), position, version FROM tasks WHERE id = ?", id).
-		Scan(&location.projectID, &location.parentID, &location.position, &version)
+	err := tx.QueryRowContext(ctx, "SELECT project_id, COALESCE(parent_id, 0), position, sort_key, version FROM tasks WHERE id = ?", id).
+		Scan(&location.projectID, &location.parentID, &location.position, &location.sortKey, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return topicLocation{}, ErrNotFound
 	}
@@ -164,40 +253,40 @@ func checkedTopicLocation(ctx context.Context, tx *sql.Tx, id int64, expected in
 	return location, nil
 }
 
-// prepareTopicMove reserves the new position and moves descendants inside the
+// prepareTopicMove reserves the new position and sort_key and moves descendants inside the
 // caller's transaction. The caller updates the root and advances its version.
-func prepareTopicMove(ctx context.Context, tx *sql.Tx, id int64, from topicLocation, to TopicPlacement) (int64, Change, error) {
+func prepareTopicMove(ctx context.Context, tx *sql.Tx, id int64, from topicLocation, to TopicPlacement) (int64, string, Change, error) {
 	if to.ParentID != 0 {
 		var cycle bool
 		err := tx.QueryRowContext(ctx, topicAncestors+` SELECT EXISTS(SELECT 1 FROM ancestors WHERE id = ?)`, to.ParentID, id).Scan(&cycle)
 		if err != nil {
-			return 0, Change{}, err
+			return 0, "", Change{}, err
 		}
 		if cycle {
-			return 0, Change{}, InvalidInput("主题不能移动到自己的分支内。")
+			return 0, "", Change{}, InvalidInput("主题不能移动到自己的分支内。")
 		}
 	}
 	previous, err := previousPlacement(ctx, tx, id, from)
 	if err != nil {
-		return 0, Change{}, err
+		return 0, "", Change{}, err
 	}
-	position, _, positions, err := reservePositions(ctx, tx, to.ProjectID, id, to.Placement, 1)
+	position, _, sortKeys, positions, err := reservePlacement(ctx, tx, to.ProjectID, id, to.Placement, 1)
 	if err != nil {
-		return 0, Change{}, err
+		return 0, "", Change{}, err
 	}
 	change := Change{PreviousPlacement: previous}
 	change.includeTaskPositions(positions)
 	if from.projectID != to.ProjectID {
 		change.MovedDescendants, err = moveDescendants(ctx, tx, id, to.ProjectID)
 		if err != nil {
-			return 0, Change{}, err
+			return 0, "", Change{}, err
 		}
 		if len(change.MovedDescendants) != 0 {
 			change.TaskPositions = nil
 			change.Reload = true
 		}
 	}
-	return position, change, nil
+	return position, sortKeys[0], change, nil
 }
 
 func (s *Store) MoveTopic(ctx context.Context, id int64, input TopicMove) (Change, error) {
@@ -213,12 +302,12 @@ func (s *Store) MoveTopic(ctx context.Context, id int64, input TopicMove) (Chang
 		if !projectExists {
 			return Change{}, InvalidInput("目标项目已不存在。")
 		}
-		position, change, err := prepareTopicMove(ctx, tx, id, from,
+		position, sortKey, change, err := prepareTopicMove(ctx, tx, id, from,
 			TopicPlacement{Placement: input.Placement, ProjectID: input.ProjectID})
 		if err != nil {
 			return Change{}, err
 		}
-		err = placeTopic(ctx, tx, id, input.ProjectID, input.ParentID, position)
+		err = placeTopic(ctx, tx, id, input.ProjectID, input.ParentID, position, sortKey)
 		if err != nil {
 			return Change{}, err
 		}
@@ -228,9 +317,10 @@ func (s *Store) MoveTopic(ctx context.Context, id int64, input TopicMove) (Chang
 	})
 }
 
-func placeTopic(ctx context.Context, tx *sql.Tx, id, projectID, parentID, position int64) error {
+func placeTopic(ctx context.Context, tx *sql.Tx, id, projectID, parentID, position int64, sortKey string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE tasks SET project_id = ?, parent_id = NULLIF(?, 0),
-		position = ?, updated_at = ?, version = version + 1 WHERE id = ?`, projectID, parentID, position, nowUTC(), id)
+		position = ?, sort_key = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
+		projectID, parentID, position, sortKey, nowUTC(), id)
 	return err
 }
 

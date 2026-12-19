@@ -182,7 +182,7 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery, useFTS5 bool
 			var rawMarkers, rawTags, fullNotes, fullLink, rawLinks string
 			task.DependsOn = emptyDependencies
 			if err := rows.Scan(&task.ID, &task.ProjectID, &task.Title, &task.Status, &task.Priority,
-				&rawMarkers, &task.Owner, &task.Version, &task.ParentID, &task.Position,
+				&rawMarkers, &task.Owner, &task.Version, &task.ParentID, &task.Position, &task.SortKey,
 				&task.CreatedAt, &task.UpdatedAt, &task.CompletedAt, &task.DueAt, &task.DeferUntil,
 				&task.RecurrenceRule, &rawTags, &fullNotes, &fullLink, &rawLinks); err != nil {
 				return nil, 0, err

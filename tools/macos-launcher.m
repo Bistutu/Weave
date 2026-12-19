@@ -3,6 +3,57 @@
 #import <signal.h>
 #import <math.h>
 
+static BOOL isWeaveURLString(NSString *value) {
+    if (![value isKindOfClass:NSString.class]) return NO;
+    return [value.lowercaseString hasPrefix:@"weave://"];
+}
+
+static NSNumber *parsePositiveInt64(NSString *raw) {
+    if (![raw isKindOfClass:NSString.class] || raw.length == 0 || raw.length > 18) return nil;
+    NSCharacterSet *nonDigits = [NSCharacterSet.decimalDigitCharacterSet invertedSet];
+    if ([raw rangeOfCharacterFromSet:nonDigits].location != NSNotFound) return nil;
+    long long parsed = raw.longLongValue;
+    if (parsed < 1) return nil;
+    return @(parsed);
+}
+
+static NSDictionary *parseWeaveDeepLink(NSURL *url) {
+    if (![url isKindOfClass:NSURL.class]) return nil;
+    if (![url.scheme.lowercaseString isEqualToString:@"weave"]) return nil;
+    NSString *host = url.host.lowercaseString;
+    if (host.length == 0) return nil;
+
+    if ([host isEqualToString:@"task"] || [host isEqualToString:@"project"]) {
+        NSString *rawPath = [url.path stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]];
+        if ([rawPath containsString:@"/"]) return nil;
+        NSNumber *entityID = parsePositiveInt64(rawPath);
+        if (!entityID) return nil;
+        return @{@"kind": host, @"id": entityID, @"url": url.absoluteString ?: @""};
+    }
+
+    if ([host isEqualToString:@"capture"]) {
+        NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:@{
+            @"kind": @"capture",
+            @"url": url.absoluteString ?: @"",
+        }];
+        NSURLComponents *components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+        for (NSURLQueryItem *item in components.queryItems) {
+            if (item.value.length == 0) continue;
+            if ([item.name isEqualToString:@"title"] || [item.name isEqualToString:@"notes"] ||
+                [item.name isEqualToString:@"dueAt"] || [item.name isEqualToString:@"priority"] ||
+                [item.name isEqualToString:@"tags"]) {
+                payload[item.name] = item.value;
+            } else if ([item.name isEqualToString:@"projectId"]) {
+                NSNumber *pid = parsePositiveInt64(item.value);
+                if (pid) payload[@"projectId"] = pid;
+            }
+        }
+        return [payload copy];
+    }
+
+    return nil;
+}
+
 static NSArray<NSString *> *workspaceArguments(NSDictionary *metadata, NSArray<NSString *> *commandLine) {
     BOOL demo = [metadata[@"ParallelDemo"] boolValue];
     BOOL preview = [metadata[@"WeavePreview"] boolValue];
@@ -11,7 +62,7 @@ static NSArray<NSString *> *workspaceArguments(NSDictionary *metadata, NSArray<N
     if (demo) [arguments addObject:@"-demo"];
     for (NSUInteger i = 1; i < commandLine.count; i++) {
         NSString *argument = commandLine[i];
-        if (![argument hasPrefix:@"-psn_"]) [arguments addObject:argument];
+        if (![argument hasPrefix:@"-psn_"] && !isWeaveURLString(argument)) [arguments addObject:argument];
     }
     if (preview) [arguments addObject:@"-preview"];
     [arguments addObject:@"-open=false"];
@@ -63,6 +114,7 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
             @"quitFormat": @"退出%@",
             @"file": @"文件",
             @"newTask": @"新建任务…",
+            @"quickCapture": @"快速速记…",
             @"edit": @"编辑",
             @"undo": @"撤销",
             @"redo": @"重做",
@@ -91,6 +143,7 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
         @"quitFormat": @"Quit %@",
         @"file": @"File",
         @"newTask": @"New Task…",
+        @"quickCapture": @"Quick Capture…",
         @"edit": @"Edit",
         @"undo": @"Undo",
         @"redo": @"Redo",
@@ -133,6 +186,8 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
 @property(nonatomic) CGFloat canvasMagnification;
 @property(nonatomic) NSPoint canvasMagnificationPoint;
 @property(nonatomic) BOOL forwardingCanvasMagnification;
+@property(nonatomic, copy) NSDictionary *pendingDeepLink;
+@property(nonatomic) BOOL workspaceLoaded;
 @end
 
 @implementation ParallelLauncher
@@ -143,6 +198,15 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
     NSString *savedLocale = [NSUserDefaults.standardUserDefaults stringForKey:@"WeaveMenuLocale"];
     [self installMenu:name locale:resolveMenuLocale(NSLocale.preferredLanguages, savedLocale)];
     [self createWindow:name];
+    for (NSString *arg in NSProcessInfo.processInfo.arguments) {
+        if (isWeaveURLString(arg)) {
+            NSDictionary *parsed = parseWeaveDeepLink([NSURL URLWithString:arg]);
+            if (parsed) {
+                self.pendingDeepLink = parsed;
+                break;
+            }
+        }
+    }
 
     self.server = [[NSTask alloc] init];
     self.server.executableURL = [bundle.executableURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"WeaveCore"];
@@ -206,6 +270,10 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
     NSMenuItem *fileItem = [[NSMenuItem alloc] init];
     NSMenu *file = [[NSMenu alloc] initWithTitle:strings[@"file"]];
     [self addCommand:@"newTask" title:strings[@"newTask"] key:@"n" toMenu:file];
+    NSMenuItem *captureItem = [file addItemWithTitle:strings[@"quickCapture"] action:@selector(workspaceCommand:) keyEquivalent:@"n"];
+    captureItem.target = self;
+    captureItem.representedObject = @"quickCapture";
+    captureItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     fileItem.submenu = file;
     [menuBar addItem:fileItem];
 
@@ -289,6 +357,46 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
 
 - (void)workspaceCommand:(NSMenuItem *)sender {
     [self dispatchWorkspaceCommand:sender.representedObject completion:nil];
+}
+
+- (void)dispatchDeepLink:(NSDictionary *)payload {
+    if (!payload || self.quitting || ![self isWorkspaceURL:self.webView.URL]) return;
+    [self.webView callAsyncJavaScript:@"window.dispatchEvent(new CustomEvent('weave:deeplink', { detail: payload }));"
+                            arguments:@{@"payload": payload}
+                               inFrame:nil
+                        inContentWorld:WKContentWorld.pageWorld
+                    completionHandler:nil];
+}
+
+- (void)handleDeepLink:(NSDictionary *)payload {
+    if (!payload || self.quitting) return;
+    [self showWorkspaceWindow];
+    if (self.workspaceLoaded && [self isWorkspaceURL:self.webView.URL]) {
+        [self dispatchDeepLink:payload];
+    } else {
+        self.pendingDeepLink = payload;
+    }
+}
+
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
+    for (NSURL *url in urls) {
+        NSDictionary *payload = parseWeaveDeepLink(url);
+        if (payload) {
+            [self handleDeepLink:payload];
+            break;
+        }
+    }
+}
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    if (webView == self.webView && [self isWorkspaceURL:webView.URL]) {
+        self.workspaceLoaded = YES;
+        if (self.pendingDeepLink) {
+            NSDictionary *payload = self.pendingDeepLink;
+            self.pendingDeepLink = nil;
+            [self dispatchDeepLink:payload];
+        }
+    }
 }
 
 - (void)sendCanvasMagnification {

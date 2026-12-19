@@ -77,6 +77,13 @@ func New(store *workspace.Store, assets fs.FS, host string, connection AgentConn
 	app.HandleFunc("POST /api/v1/import/xmind", api.importXMind)
 	app.HandleFunc("POST /api/v1/import/opml", api.importOPML)
 	app.HandleFunc("POST /api/v1/import/mermaid", api.importMermaid)
+	app.HandleFunc("GET /api/v1/sync/status", api.syncStatus)
+	app.HandleFunc("PUT /api/v1/sync/config", api.putSyncConfig)
+	app.HandleFunc("DELETE /api/v1/sync/config", api.deleteSyncConfig)
+	app.HandleFunc("POST /api/v1/sync/now", api.syncNow)
+	app.HandleFunc("POST /api/v1/sync/jsonl/export", api.exportSyncJSONL)
+	app.HandleFunc("POST /api/v1/sync/jsonl/import", api.importSyncJSONL)
+	app.HandleFunc("POST /api/v1/capture", api.quickCapture)
 	app.HandleFunc("GET /api/v1/tasks/{id}/runs", withID(api.taskRuns))
 	app.HandleFunc("POST /api/v1/tasks/{id}/review", withID(api.reviewTask))
 	app.HandleFunc("POST /api/plans", api.createPlan)
@@ -167,6 +174,7 @@ type routes struct {
 	backups         backupFiles
 	updates         workspaceUpdates
 	agentGrant      agentAuthorization
+	syncState       syncStateController
 	cachedWorkspace atomic.Pointer[workspaceReply]
 }
 

@@ -102,6 +102,11 @@ def make_bundle(output, display_name, identifier, server, launcher, icon, versio
             "LSMinimumSystemVersion": MINIMUM_MACOS,
             "NSHighResolutionCapable": True,
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+            "CFBundleURLTypes": [{
+                "CFBundleURLName": identifier,
+                "CFBundleURLSchemes": ["weave"],
+                "CFBundleTypeRole": "Viewer",
+            }],
             "ParallelDemo": demo,
             "WeavePreview": preview,
         }, file)

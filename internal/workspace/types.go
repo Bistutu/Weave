@@ -66,6 +66,7 @@ type Task struct {
 	ProjectID       int64             `json:"projectId"`
 	ParentID        int64             `json:"parentId"`
 	Position        int64             `json:"position"`
+	SortKey         string            `json:"sortKey,omitempty"`
 	Title           string            `json:"title"`
 	Status          string            `json:"status"`
 	Priority        string            `json:"priority,omitempty"`

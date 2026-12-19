@@ -125,7 +125,7 @@ func (s *Store) ExportProjectTree(ctx context.Context, projectID int64) (Interop
 		return InteropDocument{}, err
 	}
 
-	rows, err := tx.QueryContext(ctx, "SELECT "+taskColumns+", notes, link, links FROM tasks WHERE project_id = ? ORDER BY position, id", projectID)
+	rows, err := tx.QueryContext(ctx, "SELECT "+taskColumns+", notes, link, links FROM tasks WHERE project_id = ? ORDER BY CASE WHEN sort_key = '' THEN 1 ELSE 0 END, sort_key, position, id", projectID)
 	if err != nil {
 		return InteropDocument{}, err
 	}
@@ -281,7 +281,7 @@ func (s *Store) ImportInteropDocument(ctx context.Context, doc InteropDocument, 
 			if len(nodes) == 0 {
 				return nil
 			}
-			first, gap, _, err := reservePositions(ctx, tx, project.ID, 0, Placement{ParentID: parentID}, int64(len(nodes)))
+			first, gap, sortKeys, _, err := reservePlacement(ctx, tx, project.ID, 0, Placement{ParentID: parentID}, int64(len(nodes)))
 			if err != nil {
 				return err
 			}
@@ -318,7 +318,7 @@ func (s *Store) ImportInteropDocument(ctx context.Context, doc InteropDocument, 
 					Link:      link,
 					Tags:      tags,
 				}
-				task, err := insertTask(ctx, tx, sanitizeInteropTitle(node.Title), fields, parentID, first+int64(i)*gap)
+				task, err := insertTaskWithSortKey(ctx, tx, sanitizeInteropTitle(node.Title), fields, parentID, first+int64(i)*gap, sortKeys[i])
 				if err != nil {
 					return err
 				}

@@ -1417,11 +1417,11 @@ func (s *Store) ReportDiscoveredTask(ctx context.Context, allowed []int64, input
 		if err := fields.validate(); err != nil {
 			return Change{}, err
 		}
-		pos, _, positions, err := reservePositions(ctx, tx, projectID, 0, Placement{ParentID: parentID}, 1)
+		pos, _, sortKeys, positions, err := reservePlacement(ctx, tx, projectID, 0, Placement{ParentID: parentID}, 1)
 		if err != nil {
 			return Change{}, err
 		}
-		created, err := insertTask(ctx, tx, title, fields, parentID, pos)
+		created, err := insertTaskWithSortKey(ctx, tx, title, fields, parentID, pos, sortKeys[0])
 		if err != nil {
 			return Change{}, err
 		}
@@ -1637,14 +1637,14 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 					if len(siblings) == 0 {
 						continue
 					}
-					first, gap, positions, err := reservePositions(ctx, tx, subProject, 0, Placement{ParentID: parentID}, int64(len(siblings)))
+					first, gap, sortKeys, positions, err := reservePlacement(ctx, tx, subProject, 0, Placement{ParentID: parentID}, int64(len(siblings)))
 					if err != nil {
 						return Change{}, err
 					}
 					combined.includeTaskPositions(positions)
 					for offset, sibling := range siblings {
 						item := plan.Items[sibling]
-						task, err := insertTask(ctx, tx, item.Title, item.fields(subProject), parentID, first+int64(offset)*gap)
+						task, err := insertTaskWithSortKey(ctx, tx, item.Title, item.fields(subProject), parentID, first+int64(offset)*gap, sortKeys[offset])
 						if err != nil {
 							return Change{}, err
 						}
@@ -1732,12 +1732,12 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 					ProjectID: from.projectID,
 					Placement: Placement{ParentID: r.ParentID, BeforeID: r.BeforeID, AfterID: r.AfterID},
 				}
-				position, moveChange, err := prepareTopicMove(ctx, tx, r.ID, from, to)
+				position, sortKey, moveChange, err := prepareTopicMove(ctx, tx, r.ID, from, to)
 				if err != nil {
 					return Change{}, err
 				}
-				if _, err := tx.ExecContext(ctx, "UPDATE tasks SET parent_id = NULLIF(?, 0), position = ?, updated_at = ?, version = version + 1 WHERE id = ?",
-					r.ParentID, position, nowStr, r.ID); err != nil {
+				if _, err := tx.ExecContext(ctx, "UPDATE tasks SET parent_id = NULLIF(?, 0), position = ?, sort_key = ?, updated_at = ?, version = version + 1 WHERE id = ?",
+					r.ParentID, position, sortKey, nowStr, r.ID); err != nil {
 					return Change{}, err
 				}
 				combined.includeTaskPositions(moveChange.TaskPositions)
