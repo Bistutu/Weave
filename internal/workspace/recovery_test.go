@@ -50,7 +50,10 @@ func TestTaskVersionsSurviveRestart(t *testing.T) {
 	if got.Version != written.Version+1 || got.Position >= sibling.Position {
 		t.Fatalf("restored version or location: %+v", got)
 	}
-	got.Version, got.Position = original.Version, original.Position
+	if got.UpdatedAt == "" {
+		t.Fatalf("restored task missing updatedAt: %+v", got)
+	}
+	got.Version, got.Position, got.UpdatedAt = original.Version, original.Position, original.UpdatedAt
 	if !reflect.DeepEqual(got, original) {
 		t.Fatalf("restored task = %+v, want %+v", got, original)
 	}

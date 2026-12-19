@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -390,7 +391,7 @@ func TestLocalSafeSnapshotsPermissionsAndRetentionPruning(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != 0600 {
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 			t.Fatalf("expected 0600 permissions, got %o", info.Mode().Perm())
 		}
 		header, err := os.ReadFile(path)
