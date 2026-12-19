@@ -6,18 +6,28 @@
 @property(nonatomic, strong) NSResponder *firstResponder;
 @property(nonatomic, strong) NSWindow *attachedSheet;
 @property(nonatomic, copy) NSString *title;
+@property(nonatomic) NSUInteger frontCount;
 @end
 @implementation TestWindow
+- (void)makeKeyAndOrderFront:(id)sender {
+    self.frontCount++;
+}
 @end
 
 @interface TestWebView : NSObject
 @property(nonatomic, copy) NSURL *URL;
 @property(nonatomic, copy) NSString *command;
+@property(nonatomic, copy) NSDictionary *deepLink;
 @property(nonatomic, copy) void (^reply)(id, NSError *);
 @end
 @implementation TestWebView
 - (void)callAsyncJavaScript:(NSString *)source arguments:(NSDictionary *)arguments inFrame:(WKFrameInfo *)frame
             inContentWorld:(WKContentWorld *)world completionHandler:(void (^)(id, NSError *))completion {
+    if ([source containsString:@"weave:deeplink"]) {
+        self.deepLink = arguments[@"payload"];
+        if (completion) completion(nil, nil);
+        return;
+    }
     self.command = arguments[@"command"];
     assert([source containsString:@"cancelable: true"]);
     self.reply = completion;
@@ -62,6 +72,51 @@ static void checkWorkspaceArguments(void) {
         isEqualToArray:(@[@"-port", @"47635", @"-preview", @"-open=false"])]);
     assert([workspaceArguments(@{@"WeavePreview": @YES}, (@[@"launcher", @"-db", @"/tmp/preview.db", @"-port", @"0"]))
         isEqualToArray:(@[@"-port", @"47635", @"-db", @"/tmp/preview.db", @"-port", @"0", @"-preview", @"-open=false"])]);
+    assert([workspaceArguments(@{}, (@[@"launcher", @"weave://task/42", @"-psn_0_1"]))
+        isEqualToArray:(@[@"-port", @"47633", @"-open=false"])]);
+}
+
+static void checkDeepLinks(void) {
+    NSDictionary *taskLink = parseWeaveDeepLink([NSURL URLWithString:@"weave://task/42"]);
+    assert([taskLink[@"kind"] isEqualToString:@"task"] && [taskLink[@"id"] isEqual:@(42)]);
+
+    NSDictionary *projLink = parseWeaveDeepLink([NSURL URLWithString:@"WEAVE://PROJECT/7/"]);
+    assert([projLink[@"kind"] isEqualToString:@"project"] && [projLink[@"id"] isEqual:@(7)]);
+
+    NSDictionary *captureLink = parseWeaveDeepLink([NSURL URLWithString:@"weave://capture?title=Ship%20P3&projectId=3&priority=high"]);
+    assert([captureLink[@"kind"] isEqualToString:@"capture"]);
+    assert([captureLink[@"title"] isEqualToString:@"Ship P3"]);
+    assert([captureLink[@"projectId"] isEqual:@(3)]);
+    assert([captureLink[@"priority"] isEqualToString:@"high"]);
+
+    assert(parseWeaveDeepLink([NSURL URLWithString:@"weave://task/0"]) == nil);
+    assert(parseWeaveDeepLink([NSURL URLWithString:@"weave://task/abc"]) == nil);
+    assert(parseWeaveDeepLink([NSURL URLWithString:@"weave://task/1/extra"]) == nil);
+    assert(parseWeaveDeepLink([NSURL URLWithString:@"https://example.com/task/1"]) == nil);
+
+    ParallelLauncher *launcher = [ParallelLauncher new];
+    TestApplication *dummyApp = [TestApplication new];
+    TestWindow *win = [TestWindow new];
+    TestWebView *web = [TestWebView new];
+    web.URL = [NSURL URLWithString:@"http://127.0.0.1:47633/?desktop=1"];
+    launcher.address = [NSURL URLWithString:@"http://127.0.0.1:47633"];
+    launcher.window = (NSWindow *)win;
+    launcher.webView = (WKWebView *)web;
+
+    // Deep link arriving before workspace finishes loading is queued and flushed on didFinishNavigation.
+    [launcher application:(NSApplication *)dummyApp openURLs:@[[NSURL URLWithString:@"weave://task/88"]]];
+    assert(win.frontCount == 1);
+    assert(web.deepLink == nil);
+    assert([launcher.pendingDeepLink[@"id"] isEqual:@(88)]);
+    [launcher webView:(WKWebView *)web didFinishNavigation:nil];
+    assert(launcher.workspaceLoaded);
+    assert(launcher.pendingDeepLink == nil);
+    assert([web.deepLink[@"kind"] isEqualToString:@"task"] && [web.deepLink[@"id"] isEqual:@(88)]);
+
+    // Once loaded, subsequent weave:// openURLs dispatch immediately.
+    [launcher application:(NSApplication *)dummyApp openURLs:@[[NSURL URLWithString:@"weave://capture?title=Instant"]]];
+    assert(win.frontCount == 2);
+    assert([web.deepLink[@"kind"] isEqualToString:@"capture"] && [web.deepLink[@"title"] isEqualToString:@"Instant"]);
 }
 
 static void checkMenuLocalization(void) {
@@ -95,6 +150,8 @@ static void checkMenuLocalization(void) {
     assert([fileMenuEn.title isEqualToString:@"File"]);
     assert([[fileMenuEn itemAtIndex:0].title isEqualToString:@"New Task…"]);
     assert([[fileMenuEn itemAtIndex:0].keyEquivalent isEqualToString:@"n"]);
+    assert([[fileMenuEn itemAtIndex:1].title isEqualToString:@"Quick Capture…"]);
+    assert([[fileMenuEn itemAtIndex:1].representedObject isEqual:@"quickCapture"]);
     assert([editMenuEn.title isEqualToString:@"Edit"]);
     assert([[editMenuEn itemAtIndex:0].title isEqualToString:@"Undo"]);
     assert([[editMenuEn itemAtIndex:1].title isEqualToString:@"Redo"]);
@@ -122,6 +179,7 @@ static void checkMenuLocalization(void) {
     assert([[appMenuZh itemAtIndex:2].title isEqualToString:@"退出Weave"]);
     assert([fileMenuZh.title isEqualToString:@"文件"]);
     assert([[fileMenuZh itemAtIndex:0].title isEqualToString:@"新建任务…"]);
+    assert([[fileMenuZh itemAtIndex:1].title isEqualToString:@"快速速记…"]);
     assert([editMenuZh.title isEqualToString:@"编辑"]);
     assert([[editMenuZh itemAtIndex:0].title isEqualToString:@"撤销"]);
     assert([[editMenuZh itemAtIndex:1].title isEqualToString:@"重做"]);
@@ -142,6 +200,7 @@ static void checkMenuLocalization(void) {
 int main(void) {
     @autoreleasepool {
         checkWorkspaceArguments();
+        checkDeepLinks();
         checkMenuLocalization();
         TestApplication *app = [TestApplication new];
         NSApp = (NSApplication *)app;

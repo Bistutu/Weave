@@ -20,6 +20,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"parallel-desktop/internal/deeplink"
 	"parallel-desktop/internal/session"
 	"parallel-desktop/internal/theme"
 )
@@ -44,11 +45,17 @@ func run() error {
 	demo := flag.Bool("demo", false, "open the example workspace")
 	port := flag.Int("port", 47633, "loopback port; use 0 for isolated runs")
 	profile := flag.String("profile", "", "separate desktop preferences directory")
+	openURL := flag.String("url", "", "optional weave:// deep link URL")
 	var debugPort int
 	if desktopQA {
 		flag.IntVar(&debugPort, "debug-port", 0, "inspection port for a disposable test workspace")
 	}
 	flag.Parse()
+
+	initialDeepLink, hasDeepLink := deeplink.Parse(*openURL)
+	if !hasDeepLink {
+		initialDeepLink, hasDeepLink = deeplink.ExtractArg(flag.Args())
+	}
 
 	executable, err := os.Executable()
 	if err != nil {
@@ -111,9 +118,13 @@ func run() error {
 	defer active.Close()
 	config.OnShutdown = active.Close
 	app := application.New(config)
+	workspaceQuery := url.Values{"desktop": {"1"}}
+	if hasDeepLink {
+		deeplink.ApplyToQuery(workspaceQuery, initialDeepLink)
+	}
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "workspace", Title: "Weave", Width: 1280, Height: 800, MinWidth: 380, MinHeight: 440,
-		URL: active.Page(url.Values{"desktop": {"1"}}), BackgroundColour: bg,
+		URL: active.Page(workspaceQuery), BackgroundColour: bg,
 		DefaultContextMenuDisabled: true, AllowSimpleEventEmit: true,
 	})
 	for eventName, pref := range map[string]theme.Preference{

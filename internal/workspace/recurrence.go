@@ -76,7 +76,7 @@ func spawnNextRecurrence(ctx context.Context, tx *sql.Tx, completed Task, now ti
 			}
 		}
 	}
-	position, _, positions, err := reservePositions(ctx, tx, completed.ProjectID, 0, Placement{
+	position, _, sortKeys, positions, err := reservePlacement(ctx, tx, completed.ProjectID, 0, Placement{
 		ParentID: completed.ParentID,
 		AfterID:  completed.ID,
 	}, 1)
@@ -97,6 +97,6 @@ func spawnNextRecurrence(ctx context.Context, tx *sql.Tx, completed Task, now ti
 		DeferUntil:     nextDefer,
 		RecurrenceRule: completed.RecurrenceRule,
 	}
-	spawned, err := insertTask(ctx, tx, completed.Title, fields, completed.ParentID, position)
+	spawned, err := insertTaskWithSortKey(ctx, tx, completed.Title, fields, completed.ParentID, position, sortKeys[0])
 	return spawned, positions, err
 }

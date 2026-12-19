@@ -189,13 +189,13 @@ func (s *Store) createPlan(ctx context.Context, input PlanInput, scope int64) (C
 			if len(siblings) == 0 {
 				continue
 			}
-			first, gap, _, err := reservePositions(ctx, tx, projectID, 0, Placement{ParentID: parentID}, int64(len(siblings)))
+			first, gap, sortKeys, _, err := reservePlacement(ctx, tx, projectID, 0, Placement{ParentID: parentID}, int64(len(siblings)))
 			if err != nil {
 				return Change{}, err
 			}
 			for offset, sibling := range siblings {
 				item := input.Items[sibling]
-				task, err := insertTask(ctx, tx, item.Title, item.fields(projectID), parentID, first+int64(offset)*gap)
+				task, err := insertTaskWithSortKey(ctx, tx, item.Title, item.fields(projectID), parentID, first+int64(offset)*gap, sortKeys[offset])
 				if err != nil {
 					return Change{}, err
 				}

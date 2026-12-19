@@ -145,7 +145,7 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 		if err := edit.TaskFields.validate(); err != nil {
 			return Change{}, err
 		}
-		from := topicLocation{projectID: task.ProjectID, parentID: task.ParentID, position: task.Position}
+		from := topicLocation{projectID: task.ProjectID, parentID: task.ParentID, position: task.Position, sortKey: task.SortKey}
 		return editTask(ctx, tx, id, from, title, edit)
 	})
 }
