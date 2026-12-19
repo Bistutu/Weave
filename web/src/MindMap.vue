@@ -145,8 +145,10 @@ const camera = useMindCamera(scene, active, inlineKey, () => props.motion, () =>
 })
 const { viewport, canvas, visible, viewportX, viewportY, viewportWidth, bounds, dragging, zoom, origin, extent, frame, poses, ghosts, faded, pulseStart, flowing, tracedNodes } = camera
 const visibleKeys = computed(() => new Set(visible.value.map(node => node.topic.key)))
-watch(solo, enabled => {
-  if (enabled) void props.folds.loadColumns().catch(() => undefined)
+watch(() => Boolean(solo.value || props.folds.columns.value), enabled => {
+  if (!enabled) return
+  if (solo.value) void props.folds.loadColumns().catch(() => undefined)
+  void camera.prepareFold()
 }, { immediate: true })
 const cardSlots = computed<CanvasCards>(previous => {
   const locked = poses.value || inlineKey.value || dragged.value || resizing.value || busy.value || props.changing || menuOpen.value

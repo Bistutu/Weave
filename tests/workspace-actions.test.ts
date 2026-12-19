@@ -239,6 +239,7 @@ test('mindActions covers topic moves, branch fold toggle, and completed-group co
   const foldedBranch: [string, boolean][] = []
   const foldedCol: [string, boolean][] = []
   const chosen: string[] = []
+  const held: [string, string | undefined][] = []
   let refreshed = 0, clearedBranch = 0, clearedFilters = 0
   const host: MindFoldHost & TopicMoveHost = {
     diagramKey: computed(() => 'mind:workspace'),
@@ -268,7 +269,7 @@ test('mindActions covers topic moves, branch fold toggle, and completed-group co
       writeTopicGroups: async () => ({ revision: 3, tasks: [c1, c2] }),
       refresh: async () => { refreshed++ },
     },
-    camera: { prepareFold: async () => {}, holdPosition: () => {}, reveal: async () => {}, playLinks: () => {} },
+    camera: { prepareFold: async () => {}, holdPosition: (from, key) => { held.push([from, key]) }, reveal: async () => {}, playLinks: () => {} },
     groupForTask: () => ({ key: 'g1' }),
     choose: key => chosen.push(key),
     closeMenu: () => {},
@@ -297,6 +298,12 @@ test('mindActions covers topic moves, branch fold toggle, and completed-group co
   host.active.value = 't2'
   await runFoldCompleted(host, 't2')
   assert.deepEqual(foldedCol, [['g1', true]])
+  assert.deepEqual(held.at(-1), ['t2', 'g1'])
+
+  host.groupForTask = () => ({ key: 'g1', members: [{ topic: { key: 't2' } }, { topic: { key: 't3' } }] })
+  host.active.value = 't3'
+  await runFoldCompleted(host, 't3')
+  assert.deepEqual(held.at(-1), ['t2', 'g1'])
 
   const summaryNode = { ...scene.nodes.get('t2')!, topic: { ...scene.nodes.get('t2')!.topic, key: 'g1' }, completed: { count: 2, first: 't2', dropAfter: 't3' } }
   scene.nodes.set('g1', summaryNode)
