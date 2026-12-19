@@ -1719,8 +1719,8 @@ test('traces only the lines after a deliberate hover and stays quiet between pul
   const frames: number[][] = [await probe.evaluate(read => read())]
   await page.clock.runFor(128)
   await expect(view).toHaveAttribute('data-pulsing', 'true')
-  for (let i = 0; i < 26; i++) {
-    await page.clock.runFor(24)
+  for (let i = 0; i < 38; i++) {
+    await page.clock.runFor(16)
     frames.push(await probe.evaluate(read => read()))
   }
   const peaks = points.map((_, i) => {

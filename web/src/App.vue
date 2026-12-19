@@ -115,18 +115,19 @@ const scope = computed(() => {
   for (const topic of topicsInScope(graph.value)) if (topic.task && (!onlyLeaves || !topic.children.length)) tasks.push(topic.task)
   return tasks
 })
-const serverSearch = shallowRef<ReadonlyMap<number, SearchMatch>>()
+const serverSearch = shallowRef<{ query: string; matches: ReadonlyMap<number, SearchMatch> }>()
 let searchTimer = 0
 let searchAbort: AbortController | undefined
 watch([() => state.query, () => project.value?.id, () => snapshot.value?.revision], ([raw, pid]) => {
   clearTimeout(searchTimer)
   searchAbort?.abort()
   const trimmed = raw.trim()
-  if (!trimmed) { serverSearch.value = undefined; return }
+  if (!trimmed || serverSearch.value?.query !== trimmed) serverSearch.value = undefined
+  if (!trimmed) return
   const controller = searchAbort = new AbortController()
   searchTimer = setTimeout(() => {
     void import('./workspaceSearch').then(m => m.searchWorkspaceTasks(trimmed, pid, controller.signal)).then(found => {
-      if (!disposed && searchAbort === controller) serverSearch.value = found
+      if (!disposed && searchAbort === controller) serverSearch.value = found ? { query: trimmed, matches: found } : undefined
     })
   }, 110)
 })
@@ -134,7 +135,7 @@ const visible = computed<Task[]>(previous => {
   const { filter, priority, owner, query } = state
   const text = query.trim().toLowerCase()
   if (filter === 'all' && !priority && !text && !owner) return scope.value
-  const matchesText = text && taskQuery(text), remote = text ? serverSearch.value : undefined, indexed = index.value
+  const matchesText = text && taskQuery(text), remote = text && serverSearch.value?.query === query.trim() ? serverSearch.value.matches : undefined, indexed = index.value
   const result = scope.value.filter(task => (!owner || task.owner === owner) &&
     (!matchesText || matchesText(task) || Boolean(remote?.has(task.id))) &&
     matches(task, filter, indexed) && matchesPriority(task, priority))

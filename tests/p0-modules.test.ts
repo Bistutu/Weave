@@ -554,3 +554,25 @@ test('inline editor splitToNotes splits trailing text into notes for both new an
     globalThis.fetch = prevFetch
   }
 })
+
+test('runSearchConfirm waits for outline projections before focusing the first diagram match', async () => {
+  const { runSearchConfirm } = await import('../web/src/workspaceActions.ts')
+  let loaded = false
+  const focused: number[] = []
+  const navigated: unknown[] = []
+  const mindRef = shallowRef<{ firstResult: () => number | undefined; focusTopic: (id: number) => boolean }>()
+  await runSearchConfirm({
+    state: { view: 'mind', project: null, filter: 'all', priority: '', task: null, owner: '', query: 'test', branch: null },
+    mind: computed(() => mindRef.value),
+    visible: computed(() => []),
+    async loadOutlineProjections() {
+      loaded = true
+      mindRef.value = { firstResult: () => 42, focusTopic: id => { focused.push(id); return true } }
+    },
+    navigate(fields: unknown) { navigated.push(fields) },
+    selectTask() {},
+  } as never)
+  assert.equal(loaded, true)
+  assert.deepEqual(navigated, [{ task: 42 }])
+  assert.deepEqual(focused, [42])
+})

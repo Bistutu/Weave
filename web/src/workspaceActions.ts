@@ -360,7 +360,11 @@ export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
   }
 }
 
-export function runSearchConfirm(ctx: AppActionHost, id?: number) {
+export async function runSearchConfirm(ctx: AppActionHost, id?: number) {
+  if (!id && ctx.state.view !== 'board' && !ctx.mind.value) {
+    await ctx.loadOutlineProjections().catch(() => undefined)
+    await nextTick()
+  }
   id ??= ctx.state.view === 'board' ? ctx.visible.value[0]?.id : ctx.mind.value?.firstResult()
   if (!id) return
   if (ctx.state.view !== 'board') {
