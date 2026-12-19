@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue'
 import Icon from './Icon.vue'
-import { agentClientTabs, formatAgentConfig, formatAgentPrompt, selectedAgentProjects } from './agentConnection'
+import { agentClientTabs, formatAgentConfig, formatAgentPrompt, formatMcpInstallCommand, selectedAgentProjects } from './agentConnection'
 import type { AgentAccess, AgentClientConfigResponse, AgentClientName, AgentConfigFormat, AgentSetup } from './agentConnection'
 import { message, send } from './api'
 import { shortcutLabel } from './shortcuts'
 
 const props = defineProps<{ t: (text: string, vars?: Record<string, string | number>) => string }>()
-type CopyKind = 'prompt' | 'config' | 'client'
+type CopyKind = 'prompt' | 'config' | 'client' | 'cli'
 
 const connection = shallowRef<AgentSetup>()
 const format = ref<AgentConfigFormat>('codex')
@@ -33,6 +33,11 @@ const clientError = ref('')
 const clientNotice = ref('')
 const config = computed(() => connection.value ? formatAgentConfig(connection.value, format.value) : '')
 const prompt = computed(() => connection.value ? formatAgentPrompt(connection.value, props.t) : '')
+const cliCommand = computed(() => formatMcpInstallCommand(activeClient.value, {
+  projectId: authorizedProjectIds.value[0],
+  allowWrite: allowWrite.value,
+  allowImages: allowImages.value,
+}))
 
 const validProjectIds = computed(() => new Set((connection.value?.projects ?? []).map(p => p.id)))
 const authorizedProjectIds = computed(() => selectedAgentProjects(projectId.value, extraProjectIds.value, validProjectIds.value))
@@ -223,16 +228,16 @@ function toggleDetails() {
 
 async function copy(kind: CopyKind) {
   const source = connection.value
-  if (!source?.enabled || saving.value || copying.value) return
+  if ((!source?.enabled && kind !== 'cli') || saving.value || copying.value) return
   copying.value = true
-  if (kind === 'client') clientNotice.value = ''
+  if (kind === 'client' || kind === 'cli') clientNotice.value = ''
   else notice.value = ''
-  const label = props.t(kind === 'prompt' ? '接入提示词' : kind === 'client' ? '客户端配置' : '配置')
-  const text = kind === 'prompt' ? prompt.value : kind === 'client' ? (clientConfig.value?.snippet ?? '') : config.value
+  const label = props.t(kind === 'prompt' ? '接入提示词' : kind === 'client' ? '客户端配置' : kind === 'cli' ? 'CLI 命令' : '配置')
+  const text = kind === 'prompt' ? prompt.value : kind === 'client' ? (clientConfig.value?.snippet ?? '') : kind === 'cli' ? cliCommand.value : config.value
   try {
     await navigator.clipboard.writeText(text)
     if (connection.value !== source) return
-    if (kind === 'client') {
+    if (kind === 'client' || kind === 'cli') {
       clientNotice.value = props.t('已复制{label}', { label })
     } else {
       if (detail.value === 'prompt') detail.value = undefined
@@ -240,7 +245,7 @@ async function copy(kind: CopyKind) {
     }
   } catch {
     if (connection.value !== source) return
-    if (kind === 'client') {
+    if (kind === 'client' || kind === 'cli') {
       clientNotice.value = props.t('请手动选中下方配置并复制')
     } else {
       detail.value = kind
@@ -360,6 +365,13 @@ async function copy(kind: CopyKind) {
         <button type="button" class="settings-data-button" :disabled="clientLoading || !clientConfig?.snippet || copying"
           @click="copy('client')">{{ t('复制客户端配置') }}</button>
       </div>
+      <div class="agent-cli-box" data-testid="agent-cli-install">
+        <div class="agent-client-meta">
+          <span>{{ t('一行命令自动安装 MCP') }}</span>
+          <button type="button" class="settings-data-button" :disabled="copying" @click="copy('cli')">{{ t('复制命令') }}</button>
+        </div>
+        <pre class="agent-client-snippet"><code>{{ cliCommand }}</code></pre>
+      </div>
       <div v-if="clientConfig" class="agent-client-meta">
         <code>{{ clientConfig.filename }}</code>
         <span v-if="clientNotice" class="agent-config-status" role="status">{{ clientNotice }}</span>
@@ -466,6 +478,11 @@ async function copy(kind: CopyKind) {
   background: var(--ui-paper);
   color: var(--ui-ink);
   font-weight: 600;
+}
+.agent-cli-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 .agent-client-meta {
   display: flex;

@@ -9,6 +9,7 @@ const ProjectEditor = defineAsyncComponent(() => import('./ProjectEditor.vue'))
 const ProjectMenu = defineAsyncComponent(() => import('./ProjectMenu.vue'))
 const WorkspaceInteropDialog = defineAsyncComponent(() => import('./WorkspaceInteropDialog.vue'))
 const QuickCaptureDialog = defineAsyncComponent(() => import('./QuickCaptureDialog.vue'))
+const AgentCockpitDrawer = defineAsyncComponent(() => import('./AgentCockpitDrawer.vue'))
 
 const { ctrl } = defineProps<{ ctrl: WorkspaceController }>()
 const a = ctrl.app
@@ -37,7 +38,15 @@ const a = ctrl.app
     @create-snapshot="ctrl.createLocalSnapshot()"
     @open-interop="tab => ctrl.openInterop(undefined, tab)"
     @export-roadmap-html="ctrl.exportRoadmapHtml()"
-    @clone-branch="ctrl.cloneSelectedBranch()" />
+    @clone-branch="ctrl.cloneSelectedBranch()"
+    @open-cockpit="ctrl.openCockpit()"
+    @start-focus="ctrl.startFocus()" />
+  <AgentCockpitDrawer v-else-if="a.cockpitOpen.value"
+    :index="a.index.value" :revision="a.snapshot.value?.revision" :busy="a.changing.value"
+    @close="ctrl.closeCockpit"
+    @jump-task="id => ctrl.jumpToTask(id)"
+    @reviewed="res => ctrl.handleTaskReviewed(res)"
+    @released="res => ctrl.handleRunReleased(res)" />
   <WorkspaceInteropDialog v-else-if="a.interopDialog.value"
     :projects="a.projects.value" :tasks="a.allTasks.value" :index="a.index.value"
     :initial-project-id="a.interopDialog.value.projectId ?? a.project.value?.id"

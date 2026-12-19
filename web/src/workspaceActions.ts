@@ -221,7 +221,7 @@ export async function runPastePlan(ctx: AppActionHost, text: string, projectId: 
 }
 
 export async function runLocateInDiagram(ctx: AppActionHost, id: number) {
-  if (ctx.state.view === 'board' || ctx.state.view === 'outline' || ctx.state.view === 'today' || ctx.state.view === 'review') {
+  if (ctx.state.view === 'board' || ctx.state.view === 'outline' || ctx.state.view === 'today' || ctx.state.view === 'review' || ctx.state.view === 'timeline') {
     const destination = ctx.inspector.value?.destinationInDiagram(ctx.previousView('mind')?.branch)
     if (destination) {
       ctx.searchOpen.value = false
@@ -314,7 +314,7 @@ export async function runSwitchView(ctx: AppActionHost, view: WorkspaceView, ter
     const branch = terminalBranch ?? ctx.state.branch
     const project = terminalBranch ? ctx.index.value.tasks.get(terminalBranch)?.projectId ?? ctx.state.project : ctx.state.project
     ctx.navigate({ view, branch, project })
-  } else if (view === 'today' || view === 'review') {
+  } else if (view === 'today' || view === 'review' || view === 'timeline') {
     ctx.searchOpen.value = false
     ctx.navigate({ view, branch: null, task: null })
   } else if (view === 'outline') {

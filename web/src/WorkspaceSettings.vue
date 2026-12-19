@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { defineAsyncComponent, nextTick, ref, shallowRef, watch } from 'vue'
+import { defineAsyncComponent, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import Icon from './Icon.vue'
 import { t } from './locale'
 import { defaultPreferences } from './preferences'
 import { canResetPreferences, settingsSections } from './settingsSections'
 import type { SettingsSection } from './settingsSections'
 import type { MotionStyle, Preferences } from './preferences'
+import { fetchSystemVersion, formatSystemVersionSummary, OFFICIAL_RELEASES_URL } from './agentCockpit'
+import type { SystemVersionInfo } from './agentCockpit'
 
 const ShortcutGuide = defineAsyncComponent(() => import('./ShortcutGuide.vue'))
 const WorkspaceCanvasSettings = defineAsyncComponent(() => import('./WorkspaceCanvasSettings.vue'))
@@ -22,8 +24,18 @@ const current = shallowRef<SettingsSection>(sections[0])
 const tabList = ref<HTMLElement>()
 const sample = ref(0)
 const visitedData = ref(false)
+const versionInfo = shallowRef<SystemVersionInfo>()
+const updatePromptVisible = ref(false)
 const pick = <K extends 'theme' | 'locale' | 'startupView'>(key: K, event: Event) =>
   emit('change', { [key]: (event.target as HTMLSelectElement).value as Preferences[K] })
+
+onMounted(() => {
+  void fetchSystemVersion().then(info => { versionInfo.value = info }, () => undefined)
+})
+
+function checkForUpdates() {
+  updatePromptVisible.value = true
+}
 
 watch(current, section => { if (section.id === 'data') visitedData.value = true })
 
@@ -88,6 +100,24 @@ function moveTab(event: KeyboardEvent) {
               <input type="checkbox" role="switch" :checked="preferences.sidebarPinned"
                 @change="emit('change', { sidebarPinned: ($event.target as HTMLInputElement).checked })">
             </label>
+            <div class="settings-version-block" data-testid="system-version-section">
+              <div class="settings-field settings-data-row">
+                <div>
+                  <h3>{{ t('版本信息') }}</h3>
+                  <p data-testid="system-version-text">{{ versionInfo ? formatSystemVersionSummary(versionInfo) : t('正在读取版本信息…') }}</p>
+                </div>
+                <button type="button" class="settings-data-button" data-testid="check-updates-btn" @click="checkForUpdates">
+                  {{ t('检查更新') }}
+                </button>
+              </div>
+              <div v-if="updatePromptVisible" class="settings-update-manual" data-testid="manual-update-panel" role="status">
+                <span>{{ t('Weave 绝不在后台自动联网检查更新。可手动前往官方 Releases 页面核对最新版本。') }}</span>
+                <a :href="OFFICIAL_RELEASES_URL" target="_blank" rel="noopener noreferrer" class="settings-update-link">
+                  {{ t('打开 GitHub Releases') }}
+                  <Icon name="external" :size="12" />
+                </a>
+              </div>
+            </div>
           </template>
           <WorkspaceCanvasSettings v-else-if="current.id === 'canvas' || current.id === 'motion'"
             v-model:sample="sample" :section="current.id" :preferences :motion :system-reduced="systemReduced" :t

@@ -33,12 +33,15 @@ const TaskBoard = defineAsyncComponent(() => import('./TaskBoard.vue'))
 const TaskInspector = defineAsyncComponent(() => import('./TaskInspector.vue'))
 const DailyFocusView = defineAsyncComponent(() => import('./DailyFocusView.vue'))
 const OutlineView = defineAsyncComponent(() => import('./OutlineView.vue'))
+const TimelineView = defineAsyncComponent(() => import('./TimelineView.vue'))
+const FocusTimerPill = defineAsyncComponent(() => import('./FocusTimerPill.vue'))
 const viewEntries = [
   { view: 'mind' as const, icon: 'mind' as const, key: '' },
   { view: 'outline' as const, icon: 'outline' as const, key: '' },
   { view: 'map' as const, icon: 'map' as const, key: 'G' },
   { view: 'leaves' as const, icon: 'branch' as const, key: 'L' },
   { view: 'board' as const, icon: 'board' as const, key: '' },
+  { view: 'timeline' as const, icon: 'timeline' as const, key: '' },
   { view: 'today' as const, icon: 'ready' as const, key: '' },
   { view: 'review' as const, icon: 'overview' as const, key: '' },
 ] as const
@@ -110,6 +113,8 @@ const detailsOpen = ref(false)
 const imagesRevision = ref(0)
 const settingsOpen = ref(false)
 const paletteOpen = ref(false)
+const cockpitOpen = ref(false)
+const focusTaskId = ref<number | null>(null)
 const interopDialog = shallowRef<{ projectId?: number; tab?: 'export' | 'import' }>()
 const quickCaptureDialog = shallowRef<QuickCapturePreset>()
 const editor = shallowRef<EditorState>()
@@ -172,6 +177,8 @@ const collapsedProjectProgress = computed(() => {
   return `${done}/${tasks.length}`
 })
 const selected = computed(() => index.value.tasks.get(state.task ?? 0))
+const focusTask = computed(() => focusTaskId.value ? index.value.tasks.get(focusTaskId.value) : undefined)
+const agentCount = computed(() => allTasks.value.filter(task => !projectIndex.value.get(task.projectId)?.archived && (task.activeRun?.status === 'running' || task.activeRun?.status === 'review')).length)
 const title = computed(() => project.value?.name ?? t('任务总览'))
 const scopeLabel = computed(() => {
   const b = (state.view === 'leaves' || filtering.value) && index.value.tasks.get(state.branch ?? 0)
@@ -190,13 +197,13 @@ watch(projectionPending, needed => {
 watch(() => state.view === 'map', isMap => {
   if (isMap && !dagreLayout.value) void loadDagreLayout().catch(() => undefined)
 }, { immediate: true })
-const emptyView = computed(() => !isDailyView.value && (projectionPending.value || !visible.value.length &&
+const emptyView = computed(() => !isDailyView.value && state.view !== 'timeline' && (projectionPending.value || !visible.value.length &&
   (!projects.value.length || state.view === 'board' || filtering.value && state.view !== 'leaves')))
 const mind = computed(() => emptyView.value || !isDiagramView.value ? undefined : canvas.value)
-watch(() => snapshot.value && !isDailyView.value && state.view !== 'leaves' && !filtering.value ? viewQuery(state) : undefined, query => {
+watch(() => snapshot.value && !isDailyView.value && state.view !== 'timeline' && state.view !== 'leaves' && !filtering.value ? viewQuery(state) : undefined, query => {
   if (query !== undefined) rememberWorkspace(localStorage, query, state.view === 'board' ? 'board' : state.view === 'map' ? 'map' : 'mind')
 }, { flush: 'post' })
-const showInspector = computed(() => state.view === 'board' || isDailyView.value || detailsOpen.value ? selected.value : undefined)
+const showInspector = computed(() => state.view === 'board' || state.view === 'timeline' || isDailyView.value || detailsOpen.value ? selected.value : undefined)
 const reviewOrigin = () => state.view === 'leaves' && reviewFrom ? parseView(reviewFrom) : undefined
 const previousView = (view: MainWorkspaceView) => lastView[view] ?? recallWorkspace(localStorage, view)
 function rememberLeavingView(next: ViewState['view']) {
@@ -232,7 +239,7 @@ const focusMindBranch = (branch: number | null) => navigate({ branch })
 const appRefs = {
   state, preferences, motion, theme, systemReduced, snapshot, projects, allTasks, projectIndex, project, index, counts,
   graph, scope, visible, selected, filtering, resumed, error, changing, navOpen, canDockSidebar, sidebarDocked,
-  sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, paletteOpen, interopDialog, quickCaptureDialog, editor, projectMenu, toast, showInspector,
+  sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, paletteOpen, cockpitOpen, focusTaskId, interopDialog, quickCaptureDialog, editor, projectMenu, toast, showInspector,
   workspaceActions, optionsButton, searchButton, navButton, emptyAdd, search, canvas, mind, board, outline, inspector,
   writeState, isDisposed: () => disposed, getRouteRevision: () => routeRevision, bumpRouteRevision: () => { routeRevision++ },
   getReviewFrom: () => reviewFrom, setReviewFrom: (v: string | undefined) => { reviewFrom = v },
@@ -316,8 +323,8 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
     <Transition name="sidebar-panel" @before-leave="hideLeavingPanel">
       <WorkspaceSidebar v-if="sidebarOverlay || sidebarDocked"
         :state :sidebar-docked="sidebarDocked" :has-snapshot="Boolean(snapshot)" :has-mind="Boolean(mind)"
-        :inert="Boolean(settingsOpen || paletteOpen || interopDialog || quickCaptureDialog)"
-        :project :active-projects="activeProjects" :archived-projects="archivedProjects" :counts :ctrl
+        :inert="Boolean(settingsOpen || paletteOpen || interopDialog || quickCaptureDialog || cockpitOpen)"
+        :project :active-projects="activeProjects" :archived-projects="archivedProjects" :counts :agent-count="agentCount" :ctrl
         :set-nav-button="setSidebarNavButton"
         @toggle-navigation="act('run', 'runToggleNavigation')"
         @switch-view="v => act('switchView', v)"
@@ -325,11 +332,12 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
         @edit-project="act('editProject')"
         @project-menu="p => { projectMenu = p }"
         @start-project-drag="(e, id) => act('startProjectDrag', e, id)"
+        @open-cockpit="act('openCockpit')"
         @open-settings="act('openSettings')"
         @open-help="act('run', 'runOpenHelp')" />
     </Transition>
 
-    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || paletteOpen || !!interopDialog || !!quickCaptureDialog || undefined">
+    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || paletteOpen || cockpitOpen || !!interopDialog || !!quickCaptureDialog || undefined">
       <header class="workspace-overlay">
         <div ref="workspaceOverlay" class="workspace-context">
           <button v-if="!sidebarDocked && !sidebarOverlay" ref="navButton" class="document-trigger" type="button"
@@ -439,12 +447,17 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             @create-task="act('addTask')" @clear-filters="clearMindFilters"
             @card-width="cardWidth => updatePreferences({ cardWidth })"
             @attach-images="(id, files) => act('run', 'runAttachDroppedImages', id, files)"
+            @start-focus="id => act('startFocus', id)"
             @edit-project="id => act('editProject', projectIndex.get(id))" />
           <DailyFocusView v-else-if="isDailyView" :mode="state.view === 'review' ? 'review' : 'today'"
             :project-id="project?.id" :projects="projectIndex" :index :selected="state.task" :busy="changing"
             :revision="snapshot?.revision"
             @select="id => act('selectTask', id)" @locate="id => act('run', 'runLocateInDiagram', id)"
             @status="(tk, st) => act('changeStatus', tk, st)" @switch-mode="m => act('switchView', m)" />
+          <TimelineView v-else-if="state.view === 'timeline'" :tasks="visible" :projects="projectIndex" :index
+            :selected="state.task" :busy="changing"
+            :save-details="(tk, d) => actAsync('saveTaskDetails', tk, d)"
+            @select="id => act('selectTask', id)" @locate="id => act('run', 'runLocateInDiagram', id)" />
           <OutlineView v-else-if="state.view === 'outline' && !emptyView" ref="outline"
             :graph :index :projects="projectIndex" :visible-tasks="filtering ? visible : undefined"
             :selected="state.task" :busy="changing"
@@ -462,19 +475,22 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
           <Transition name="inspector-panel" @before-leave="hideLeavingPanel">
             <TaskInspector v-if="showInspector" ref="inspector" :anchor="showInspector" :projects="projectIndex" :index="index" :busy="changing"
               :apply="(c, w) => actAsync('acceptImages', c, w)" :images-revision="imagesRevision"
-              :locate-in-map="state.view === 'board' || state.view === 'outline' || state.view === 'leaves' || isDailyView"
+              :locate-in-map="state.view === 'board' || state.view === 'outline' || state.view === 'leaves' || state.view === 'timeline' || isDailyView"
               :save-details="(tk, d) => actAsync('saveTaskDetails', tk, d)" :all-tasks="allTasks"
               :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
               @close="act('closeInspector')" @locate="id => act('run', 'runLocateInDiagram', id)"
+              @jump-task="id => act('jumpToTask', id)" @start-focus="id => act('startFocus', id)"
               @edit="tk => act('editTask', tk)" @status="(tk, st) => act('changeStatus', tk, st)"
               @marks="(tk, mk) => act('changeMarks', tk, mk)" @reviewed="res => act('handleTaskReviewed', res)"
               @ready="act('focusMindInspector')" />
           </Transition>
         </div>
       </div>
+      <FocusTimerPill v-if="focusTask" :task="focusTask" :busy="changing"
+        @close="act('closeFocus')" @logged="res => act('handleFocusLogged', res)" @jump-task="id => act('jumpToTask', id)" />
       <WorkspaceNotice v-if="toast !== undefined" :feedback="toast" :changing @dismiss="toast = null" @replay="c => act('replayTaskChange', c)" />
     </main>
 
-    <WorkspaceDialogs v-if="(settingsOpen || editor || projectMenu || paletteOpen || interopDialog || quickCaptureDialog) && ctrl" :ctrl />
+    <WorkspaceDialogs v-if="(settingsOpen || editor || projectMenu || paletteOpen || interopDialog || quickCaptureDialog || cockpitOpen) && ctrl" :ctrl />
   </div>
 </template>

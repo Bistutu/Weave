@@ -3,6 +3,9 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import Icon from './Icon.vue'
 import TaskImages from './TaskImages.vue'
 import { api, ApiError, message } from './api'
+import { fetchTaskBacklinks } from './agentCockpit'
+import type { TaskBacklink } from './agentCockpit'
+import { formatFocusDuration } from './focusTimer'
 import { fetchTaskRuns, latestTaskRun, runStatusLabel, safeArtifactLinks, shortCommitSha, submitTaskReview } from './taskRuns'
 import type { ReviewDecisionResponse } from './taskRuns'
 import { isUploadingImages, observeImageUploads } from './taskAttachments'
@@ -10,7 +13,7 @@ import type { ApplyImages } from './taskAttachments'
 import { taskState } from './completion'
 import { priorities, priorityLabels, statuses, statusLabels } from './model'
 import { diagramDestination, taskLocation } from './taskLocation'
-import type { Priority, Project, RecurrenceRule, Status, Task, TaskImage, TaskIndex, TaskLink, TaskRun } from './model'
+import type { AcceptanceCriterion, Priority, Project, RecurrenceRule, Status, Task, TaskImage, TaskIndex, TaskLink, TaskRun } from './model'
 import type { TaskDetails, TaskMarks } from './taskUndo'
 import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
 import { isSaveShortcut } from './shortcuts'
@@ -32,6 +35,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []; locate: [number]; edit: [Task]; status: [Task, Status]; marks: [Task, TaskMarks]; ready: []
   reviewed: [ReviewDecisionResponse]
+  jumpTask: [number]
+  startFocus: [number]
 }>()
 onMounted(() => { void nextTick(() => emit('ready')) })
 
@@ -112,6 +117,11 @@ const addingLink = ref(false)
 const newLinkUrl = ref('')
 const newLinkLabel = ref('')
 const savingField = ref(false)
+const newCriterion = ref('')
+const backlinks = shallowRef<TaskBacklink[]>([])
+const taskCriteria = computed<AcceptanceCriterion[]>(() => info.value?.acceptanceCriteria ?? [])
+const criteriaDoneCount = computed(() => taskCriteria.value.filter(c => c.done).length)
+const taskFocusSeconds = computed(() => info.value?.focusSeconds ?? task.value.focusSeconds ?? 0)
 const runs = shallowRef<TaskRun[]>([])
 const latestRun = computed(() => latestTaskRun(runs.value))
 const showAllRuns = ref(false)
@@ -180,6 +190,7 @@ function buildDetails(current: Task, patch: Partial<TaskDetails>): TaskDetails {
     deferUntil: patch.deferUntil !== undefined ? patch.deferUntil : (current.deferUntil ?? ''),
     recurrenceRule: patch.recurrenceRule !== undefined ? patch.recurrenceRule : (current.recurrenceRule ?? ''),
     tags: patch.tags ?? current.tags ?? [],
+    acceptanceCriteria: patch.acceptanceCriteria !== undefined ? patch.acceptanceCriteria : (current.acceptanceCriteria ?? []),
     dependsOn: current.dependsOn,
   }
 }
@@ -238,6 +249,23 @@ function submitLink() {
 function removeLink(index: number) {
   const next = taskLinks.value.filter((_, i) => i !== index)
   void savePatch({ links: next, link: next[0]?.url ?? '' })
+}
+
+function addCriterion() {
+  const text = newCriterion.value.trim()
+  if (!text || taskCriteria.value.length >= 32) return
+  newCriterion.value = ''
+  void savePatch({ acceptanceCriteria: [...taskCriteria.value, { text, done: false }] })
+}
+
+function toggleCriterion(index: number) {
+  const next = taskCriteria.value.map((item, i) => i === index ? { ...item, done: !item.done } : item)
+  void savePatch({ acceptanceCriteria: next })
+}
+
+function removeCriterion(index: number) {
+  const next = taskCriteria.value.filter((_, i) => i !== index)
+  void savePatch({ acceptanceCriteria: next })
 }
 
 function changePriority(event: Event) {
@@ -441,6 +469,7 @@ watch(taskId, id => {
   moreOpen.value = false
   customMarker.value = ''
   newTag.value = ''
+  newCriterion.value = ''
   addingLink.value = false
   newLinkUrl.value = ''
   newLinkLabel.value = ''
@@ -477,6 +506,17 @@ watch(() => [taskId.value, task.value.version, task.value.activeRun?.id, reload.
     if (active) runs.value = data.runs ?? []
   } catch {
     if (active && runs.value[0]?.taskId !== id) runs.value = []
+  }
+}, { immediate: true })
+watch(() => [taskId.value, task.value.version, props.index.tasks.size, reload.value] as const, async ([id], _, onCleanup) => {
+  let active = true
+  const controller = new AbortController()
+  onCleanup(() => { active = false; controller.abort() })
+  try {
+    const data = await fetchTaskBacklinks(id, controller.signal)
+    if (active) backlinks.value = data.backlinks ?? []
+  } catch {
+    if (active) backlinks.value = []
   }
 }, { immediate: true })
 onBeforeUnmount(() => {
@@ -581,10 +621,17 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               <Icon name="down" :size="11" />
             </label>
           </div>
-          <button type="button" class="text-button inspector-edit" :aria-label="t('编辑任务')"
-            :disabled="!canEdit" @click="info && emit('edit', info)">
-            <Icon name="edit" :size="15" />{{ t('编辑') }}
-          </button>
+          <div class="inspector-control-right">
+            <button type="button" class="text-button inspector-focus-btn" data-testid="inspector-focus-btn"
+              :title="t('开始专注计时') + ' · ⇧F'" :disabled="busy" @click="emit('startFocus', taskId)">
+              <Icon name="timer" :size="14" />
+              <span>{{ taskFocusSeconds > 0 ? formatFocusDuration(taskFocusSeconds, t) : t('专注') }}</span>
+            </button>
+            <button type="button" class="text-button inspector-edit" :aria-label="t('编辑任务')"
+              :disabled="!canEdit" @click="info && emit('edit', info)">
+              <Icon name="edit" :size="15" />{{ t('编辑') }}
+            </button>
+          </div>
         </div>
         <p v-if="waiting" class="inspector-blocker">{{ t('{count} 项前置任务未完成', { count: waiting }) }}</p>
         <section v-if="showHitlSection" class="inspector-review" data-testid="hitl-review" :aria-label="t('Agent 执行与验收')">
@@ -727,7 +774,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
             <div v-if="info?.notes" ref="notesTrigger" tabindex="-1" class="task-notes task-notes-md"
               :class="{ editable: canEdit && !!saveDetails }"
               :title="canEdit && saveDetails ? t('点击编辑备注') : undefined"
-              @click="($event.target as Element)?.closest('a,input,label') ? undefined : startNotesEdit()">
+              @click="($event.target as Element)?.closest('a,button,input,label') ? undefined : startNotesEdit()">
               <template v-if="noteBlocks.length">
                 <template v-for="(block, idx) in noteBlocks" :key="idx">
                   <div v-if="block.kind === 'heading'" class="md-heading" :data-level="block.level">
@@ -736,6 +783,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
                       <em v-else-if="tok.kind === 'italic'">{{ tok.text }}</em>
                       <code v-else-if="tok.kind === 'code'">{{ tok.text }}</code>
                       <a v-else-if="tok.kind === 'link'" :href="tok.href" target="_blank" rel="noopener noreferrer">{{ tok.text }}</a>
+                      <button v-else-if="tok.kind === 'taskRef'" type="button" class="md-task-ref" :data-task-ref="tok.taskId" @click.stop="emit('jumpTask', tok.taskId)">{{ tok.text }}</button>
                       <template v-else>{{ tok.text }}</template>
                     </template>
                   </div>
@@ -748,6 +796,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
                         <em v-else-if="tok.kind === 'italic'">{{ tok.text }}</em>
                         <code v-else-if="tok.kind === 'code'">{{ tok.text }}</code>
                         <a v-else-if="tok.kind === 'link'" :href="tok.href" target="_blank" rel="noopener noreferrer">{{ tok.text }}</a>
+                        <button v-else-if="tok.kind === 'taskRef'" type="button" class="md-task-ref" :data-task-ref="tok.taskId" @click.stop="emit('jumpTask', tok.taskId)">{{ tok.text }}</button>
                         <template v-else>{{ tok.text }}</template>
                       </template>
                     </span>
@@ -760,6 +809,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
                         <em v-else-if="tok.kind === 'italic'">{{ tok.text }}</em>
                         <code v-else-if="tok.kind === 'code'">{{ tok.text }}</code>
                         <a v-else-if="tok.kind === 'link'" :href="tok.href" target="_blank" rel="noopener noreferrer">{{ tok.text }}</a>
+                        <button v-else-if="tok.kind === 'taskRef'" type="button" class="md-task-ref" :data-task-ref="tok.taskId" @click.stop="emit('jumpTask', tok.taskId)">{{ tok.text }}</button>
                         <template v-else>{{ tok.text }}</template>
                       </template>
                     </span>
@@ -771,6 +821,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
                       <em v-else-if="tok.kind === 'italic'">{{ tok.text }}</em>
                       <code v-else-if="tok.kind === 'code'">{{ tok.text }}</code>
                       <a v-else-if="tok.kind === 'link'" :href="tok.href" target="_blank" rel="noopener noreferrer">{{ tok.text }}</a>
+                      <button v-else-if="tok.kind === 'taskRef'" type="button" class="md-task-ref" :data-task-ref="tok.taskId" @click.stop="emit('jumpTask', tok.taskId)">{{ tok.text }}</button>
                       <template v-else>{{ tok.text }}</template>
                     </template>
                   </p>
@@ -801,8 +852,47 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               @click="addingLink = true"><Icon name="plus" :size="13" />{{ t('添加链接') }}</button>
           </div>
         </div>
+        <section v-if="info && (taskCriteria.length || saveDetails)" class="inspector-section inspector-criteria" data-testid="acceptance-criteria">
+          <h3>
+            <span>{{ t('验收标准') }}</span>
+            <small v-if="taskCriteria.length" class="inspector-criteria-progress">{{ criteriaDoneCount }}/{{ taskCriteria.length }}</small>
+          </h3>
+          <div v-if="taskCriteria.length" class="inspector-criteria-list">
+            <div v-for="(item, idx) in taskCriteria" :key="idx" class="inspector-criterion-row" :class="{ done: item.done }">
+              <label class="inspector-criterion-check">
+                <input type="checkbox" :checked="item.done" :disabled="!canEdit || savingField" @change="toggleCriterion(idx)">
+                <span>{{ item.text }}</span>
+              </label>
+              <button v-if="saveDetails" type="button" class="icon-button inspector-link-remove" :disabled="!canEdit || savingField"
+                :aria-label="t('移除验收项')" @click="removeCriterion(idx)">
+                <Icon name="close" :size="12" />
+              </button>
+            </div>
+          </div>
+          <form v-if="saveDetails && taskCriteria.length < 32" class="inspector-criteria-form" @submit.prevent="addCriterion">
+            <input v-model="newCriterion" type="text" maxlength="240" :aria-label="t('添加验收标准')"
+              :placeholder="t('添加验收标准…')" :disabled="!canEdit || savingField">
+            <button type="submit" class="button quiet" :disabled="!canEdit || savingField || !newCriterion.trim()">{{ t('添加') }}</button>
+          </form>
+        </section>
         <TaskImages v-if="info" ref="images" :task-id="taskId" :images="info.images ?? noImages" :uploading="uploadingImages" :apply
           @changed="refreshImages" />
+        <section v-if="backlinks.length" class="inspector-section" data-testid="task-backlinks">
+          <h3>{{ t('被引用') }} <small>{{ backlinks.length }}</small></h3>
+          <div class="relations">
+            <button v-for="bl in backlinks" :key="bl.id" type="button" class="relation-item"
+              :data-backlink-task="bl.id" @click="emit('jumpTask', bl.id)">
+              <span class="task-state" :data-state="bl.status">
+                <Icon :name="bl.status" :size="15" />
+              </span>
+              <span class="relation-text">
+                {{ bl.title }}
+                <small class="relation-project">{{ bl.projectName }}{{ bl.excerpt ? ' · ' + bl.excerpt : '' }}</small>
+              </span>
+              <Icon name="chevron" :size="14" />
+            </button>
+          </div>
+        </section>
         <section v-for="list in relationLists" :key="list.label" class="inspector-section">
           <h3>{{ t(list.label) }}</h3>
           <div class="relations">
@@ -922,6 +1012,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-emoji-more svg { transition: transform var(--status-time) var(--motion-ease); }
 .inspector-emoji-more svg.rotated { transform: rotate(180deg); }
 .inspector-controls { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 12px 0 12px; }
+.inspector-control-right { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.inspector-focus-btn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .inspector-edit { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .status-select {
   display: inline-flex;
@@ -1134,6 +1226,37 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 }
 .task-notes-md pre code { padding: 0; background: transparent; }
 .task-notes-md a { color: var(--ui-link); text-decoration: underline; }
+.md-task-ref {
+  display: inline;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-brand-wash);
+  color: var(--ui-brand);
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+}
+.md-task-ref:hover { background: var(--ui-brand-wash-hover); text-decoration: underline; }
+.inspector-criteria-progress { font-variant-numeric: tabular-nums; color: var(--ui-done); }
+.inspector-criteria-list { display: grid; gap: 5px; margin-bottom: 8px; }
+.inspector-criterion-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; font-size: 12.5px; color: var(--ui-ink); }
+.inspector-criterion-row.done span { color: var(--ui-muted); text-decoration: line-through; }
+.inspector-criterion-check { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 7px; cursor: pointer; line-height: 1.45; }
+.inspector-criterion-check input { margin-top: 3px; accent-color: var(--ui-brand); }
+.inspector-criteria-form { display: flex; gap: 6px; }
+.inspector-criteria-form input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink);
+  font-size: 12px;
+}
+.inspector-criteria-form .button { min-height: 28px; padding: 0 9px; font-size: 11.5px; flex: none; }
 .inspector-links { display: grid; gap: 4px; margin-top: 8px; }
 .inspector-link-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .inspector-link-row .task-link { min-width: 0; overflow: hidden; }

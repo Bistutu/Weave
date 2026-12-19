@@ -5,6 +5,9 @@ import { message } from './api'
 import { inheritsCompletion, taskState, toggledCompletion } from './completion'
 import { dailyApi, formatShortDate, isDateOverdue, savedViewPresets } from './dailyViews'
 import type { FilterViewReply, ReviewViewReply, TodayViewReply } from './dailyViews'
+import { buildSparklineGeometry, fetchVelocityAnalytics, formatCycleHours } from './velocityAnalytics'
+import type { AnalyticsViewReply } from './velocityAnalytics'
+import { formatFocusDuration } from './focusTimer'
 import { priorityLabels, statusLabels } from './model'
 import type { Project, SavedView, Status, Task, TaskIndex } from './model'
 import { t } from './locale'
@@ -31,6 +34,7 @@ const loading = ref(false)
 const error = ref('')
 const todayData = shallowRef<TodayViewReply>()
 const reviewData = shallowRef<ReviewViewReply>()
+const analyticsData = shallowRef<AnalyticsViewReply>()
 const savedViews = shallowRef<SavedView[]>([])
 const activeSavedId = ref<number | null>(null)
 const customFilterData = shallowRef<FilterViewReply>()
@@ -65,8 +69,14 @@ async function loadData() {
       const res = await dailyApi.today(props.projectId, ctrl.signal)
       if (loadAbort === ctrl) todayData.value = res
     } else {
-      const res = await dailyApi.review(reviewDays.value, props.projectId, ctrl.signal)
-      if (loadAbort === ctrl) reviewData.value = res
+      const [res, analytics] = await Promise.all([
+        dailyApi.review(reviewDays.value, props.projectId, ctrl.signal),
+        fetchVelocityAnalytics(14, props.projectId, ctrl.signal).catch(() => undefined),
+      ])
+      if (loadAbort === ctrl) {
+        reviewData.value = res
+        analyticsData.value = analytics
+      }
     }
   } catch (e) {
     if (!ctrl.signal.aborted) error.value = message(e)
@@ -84,6 +94,8 @@ watch(() => props.revision, () => { void loadViewsList() }, { immediate: true })
 onBeforeUnmount(() => { loadAbort?.abort() })
 
 const activeSavedView = computed(() => savedViews.value.find(v => v.id === activeSavedId.value))
+const sparkline = computed(() => buildSparklineGeometry(analyticsData.value?.dailyCompleted ?? [], 280, 56))
+const topAnalyticsTags = computed(() => (analyticsData.value?.tagCounts ?? []).slice(0, 6))
 
 const todaySections = computed(() => {
   const d = todayData.value
@@ -317,6 +329,38 @@ function stateOf(task: Task) {
           <div class="daily-stat" data-tone="waiting"><span>{{ t('等待中') }}</span><strong>{{ reviewData.counts.waiting }}</strong></div>
           <div class="daily-stat" data-tone="blocked"><span>{{ t('已逾期') }}</span><strong>{{ reviewData.counts.overdue }}</strong></div>
         </div>
+        <section v-if="analyticsData" class="analytics-card" data-testid="weekly-analytics" :aria-label="t('14 日完成趋势')">
+          <div class="analytics-spark-col">
+            <div class="analytics-head">
+              <h3>{{ t('14 日完成趋势') }}</h3>
+              <small>{{ t('{count} 项完成', { count: sparkline.totalCompleted }) }}</small>
+            </div>
+            <svg class="analytics-sparkline" viewBox="0 0 280 56" role="img" :aria-label="t('近 14 天每日完成折线图')">
+              <path v-if="sparkline.areaPath" class="analytics-area" :d="sparkline.areaPath" />
+              <path v-if="sparkline.linePath" class="analytics-line" :d="sparkline.linePath" />
+              <circle v-for="dot in sparkline.dots" :key="dot.date" class="analytics-dot" :cx="dot.x" :cy="dot.y"
+                :r="dot.count > 0 ? 2.6 : 1.5">
+                <title>{{ dot.date }}: {{ dot.count }}</title>
+              </circle>
+            </svg>
+          </div>
+          <div class="analytics-metrics">
+            <div class="analytics-metric">
+              <span>{{ t('平均周期') }}</span>
+              <strong data-testid="analytics-avg-cycle">{{ formatCycleHours(analyticsData.avgCycleHours, t) }}</strong>
+            </div>
+            <div class="analytics-metric">
+              <span>{{ t('累计专注') }}</span>
+              <strong data-testid="analytics-total-focus">{{ analyticsData.totalFocusSeconds > 0 ? formatFocusDuration(analyticsData.totalFocusSeconds, t) : '—' }}</strong>
+            </div>
+            <div v-if="topAnalyticsTags.length" class="analytics-tags" data-testid="analytics-top-tags">
+              <span class="analytics-tags-label">{{ t('高频标签') }}</span>
+              <div class="analytics-tags-list">
+                <span v-for="item in topAnalyticsTags" :key="item.tag" class="daily-tag">#{{ item.tag }} <small>{{ item.count }}</small></span>
+              </div>
+            </div>
+          </div>
+        </section>
         <template v-if="reviewSections.length">
           <section v-for="sec in reviewSections" :key="sec.key" class="daily-section">
             <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.tasks.length }}</small></h3>
@@ -576,7 +620,33 @@ function stateOf(task: Task) {
 .daily-locate { flex: none; width: 28px; height: 28px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
 .daily-locate:hover { background: var(--ui-paper); color: var(--ui-brand); }
 .daily-empty { text-align: center; padding: 36px 12px; color: var(--ui-muted); font-size: 13px; }
+.analytics-card {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.3fr) minmax(200px, 1fr);
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-line-subtle);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-subtle);
+}
+.analytics-spark-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.analytics-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.analytics-head h3 { margin: 0; font-size: 12px; font-weight: 640; color: var(--ui-ink-secondary); }
+.analytics-head small { font-size: 11.5px; color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+.analytics-sparkline { width: 100%; height: 56px; display: block; overflow: visible; }
+.analytics-area { fill: color-mix(in srgb, var(--ui-brand) 12%, transparent); }
+.analytics-line { fill: none; stroke: var(--ui-brand); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.analytics-dot { fill: var(--ui-brand); }
+.analytics-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-content: start; }
+.analytics-metric { display: flex; flex-direction: column; gap: 2px; }
+.analytics-metric span { font-size: 11px; color: var(--ui-muted); }
+.analytics-metric strong { font-size: 15px; font-weight: 660; color: var(--ui-ink); font-variant-numeric: tabular-nums; }
+.analytics-tags { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 5px; }
+.analytics-tags-label { font-size: 11px; color: var(--ui-muted); }
+.analytics-tags-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.analytics-tags-list .daily-tag small { opacity: .75; margin-left: 2px; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
   .daily-shell { padding: 54px 14px 16px; }
+  .analytics-card { grid-template-columns: 1fr; }
 }
 </style>
