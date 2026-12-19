@@ -140,10 +140,10 @@ func (s *Store) RestoreTaskVersion(ctx context.Context, id int64, target int, in
 				completedAt = ""
 			}
 			_, err := tx.ExecContext(ctx, `UPDATE tasks SET title = ?, status = ?, priority = ?, markers = ?, owner = ?, notes = ?,
-				link = ?, links = ?, tags = ?, due_at = ?, defer_until = ?, recurrence_rule = ?, updated_at = ?, completed_at = ?,
+				link = ?, links = ?, tags = ?, acceptance_criteria = ?, due_at = ?, defer_until = ?, recurrence_rule = ?, updated_at = ?, completed_at = ?,
 				version = version + 1 WHERE id = ?`,
 				task.Title, task.Status, task.Priority, encodeMarkers(task.Markers), task.Owner, task.Notes,
-				task.Link, encodeTaskLinks(task.Links), encodeTags(task.Tags), task.DueAt, task.DeferUntil,
+				task.Link, encodeTaskLinks(task.Links), encodeTags(task.Tags), encodeAcceptanceCriteria(task.AcceptanceCriteria), task.DueAt, task.DeferUntil,
 				task.RecurrenceRule, nowStr, completedAt, id)
 			if err != nil {
 				return Change{}, err
@@ -158,7 +158,8 @@ func (s *Store) RestoreTaskVersion(ctx context.Context, id int64, target int, in
 				ProjectID: task.ProjectID, Status: task.Status, Priority: task.Priority,
 				Markers: task.Markers, Owner: task.Owner, Notes: task.Notes, Link: task.Link,
 				Links: task.Links, Tags: task.Tags, DueAt: task.DueAt, DeferUntil: task.DeferUntil,
-				RecurrenceRule: task.RecurrenceRule, DependsOn: task.DependsOn,
+				RecurrenceRule: task.RecurrenceRule, AcceptanceCriteria: task.AcceptanceCriteria,
+				DependsOn: task.DependsOn,
 			},
 		}
 		if from.projectID != task.ProjectID || from.parentID != task.ParentID || from.position != task.Position {

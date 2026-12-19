@@ -269,3 +269,47 @@ func TestWorkspaceWritesAndCleansUpRuntimeDiscoveryFile(t *testing.T) {
 		t.Fatalf("runtime.json was not removed on shutdown: %v", err)
 	}
 }
+
+func TestSystemVersionEndpointAndMCPSubcommandDispatch(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "workspace.db")
+	origin, stop, wait := startTestWorkspace(t, file, false)
+
+	req, err := http.NewRequest("GET", origin+"/api/v1/system/version", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(httpapi.UISessionHeader, testUIRequestKey)
+	resp, err := (&http.Client{Timeout: workspaceTestTimeout}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("system/version status = %d", resp.StatusCode)
+	}
+	var sysVer httpapi.SystemVersion
+	if err := json.NewDecoder(resp.Body).Decode(&sysVer); err != nil {
+		t.Fatal(err)
+	}
+	wantVer, wantBuild, err := appReleaseInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sysVer.Version != wantVer || sysVer.Build != wantBuild || sysVer.SchemaVersion != workspace.SchemaVersion() {
+		t.Fatalf("system/version = %+v, want version=%q build=%q schema=%d", sysVer, wantVer, wantBuild, workspace.SchemaVersion())
+	}
+
+	// Verify `mcp status --db <file>` detects the live running server!
+	var statusOut bytes.Buffer
+	if err := run(context.Background(), flag.NewFlagSet("Weave", flag.ContinueOnError), []string{"mcp", "status", "--db", file}, nil, &statusOut); err != nil {
+		t.Fatalf("mcp status failed: %v", err)
+	}
+	if !strings.Contains(statusOut.String(), "healthy") {
+		t.Fatalf("expected mcp status to report healthy runtime, got:\n%s", statusOut.String())
+	}
+
+	stop()
+	if err := wait(); err != nil {
+		t.Fatal(err)
+	}
+}

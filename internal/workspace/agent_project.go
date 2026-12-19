@@ -24,17 +24,20 @@ type AgentPlanInput struct {
 }
 
 type AgentTaskRef struct {
-	ID             int64    `json:"id"`
-	ProjectID      int64    `json:"projectId"`
-	ParentID       int64    `json:"parentId"`
-	Title          string   `json:"title"`
-	Status         string   `json:"status"`
-	Priority       string   `json:"priority,omitempty"`
-	Markers        []string `json:"markers,omitempty"`
-	Tags           []string `json:"tags,omitempty"`
-	DueAt          string   `json:"dueAt,omitempty"`
-	RecurrenceRule string   `json:"recurrenceRule,omitempty"`
-	Version        int      `json:"version"`
+	ID              int64    `json:"id"`
+	ProjectID       int64    `json:"projectId"`
+	ParentID        int64    `json:"parentId"`
+	Title           string   `json:"title"`
+	Status          string   `json:"status"`
+	Priority        string   `json:"priority,omitempty"`
+	Markers         []string `json:"markers,omitempty"`
+	Tags            []string `json:"tags,omitempty"`
+	DueAt           string   `json:"dueAt,omitempty"`
+	RecurrenceRule  string   `json:"recurrenceRule,omitempty"`
+	AcceptanceTotal int      `json:"acceptanceTotal,omitempty"`
+	AcceptanceDone  int      `json:"acceptanceDone,omitempty"`
+	FocusSeconds    int64    `json:"focusSeconds,omitempty"`
+	Version         int      `json:"version"`
 }
 
 type AgentChange struct {

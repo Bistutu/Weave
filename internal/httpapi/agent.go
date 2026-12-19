@@ -329,8 +329,8 @@ func (a *routes) agentClientConfig(connection AgentConnection) http.HandlerFunc 
 		if clientName == "" {
 			clientName = "claude"
 		}
-		if clientName != "claude" && clientName != "cursor" && clientName != "codex" {
-			result(w, 0, nil, workspace.InvalidInput("仅支持生成 claude、cursor 或 codex 的 MCP 配置。"))
+		if clientName != "claude" && clientName != "cursor" && clientName != "codex" && clientName != "antigravity" {
+			result(w, 0, nil, workspace.InvalidInput("仅支持生成 claude、cursor、codex 或 antigravity 的 MCP 配置。"))
 			return
 		}
 		command := connection.Command
@@ -393,6 +393,19 @@ func (a *routes) agentClientConfig(connection AgentConnection) http.HandlerFunc 
 		case "cursor":
 			resp.Format = "json"
 			resp.Filename = ".cursor/mcp.json"
+			encoded, _ := json.MarshalIndent(map[string]any{
+				"mcpServers": map[string]any{
+					serverName: map[string]any{
+						"command": command,
+						"args":    args,
+						"env":     env,
+					},
+				},
+			}, "", "  ")
+			resp.Snippet = string(encoded)
+		case "antigravity":
+			resp.Format = "json"
+			resp.Filename = "~/.gemini/antigravity/mcp_config.json"
 			encoded, _ := json.MarshalIndent(map[string]any{
 				"mcpServers": map[string]any{
 					serverName: map[string]any{
@@ -814,7 +827,9 @@ func (a *routes) agentResult(w http.ResponseWriter, r *http.Request, status int,
 		if slices.Contains(allowed, task.ProjectID) {
 			visible.Tasks = append(visible.Tasks, workspace.AgentTaskRef{ID: task.ID, ProjectID: task.ProjectID,
 				ParentID: task.ParentID, Title: task.Title, Status: task.Status, Priority: task.Priority,
-				Markers: task.Markers, Tags: task.Tags, DueAt: task.DueAt, RecurrenceRule: task.RecurrenceRule, Version: task.Version})
+				Markers: task.Markers, Tags: task.Tags, DueAt: task.DueAt, RecurrenceRule: task.RecurrenceRule,
+				AcceptanceTotal: task.AcceptanceTotal, AcceptanceDone: task.AcceptanceDone,
+				FocusSeconds: task.FocusSeconds, Version: task.Version})
 		}
 	}
 	agentReply(w, r, status, visible, nil)

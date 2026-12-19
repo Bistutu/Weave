@@ -113,9 +113,9 @@ func TestAgentDiscoversCreatesReadsAndUpdatesAPlan(t *testing.T) {
 		!strings.Contains(result.Instructions, "local Weave workspace") {
 		t.Fatalf("incorrect Weave identity: %+v", result)
 	}
-	// 9 weave_* core tools + 5 legacy parallel_* aliases = 14 tools (media disabled by default).
+	// 10 weave_* core tools + 5 legacy parallel_* aliases = 15 tools (media disabled by default).
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 14 {
+	if err != nil || len(tools.Tools) != 15 {
 		t.Fatalf("catalog: got %d tools (%+v), err=%v", len(tools.Tools), tools, err)
 	}
 	for _, tool := range tools.Tools {
@@ -271,10 +271,10 @@ func TestWeaveMCPv2FullLifecycleConcurrencyMediaAndPortDiscovery(t *testing.T) {
 	api := &client{base: discoveredBase, token: discoveredToken, runtimeDir: runtimeDir, autoDiscover: true, http: httpServer.Client()}
 	session := connectTestWithOptions(t, ctx, api, serverOptions{readOnly: false, allowImages: true})
 
-	// 9 core + 2 media + 5 legacy = 16 tools.
+	// 10 core + 2 media + 5 legacy = 17 tools.
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 16 {
-		t.Fatalf("expected 16 tools with media enabled, got %d (%v)", len(tools.Tools), err)
+	if err != nil || len(tools.Tools) != 17 {
+		t.Fatalf("expected 17 tools with media enabled, got %d (%v)", len(tools.Tools), err)
 	}
 	call := func(name string, input any) *mcp.CallToolResult {
 		t.Helper()

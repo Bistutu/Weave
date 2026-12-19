@@ -501,6 +501,7 @@ func (s *Store) AgentSearchTasks(ctx context.Context, allowed []int64, q AgentSe
 		t.Notes = ""
 		t.Link = ""
 		t.Links = nil
+		t.AcceptanceCriteria = nil
 		filteredDeps := make([]int64, 0, len(t.DependsOn))
 		for _, dep := range t.DependsOn {
 			if allowedTaskIDs[dep] {
@@ -1013,9 +1014,10 @@ type SubmitReviewInput struct {
 	CommitSHA     string     `json:"commitSha,omitempty" jsonschema:"Git commit SHA"`
 	DiffSummary   string     `json:"diffSummary,omitempty" jsonschema:"Summary of changes / diff"`
 	TestSummary   string     `json:"testSummary,omitempty" jsonschema:"Summary of verification / test results"`
-	ArtifactLinks []TaskLink `json:"artifactLinks,omitempty" jsonschema:"Optional HTTP/HTTPS artifact links (PR, preview, logs)"`
-	Notes         *string    `json:"notes,omitempty" jsonschema:"Optional updated task notes"`
-	RequestID     string     `json:"requestId,omitempty" jsonschema:"Optional UUID for idempotent retry"`
+	ArtifactLinks      []TaskLink             `json:"artifactLinks,omitempty" jsonschema:"Optional HTTP/HTTPS artifact links (PR, preview, logs)"`
+	Notes              *string                `json:"notes,omitempty" jsonschema:"Optional updated task notes"`
+	AcceptanceCriteria *[]AcceptanceCriterion `json:"acceptanceCriteria,omitempty" jsonschema:"Optional updated acceptance criteria checklist (up to 32 items)"`
+	RequestID          string                 `json:"requestId,omitempty" jsonschema:"Optional UUID for idempotent retry"`
 }
 
 type SubmitReviewResult struct {
@@ -1062,6 +1064,13 @@ func (s *Store) SubmitTaskForReview(ctx context.Context, allowed []int64, input 
 	if input.Notes != nil && utf8.RuneCountInString(strings.TrimSpace(*input.Notes)) > 4000 {
 		return SubmitReviewResult{}, InvalidInput("备注最多 4,000 个字符。")
 	}
+	var cleanCriteria []AcceptanceCriterion
+	if input.AcceptanceCriteria != nil {
+		cleanCriteria, err = validateAcceptanceCriteria(*input.AcceptanceCriteria)
+		if err != nil {
+			return SubmitReviewResult{}, err
+		}
+	}
 
 	nowStr := nowUTC()
 	var outTask Task
@@ -1075,16 +1084,19 @@ func (s *Store) SubmitTaskForReview(ctx context.Context, allowed []int64, input 
 		if err := checkVersion(tx.QueryRowContext(ctx, "SELECT version FROM tasks WHERE id = ?", input.TaskID), input.Version); err != nil {
 			return Change{}, err
 		}
+		setClauses := []string{"status = 'review'", "completed_at = ''", "updated_at = ?", "version = version + 1"}
+		updateArgs := []any{nowStr}
 		if input.Notes != nil {
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'review', notes = ?, completed_at = '', updated_at = ?, version = version + 1 WHERE id = ?",
-				strings.TrimSpace(*input.Notes), nowStr, input.TaskID); err != nil {
-				return Change{}, err
-			}
-		} else {
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'review', completed_at = '', updated_at = ?, version = version + 1 WHERE id = ?",
-				nowStr, input.TaskID); err != nil {
-				return Change{}, err
-			}
+			setClauses = append(setClauses, "notes = ?")
+			updateArgs = append(updateArgs, strings.TrimSpace(*input.Notes))
+		}
+		if input.AcceptanceCriteria != nil {
+			setClauses = append(setClauses, "acceptance_criteria = ?")
+			updateArgs = append(updateArgs, encodeAcceptanceCriteria(cleanCriteria))
+		}
+		updateArgs = append(updateArgs, input.TaskID)
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET "+strings.Join(setClauses, ", ")+" WHERE id = ?", updateArgs...); err != nil {
+			return Change{}, err
 		}
 
 		// Locate target run or latest running run on this task.
@@ -1337,8 +1349,9 @@ type ReportDiscoveredInput struct {
 	Status       string   `json:"status,omitempty" jsonschema:"Initial status (defaults to todo)"`
 	Priority     string   `json:"priority,omitempty" jsonschema:"Optional priority: urgent, high, medium, low"`
 	Owner        string   `json:"owner,omitempty" jsonschema:"Optional owner"`
-	Notes        string   `json:"notes,omitempty" jsonschema:"Optional notes / acceptance criteria"`
-	Tags         []string `json:"tags,omitempty" jsonschema:"Optional tags"`
+	Notes              string                `json:"notes,omitempty" jsonschema:"Optional notes / acceptance criteria"`
+	AcceptanceCriteria []AcceptanceCriterion `json:"acceptanceCriteria,omitempty" jsonschema:"Optional acceptance criteria checklist (up to 32 items)"`
+	Tags               []string              `json:"tags,omitempty" jsonschema:"Optional tags"`
 	DueAt        string   `json:"dueAt,omitempty" jsonschema:"Optional due date"`
 	BlocksSource bool     `json:"blocksSource,omitempty" jsonschema:"If true, adds a blocking edge so sourceTaskId is blocked until the new task is done"`
 	RequestID    string   `json:"requestId,omitempty" jsonschema:"Optional UUID for idempotent retry"`
@@ -1406,13 +1419,14 @@ func (s *Store) ReportDiscoveredTask(ctx context.Context, allowed []int64, input
 		}
 
 		fields := TaskFields{
-			ProjectID: projectID,
-			Status:    status,
-			Priority:  input.Priority,
-			Owner:     input.Owner,
-			Notes:     input.Notes,
-			Tags:      input.Tags,
-			DueAt:     input.DueAt,
+			ProjectID:          projectID,
+			Status:             status,
+			Priority:           input.Priority,
+			Owner:              input.Owner,
+			Notes:              input.Notes,
+			AcceptanceCriteria: input.AcceptanceCriteria,
+			Tags:               input.Tags,
+			DueAt:              input.DueAt,
 		}
 		if err := fields.validate(); err != nil {
 			return Change{}, err
@@ -1476,9 +1490,10 @@ func (s *Store) ReportDiscoveredTask(ctx context.Context, allowed []int64, input
 }
 
 type AgentStatusUpdateItem struct {
-	ID      int64  `json:"id" jsonschema:"Task ID"`
-	Version int    `json:"version" jsonschema:"Expected task version"`
-	Status  string `json:"status" jsonschema:"New status: todo, doing, waiting, review or done"`
+	ID                 int64                  `json:"id" jsonschema:"Task ID"`
+	Version            int                    `json:"version" jsonschema:"Expected task version"`
+	Status             string                 `json:"status" jsonschema:"New status: todo, doing, waiting, review or done"`
+	AcceptanceCriteria *[]AcceptanceCriterion `json:"acceptanceCriteria,omitempty" jsonschema:"Optional replacement acceptance criteria checklist (up to 32 items)"`
 }
 
 type AgentReorderItem struct {
@@ -1514,7 +1529,8 @@ func taskToAgentRef(t Task) AgentTaskRef {
 	return AgentTaskRef{
 		ID: t.ID, ProjectID: t.ProjectID, ParentID: t.ParentID, Title: t.Title, Status: t.Status,
 		Priority: t.Priority, Markers: t.Markers, Tags: t.Tags, DueAt: t.DueAt,
-		RecurrenceRule: t.RecurrenceRule, Version: t.Version,
+		RecurrenceRule: t.RecurrenceRule, AcceptanceTotal: t.AcceptanceTotal,
+		AcceptanceDone: t.AcceptanceDone, FocusSeconds: t.FocusSeconds, Version: t.Version,
 	}
 }
 
@@ -1541,12 +1557,20 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 	}
 
 	// Pre-validate status updates before entering transaction.
-	for _, u := range input.StatusUpdates {
+	for i := range input.StatusUpdates {
+		u := &input.StatusUpdates[i]
 		if u.ID < 1 || u.Version < 1 {
 			return AgentBatchMutateResult{}, InvalidInput("状态更新须提供有效的任务编号与版本。")
 		}
 		if err := validateStatus(u.Status); err != nil {
 			return AgentBatchMutateResult{}, err
+		}
+		if u.AcceptanceCriteria != nil {
+			cleaned, err := validateAcceptanceCriteria(*u.AcceptanceCriteria)
+			if err != nil {
+				return AgentBatchMutateResult{}, err
+			}
+			u.AcceptanceCriteria = &cleaned
 		}
 	}
 	for _, r := range input.Reorders {
@@ -1699,9 +1723,16 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 					return Change{}, err
 				}
 				completedAt := nextCompletedTimestamp(oldStatus, u.Status, oldCompletedAt, nowStr)
-				if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = ?, updated_at = ?, completed_at = ?, version = version + 1 WHERE id = ?",
-					u.Status, nowStr, completedAt, u.ID); err != nil {
-					return Change{}, err
+				if u.AcceptanceCriteria != nil {
+					if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = ?, acceptance_criteria = ?, updated_at = ?, completed_at = ?, version = version + 1 WHERE id = ?",
+						u.Status, encodeAcceptanceCriteria(*u.AcceptanceCriteria), nowStr, completedAt, u.ID); err != nil {
+						return Change{}, err
+					}
+				} else {
+					if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = ?, updated_at = ?, completed_at = ?, version = version + 1 WHERE id = ?",
+						u.Status, nowStr, completedAt, u.ID); err != nil {
+						return Change{}, err
+					}
 				}
 				task, err := readTask(ctx, tx, u.ID)
 				if err != nil {

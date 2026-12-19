@@ -19,8 +19,18 @@ import (
 
 type Handler struct {
 	http.Handler
+	api           *routes
 	backups       *backupFiles
 	stopRevisions context.CancelFunc
+}
+
+// SetReleaseInfo configures the embedded version and build metadata reported by GET /api/v1/system/version.
+func (h *Handler) SetReleaseInfo(version, build string) {
+	if h == nil || h.api == nil {
+		return
+	}
+	h.api.releaseVersion = version
+	h.api.releaseBuild = build
 }
 
 // StopRevisionStreams releases long-lived listeners while the server drains active requests.
@@ -84,8 +94,13 @@ func New(store *workspace.Store, assets fs.FS, host string, connection AgentConn
 	app.HandleFunc("POST /api/v1/sync/jsonl/export", api.exportSyncJSONL)
 	app.HandleFunc("POST /api/v1/sync/jsonl/import", api.importSyncJSONL)
 	app.HandleFunc("POST /api/v1/capture", api.quickCapture)
+	app.HandleFunc("GET /api/v1/runs/active", api.activeRuns)
 	app.HandleFunc("GET /api/v1/tasks/{id}/runs", withID(api.taskRuns))
+	app.HandleFunc("POST /api/v1/tasks/{id}/runs/{runId}/release", withID(api.releaseTaskRun))
 	app.HandleFunc("POST /api/v1/tasks/{id}/review", withID(api.reviewTask))
+	app.HandleFunc("GET /api/v1/tasks/{id}/backlinks", withID(api.taskBacklinks))
+	app.HandleFunc("POST /api/v1/tasks/{id}/focus", withID(api.logTaskFocus))
+	app.HandleFunc("GET /api/v1/system/version", api.systemVersion)
 	app.HandleFunc("POST /api/plans", api.createPlan)
 	app.HandleFunc("POST /api/backup", api.prepareBackup)
 	app.HandleFunc("POST /api/backup/import", api.importBackup)
@@ -111,6 +126,7 @@ func New(store *workspace.Store, assets fs.FS, host string, connection AgentConn
 	app.HandleFunc("POST /api/v1/views", api.createSavedView)
 	app.HandleFunc("GET /api/v1/views/today", api.todayView)
 	app.HandleFunc("GET /api/v1/views/review", api.reviewView)
+	app.HandleFunc("GET /api/v1/views/analytics", api.analyticsView)
 	app.HandleFunc("PATCH /api/v1/views/{id}", withID(api.updateSavedView))
 	app.HandleFunc("DELETE /api/v1/views/{id}", withID(api.deleteSavedView))
 	app.HandleFunc("POST /api/trash/projects/{id}/restore", withID(api.restoreTrashedProject))
@@ -166,7 +182,7 @@ func New(store *workspace.Store, assets fs.FS, host string, connection AgentConn
 		}
 		mux.ServeHTTP(w, r)
 	})
-	return &Handler{Handler: handler, backups: &api.backups, stopRevisions: stopRevisions}
+	return &Handler{Handler: handler, api: api, backups: &api.backups, stopRevisions: stopRevisions}
 }
 
 type routes struct {
@@ -176,6 +192,8 @@ type routes struct {
 	agentGrant      agentAuthorization
 	syncState       syncStateController
 	cachedWorkspace atomic.Pointer[workspaceReply]
+	releaseVersion  string
+	releaseBuild    string
 }
 
 type recordHandler func(http.ResponseWriter, *http.Request, int64)

@@ -20,10 +20,12 @@ type TaskPatch struct {
 	Tags              *[]string   `json:"tags,omitempty" jsonschema:"Replacement tags (up to 16). Use an empty list to clear"`
 	DueAt             *string     `json:"dueAt,omitempty" jsonschema:"Due date/time (RFC3339 or YYYY-MM-DD). Use an empty string to clear"`
 	DeferUntil        *string     `json:"deferUntil,omitempty" jsonschema:"Defer-until date/time (RFC3339 or YYYY-MM-DD). Use an empty string to clear"`
-	RecurrenceRule    *string     `json:"recurrenceRule,omitempty" jsonschema:"Recurrence rule: daily, weekdays, weekly, monthly, or empty string to clear"`
-	AdvanceRecurrence *bool       `json:"advanceRecurrence,omitempty" jsonschema:"When completing a recurring task, spawn the next occurrence (defaults to true)"`
-	DependsOn         *[]int64    `json:"dependsOn,omitempty" jsonschema:"Replacement prerequisite task IDs. Use an empty list to clear"`
-	ParentID          *int64      `json:"parentId,omitempty" jsonschema:"Move below this task in the same project. Use 0 for the project root"`
+	RecurrenceRule     *string                `json:"recurrenceRule,omitempty" jsonschema:"Recurrence rule: daily, weekdays, weekly, monthly, or empty string to clear"`
+	AdvanceRecurrence  *bool                  `json:"advanceRecurrence,omitempty" jsonschema:"When completing a recurring task, spawn the next occurrence (defaults to true)"`
+	AcceptanceCriteria *[]AcceptanceCriterion `json:"acceptanceCriteria,omitempty" jsonschema:"Replacement acceptance criteria checklist (up to 32 items). Use an empty list to clear"`
+	FocusSeconds       *int64                 `json:"focusSeconds,omitempty" jsonschema:"Replacement total focus seconds (>= 0)"`
+	DependsOn          *[]int64               `json:"dependsOn,omitempty" jsonschema:"Replacement prerequisite task IDs. Use an empty list to clear"`
+	ParentID           *int64                 `json:"parentId,omitempty" jsonschema:"Move below this task in the same project. Use 0 for the project root"`
 }
 
 // PatchTask merges just the supplied fields against the chosen version. The
@@ -39,7 +41,8 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 	if patch.Title == nil && patch.Status == nil && patch.Priority == nil && patch.Markers == nil &&
 		patch.Owner == nil && patch.Notes == nil && patch.Link == nil && patch.Links == nil &&
 		patch.Tags == nil && patch.DueAt == nil && patch.DeferUntil == nil &&
-		patch.RecurrenceRule == nil && patch.DependsOn == nil && patch.ParentID == nil {
+		patch.RecurrenceRule == nil && patch.AcceptanceCriteria == nil && patch.FocusSeconds == nil &&
+		patch.DependsOn == nil && patch.ParentID == nil {
 		return Change{}, InvalidInput("请选择要修改的任务字段。")
 	}
 	return s.writeTaskChangeInProject(ctx, patch.RequestID, "patch", id, scope, patch, func(tx *sql.Tx) (Change, error) {
@@ -57,7 +60,8 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 				ProjectID: task.ProjectID, Status: task.Status, Priority: task.Priority,
 				Markers: task.Markers, Owner: task.Owner, Notes: task.Notes, Link: task.Link,
 				Links: task.Links, Tags: task.Tags, DueAt: task.DueAt, DeferUntil: task.DeferUntil,
-				RecurrenceRule: task.RecurrenceRule, DependsOn: task.DependsOn,
+				RecurrenceRule: task.RecurrenceRule, AcceptanceCriteria: task.AcceptanceCriteria,
+				DependsOn: task.DependsOn,
 			},
 		}
 		if patch.Title != nil {
@@ -105,6 +109,12 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 		}
 		if patch.RecurrenceRule != nil {
 			edit.RecurrenceRule = *patch.RecurrenceRule
+		}
+		if patch.AcceptanceCriteria != nil {
+			edit.AcceptanceCriteria = *patch.AcceptanceCriteria
+		}
+		if patch.FocusSeconds != nil {
+			edit.FocusSeconds = patch.FocusSeconds
 		}
 		if patch.DependsOn != nil {
 			edit.DependsOn = *patch.DependsOn

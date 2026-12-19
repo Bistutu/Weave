@@ -47,9 +47,11 @@ type taskPayload struct {
 	Owner          string                   `json:"owner"`
 	Notes          string                   `json:"notes"`
 	Link           string                   `json:"link"`
-	Links          []workspace.TaskLink     `json:"links"`
-	Tags           []string                 `json:"tags"`
-	CreatedAt      string                   `json:"createdAt"`
+	Links              []workspace.TaskLink            `json:"links"`
+	Tags               []string                        `json:"tags"`
+	AcceptanceCriteria []workspace.AcceptanceCriterion `json:"acceptanceCriteria"`
+	FocusSeconds       int64                           `json:"focusSeconds"`
+	CreatedAt          string                          `json:"createdAt"`
 	UpdatedAt      string                   `json:"updatedAt"`
 	CompletedAt    string                   `json:"completedAt"`
 	DueAt          string                   `json:"dueAt"`
@@ -384,9 +386,11 @@ func ResolveWorkspaceOps(allOps []OpRecord, preserveClientIDs ...string) Resolut
 			Owner:          t.Owner,
 			Notes:          t.Notes,
 			Link:           t.Link,
-			Links:          t.Links,
-			Tags:           t.Tags,
-			CreatedAt:      t.CreatedAt,
+			Links:              t.Links,
+			Tags:               t.Tags,
+			AcceptanceCriteria: t.AcceptanceCriteria,
+			FocusSeconds:       t.FocusSeconds,
+			CreatedAt:          t.CreatedAt,
 			UpdatedAt:      t.UpdatedAt,
 			CompletedAt:    t.CompletedAt,
 			DueAt:          t.DueAt,

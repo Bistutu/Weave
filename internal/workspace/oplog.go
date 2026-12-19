@@ -458,8 +458,10 @@ func recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change) error {
 			"notes":          fullTask.Notes,
 			"link":           fullTask.Link,
 			"links":          fullTask.Links,
-			"tags":           fullTask.Tags,
-			"createdAt":      fullTask.CreatedAt,
+			"tags":               fullTask.Tags,
+			"acceptanceCriteria": fullTask.AcceptanceCriteria,
+			"focusSeconds":       fullTask.FocusSeconds,
+			"createdAt":          fullTask.CreatedAt,
 			"updatedAt":      fullTask.UpdatedAt,
 			"completedAt":    fullTask.CompletedAt,
 			"dueAt":          fullTask.DueAt,
@@ -779,8 +781,10 @@ func (s *Store) BootstrapOpLog(ctx context.Context) error {
 			"notes":          t.Notes,
 			"link":           t.Link,
 			"links":          t.Links,
-			"tags":           t.Tags,
-			"createdAt":      t.CreatedAt,
+			"tags":               t.Tags,
+			"acceptanceCriteria": t.AcceptanceCriteria,
+			"focusSeconds":       t.FocusSeconds,
+			"createdAt":          t.CreatedAt,
 			"updatedAt":      t.UpdatedAt,
 			"completedAt":    t.CompletedAt,
 			"dueAt":          t.DueAt,
@@ -822,9 +826,11 @@ type SyncedTask struct {
 	Owner          string
 	Notes          string
 	Link           string
-	Links          []TaskLink
-	Tags           []string
-	CreatedAt      string
+	Links              []TaskLink
+	Tags               []string
+	AcceptanceCriteria []AcceptanceCriterion
+	FocusSeconds       int64
+	CreatedAt          string
 	UpdatedAt      string
 	CompletedAt    string
 	DueAt          string
@@ -1101,11 +1107,13 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		if !found {
 			err := tx.QueryRowContext(ctx, `INSERT INTO tasks(
 				project_id, title, status, priority, markers, owner, notes, link, links, tags,
+				acceptance_criteria, focus_seconds,
 				created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule,
 				parent_id, position, sort_key
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) RETURNING id`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) RETURNING id`,
 				projID, st.Title, status, priority, encodeMarkers(st.Markers), st.Owner, st.Notes,
 				st.Link, encodeTaskLinks(st.Links), encodeTags(st.Tags),
+				encodeAcceptanceCriteria(st.AcceptanceCriteria), max(st.FocusSeconds, 0),
 				createdAt, updatedAt, completedAt, st.DueAt, st.DeferUntil, recRule,
 				pos, sortKey).Scan(&localID)
 			if err != nil {
@@ -1121,21 +1129,26 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 			if err != nil {
 				return SyncApplyResult{}, err
 			}
+			nextFocus := max(st.FocusSeconds, cur.FocusSeconds)
 			if cur.ProjectID != projID || cur.Title != st.Title || cur.Status != status ||
 				cur.Priority != priority || encodeMarkers(cur.Markers) != encodeMarkers(st.Markers) ||
 				cur.Owner != st.Owner || cur.Notes != st.Notes || cur.Link != st.Link ||
 				encodeTaskLinks(cur.Links) != encodeTaskLinks(st.Links) ||
 				encodeTags(cur.Tags) != encodeTags(st.Tags) ||
+				encodeAcceptanceCriteria(cur.AcceptanceCriteria) != encodeAcceptanceCriteria(st.AcceptanceCriteria) ||
+				cur.FocusSeconds != nextFocus ||
 				cur.DueAt != st.DueAt || cur.DeferUntil != st.DeferUntil ||
 				cur.RecurrenceRule != recRule || cur.SortKey != sortKey || cur.Position != pos ||
 				cur.CompletedAt != completedAt {
 				if _, err := tx.ExecContext(ctx, `UPDATE tasks SET
 					project_id = ?, title = ?, status = ?, priority = ?, markers = ?, owner = ?,
-					notes = ?, link = ?, links = ?, tags = ?, updated_at = ?, completed_at = ?,
+					notes = ?, link = ?, links = ?, tags = ?, acceptance_criteria = ?, focus_seconds = ?,
+					updated_at = ?, completed_at = ?,
 					due_at = ?, defer_until = ?, recurrence_rule = ?, position = ?, sort_key = ?,
 					version = version + 1 WHERE id = ?`,
 					projID, st.Title, status, priority, encodeMarkers(st.Markers), st.Owner,
 					st.Notes, st.Link, encodeTaskLinks(st.Links), encodeTags(st.Tags),
+					encodeAcceptanceCriteria(st.AcceptanceCriteria), nextFocus,
 					updatedAt, completedAt, st.DueAt, st.DeferUntil, recRule, pos, sortKey, localID); err != nil {
 					return SyncApplyResult{}, err
 				}
@@ -1295,9 +1308,11 @@ type JSONLTaskRecord struct {
 	Owner          string     `json:"owner,omitempty"`
 	Notes          string     `json:"notes,omitempty"`
 	Link           string     `json:"link,omitempty"`
-	Links          []TaskLink `json:"links,omitempty"`
-	Tags           []string   `json:"tags,omitempty"`
-	CreatedAt      string     `json:"createdAt,omitempty"`
+	Links              []TaskLink            `json:"links,omitempty"`
+	Tags               []string              `json:"tags,omitempty"`
+	AcceptanceCriteria []AcceptanceCriterion `json:"acceptanceCriteria,omitempty"`
+	FocusSeconds       int64                 `json:"focusSeconds,omitempty"`
+	CreatedAt          string                `json:"createdAt,omitempty"`
 	UpdatedAt      string     `json:"updatedAt,omitempty"`
 	CompletedAt    string     `json:"completedAt,omitempty"`
 	DueAt          string     `json:"dueAt,omitempty"`
@@ -1347,11 +1362,13 @@ func (s *Store) ImportJSONLRecords(ctx context.Context, projects []JSONLProjectR
 		if _, err := validateTitle(t.Title); err != nil {
 			return JSONLImportResult{}, err
 		}
+		focus := t.FocusSeconds
 		fields := TaskFields{
 			ProjectID: t.ProjectID, Status: t.Status, Priority: t.Priority,
 			Markers: t.Markers, Owner: t.Owner, Notes: t.Notes, Link: t.Link,
 			Links: t.Links, Tags: t.Tags, DueAt: t.DueAt, DeferUntil: t.DeferUntil,
-			RecurrenceRule: t.RecurrenceRule,
+			RecurrenceRule: t.RecurrenceRule, AcceptanceCriteria: t.AcceptanceCriteria,
+			FocusSeconds: &focus,
 		}
 		if err := fields.validate(); err != nil {
 			return JSONLImportResult{}, err
@@ -1433,11 +1450,13 @@ func (s *Store) ImportJSONLRecords(ctx context.Context, projects []JSONLProjectR
 		taskIDMap := make(map[int64]int64, len(tasks))
 		addedTasks := make([]Task, 0, len(tasks))
 		for _, t := range tasks {
+			focus := t.FocusSeconds
 			fields := TaskFields{
 				ProjectID: projIDMap[t.ProjectID], Status: t.Status, Priority: t.Priority,
 				Markers: t.Markers, Owner: t.Owner, Notes: t.Notes, Link: t.Link,
 				Links: t.Links, Tags: t.Tags, DueAt: t.DueAt, DeferUntil: t.DeferUntil,
-				RecurrenceRule: t.RecurrenceRule,
+				RecurrenceRule: t.RecurrenceRule, AcceptanceCriteria: t.AcceptanceCriteria,
+				FocusSeconds: &focus,
 			}
 			_ = fields.validate()
 			sk := t.SortKey

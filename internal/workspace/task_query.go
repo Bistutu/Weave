@@ -179,12 +179,12 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery, useFTS5 bool
 	for rows.Next() {
 		var task Task
 		if needsFullRow {
-			var rawMarkers, rawTags, fullNotes, fullLink, rawLinks string
+			var rawMarkers, rawTags, rawCriteria, fullNotes, fullLink, rawLinks string
 			task.DependsOn = emptyDependencies
 			if err := rows.Scan(&task.ID, &task.ProjectID, &task.Title, &task.Status, &task.Priority,
 				&rawMarkers, &task.Owner, &task.Version, &task.ParentID, &task.Position, &task.SortKey,
 				&task.CreatedAt, &task.UpdatedAt, &task.CompletedAt, &task.DueAt, &task.DeferUntil,
-				&task.RecurrenceRule, &rawTags, &fullNotes, &fullLink, &rawLinks); err != nil {
+				&task.RecurrenceRule, &rawTags, &rawCriteria, &task.FocusSeconds, &fullNotes, &fullLink, &rawLinks); err != nil {
 				return nil, 0, err
 			}
 			matched, _, _ := matchTaskFields(task.ID, task.Title, fullNotes, task.Owner, rawMarkers, rawTags, fullLink, rawLinks, terms)
@@ -193,6 +193,8 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery, useFTS5 bool
 			}
 			task.Markers = decodeMarkers(rawMarkers)
 			task.Tags = decodeTags(rawTags)
+			criteria := decodeAcceptanceCriteria(rawCriteria)
+			task.AcceptanceTotal, task.AcceptanceDone = countAcceptanceCriteria(criteria)
 			task.NoteSnippet = noteSnippet(fullNotes)
 			task.HasLink = fullLink != "" || (rawLinks != "" && rawLinks != "[]")
 		} else if err := scanTask(rows, &task, false); err != nil {

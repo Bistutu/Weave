@@ -24,6 +24,11 @@ type TaskLink struct {
 	Label string `json:"label,omitempty"`
 }
 
+type AcceptanceCriterion struct {
+	Text string `json:"text" jsonschema:"Concrete acceptance criterion text (1 to 240 chars)"`
+	Done bool   `json:"done" jsonschema:"Whether this acceptance criterion is satisfied"`
+}
+
 const (
 	DepKindBlocks         = "blocks"
 	DepKindDiscoveredFrom = "discovered_from"
@@ -83,14 +88,18 @@ type Task struct {
 	DeferUntil      string            `json:"deferUntil,omitempty"`
 	RecurrenceRule  string            `json:"recurrenceRule,omitempty"`
 	NoteSnippet     string            `json:"noteSnippet,omitempty"`
-	ImageCount      int               `json:"imageCount,omitempty"`
-	CoverImageID    int64             `json:"coverImageId,omitempty"`
-	HasLink         bool              `json:"hasLink,omitempty"`
-	DependsOn       []int64           `json:"dependsOn"`
-	DependencyEdges []DependencyEdge  `json:"dependencyEdges,omitempty"`
-	ActiveRun       *ActiveRunSummary `json:"activeRun,omitempty"`
-	Version         int               `json:"version"`
-	Images          []TaskImage       `json:"images,omitempty"`
+	ImageCount         int                   `json:"imageCount,omitempty"`
+	CoverImageID       int64                 `json:"coverImageId,omitempty"`
+	HasLink            bool                  `json:"hasLink,omitempty"`
+	AcceptanceCriteria []AcceptanceCriterion `json:"acceptanceCriteria,omitempty"`
+	AcceptanceTotal    int                   `json:"acceptanceTotal,omitempty"`
+	AcceptanceDone     int                   `json:"acceptanceDone,omitempty"`
+	FocusSeconds       int64                 `json:"focusSeconds,omitempty"`
+	DependsOn          []int64               `json:"dependsOn"`
+	DependencyEdges    []DependencyEdge      `json:"dependencyEdges,omitempty"`
+	ActiveRun          *ActiveRunSummary     `json:"activeRun,omitempty"`
+	Version            int                   `json:"version"`
+	Images             []TaskImage           `json:"images,omitempty"`
 }
 
 type SavedView struct {
@@ -187,19 +196,21 @@ type ProjectArchiveToggle struct {
 }
 
 type TaskFields struct {
-	ProjectID      int64      `json:"projectId"`
-	Status         string     `json:"status"`
-	Priority       string     `json:"priority,omitempty"`
-	Markers        []string   `json:"markers,omitempty"`
-	Owner          string     `json:"owner"`
-	Notes          string     `json:"notes"`
-	Link           string     `json:"link"`
-	Links          []TaskLink `json:"links,omitempty"`
-	Tags           []string   `json:"tags,omitempty"`
-	DueAt          string     `json:"dueAt,omitempty"`
-	DeferUntil     string     `json:"deferUntil,omitempty"`
-	RecurrenceRule string     `json:"recurrenceRule,omitempty"`
-	DependsOn      []int64    `json:"dependsOn"`
+	ProjectID          int64                 `json:"projectId"`
+	Status             string                `json:"status"`
+	Priority           string                `json:"priority,omitempty"`
+	Markers            []string              `json:"markers,omitempty"`
+	Owner              string                `json:"owner"`
+	Notes              string                `json:"notes"`
+	Link               string                `json:"link"`
+	Links              []TaskLink            `json:"links,omitempty"`
+	Tags               []string              `json:"tags,omitempty"`
+	DueAt              string                `json:"dueAt,omitempty"`
+	DeferUntil         string                `json:"deferUntil,omitempty"`
+	RecurrenceRule     string                `json:"recurrenceRule,omitempty"`
+	AcceptanceCriteria []AcceptanceCriterion `json:"acceptanceCriteria,omitempty"`
+	FocusSeconds       *int64                `json:"focusSeconds,omitempty"`
+	DependsOn          []int64               `json:"dependsOn"`
 }
 
 type TaskBatch struct {
@@ -343,9 +354,11 @@ func validatePriority(priority string) error {
 }
 
 const (
-	maxTaskMarkers = 8
-	maxTaskTags    = 16
-	maxTaskLinks   = 16
+	maxTaskMarkers        = 8
+	maxTaskTags           = 16
+	maxTaskLinks          = 16
+	maxAcceptanceCriteria = 32
+	maxCriterionRunes     = 240
 )
 
 func nowUTC() string {
@@ -516,6 +529,61 @@ func decodeTaskLinks(raw string) []TaskLink {
 	return links
 }
 
+func validateAcceptanceCriteria(items []AcceptanceCriterion) ([]AcceptanceCriterion, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	if len(items) > maxAcceptanceCriteria {
+		return nil, InvalidInput("单项任务最多添加 32 条验收标准。")
+	}
+	cleaned := make([]AcceptanceCriterion, 0, len(items))
+	for _, item := range items {
+		text := strings.TrimSpace(item.Text)
+		if text == "" || utf8.RuneCountInString(text) > maxCriterionRunes {
+			return nil, InvalidInput("每条验收标准须为 1 到 240 个非空字符。")
+		}
+		for _, r := range text {
+			if unicode.IsControl(r) {
+				return nil, InvalidInput("验收标准不能包含换行或控制字符。")
+			}
+		}
+		cleaned = append(cleaned, AcceptanceCriterion{Text: text, Done: item.Done})
+	}
+	return cleaned, nil
+}
+
+func encodeAcceptanceCriteria(items []AcceptanceCriterion) string {
+	if len(items) == 0 {
+		return "[]"
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return "[]"
+	}
+	return string(encoded)
+}
+
+func decodeAcceptanceCriteria(raw string) []AcceptanceCriterion {
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	var items []AcceptanceCriterion
+	if err := json.Unmarshal([]byte(raw), &items); err != nil || len(items) == 0 {
+		return nil
+	}
+	return items
+}
+
+func countAcceptanceCriteria(items []AcceptanceCriterion) (total, done int) {
+	total = len(items)
+	for _, item := range items {
+		if item.Done {
+			done++
+		}
+	}
+	return total, done
+}
+
 func validateMarkers(markers []string) ([]string, error) {
 	if len(markers) == 0 {
 		return nil, nil
@@ -619,6 +687,14 @@ func (t *TaskFields) validateForDestination(allowInbox bool) error {
 	t.RecurrenceRule = strings.TrimSpace(t.RecurrenceRule)
 	if err := validateRecurrenceRule(t.RecurrenceRule); err != nil {
 		return err
+	}
+	criteria, err := validateAcceptanceCriteria(t.AcceptanceCriteria)
+	if err != nil {
+		return err
+	}
+	t.AcceptanceCriteria = criteria
+	if t.FocusSeconds != nil && *t.FocusSeconds < 0 {
+		return InvalidInput("专注时长不能为负数。")
 	}
 	if len(t.DependsOn) > 200 {
 		return InvalidInput("单项任务最多关联 200 项前置任务。")

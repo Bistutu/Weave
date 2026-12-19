@@ -83,19 +83,27 @@ func spawnNextRecurrence(ctx context.Context, tx *sql.Tx, completed Task, now ti
 	if err != nil {
 		return Task{}, nil, err
 	}
+	var nextCriteria []AcceptanceCriterion
+	if len(completed.AcceptanceCriteria) > 0 {
+		nextCriteria = make([]AcceptanceCriterion, len(completed.AcceptanceCriteria))
+		for i, c := range completed.AcceptanceCriteria {
+			nextCriteria[i] = AcceptanceCriterion{Text: c.Text, Done: false}
+		}
+	}
 	fields := TaskFields{
-		ProjectID:      completed.ProjectID,
-		Status:         "todo",
-		Priority:       completed.Priority,
-		Markers:        append([]string(nil), completed.Markers...),
-		Owner:          completed.Owner,
-		Notes:          completed.Notes,
-		Link:           completed.Link,
-		Links:          append([]TaskLink(nil), completed.Links...),
-		Tags:           append([]string(nil), completed.Tags...),
-		DueAt:          nextDue.UTC().Format(time.RFC3339),
-		DeferUntil:     nextDefer,
-		RecurrenceRule: completed.RecurrenceRule,
+		ProjectID:          completed.ProjectID,
+		Status:             "todo",
+		Priority:           completed.Priority,
+		Markers:            append([]string(nil), completed.Markers...),
+		Owner:              completed.Owner,
+		Notes:              completed.Notes,
+		Link:               completed.Link,
+		Links:              append([]TaskLink(nil), completed.Links...),
+		Tags:               append([]string(nil), completed.Tags...),
+		DueAt:              nextDue.UTC().Format(time.RFC3339),
+		DeferUntil:         nextDefer,
+		RecurrenceRule:     completed.RecurrenceRule,
+		AcceptanceCriteria: nextCriteria,
 	}
 	spawned, err := insertTaskWithSortKey(ctx, tx, completed.Title, fields, completed.ParentID, position, sortKeys[0])
 	return spawned, positions, err
