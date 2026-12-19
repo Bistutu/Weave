@@ -557,6 +557,99 @@ button { cursor: pointer; }
 }
 .download-integrity:hover { color: var(--page-accent); }
 
+/* Live GitHub Release Auto-Hydration */
+.release-live-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--page-line);
+}
+.release-live-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.release-live-meta .release-build { margin-bottom: 0; }
+.release-tag-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-brand-wash);
+  color: var(--page-deep);
+  font-family: var(--page-mono);
+  font-size: .78rem;
+  font-weight: 680;
+}
+.release-notes-link {
+  color: var(--page-accent);
+  font-size: .84rem;
+  font-weight: 560;
+}
+.release-notes-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.platform-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.platform-title-row h3 { margin-bottom: 0; }
+.platform-rec-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-card-done);
+  color: var(--ui-done);
+  font-size: .72rem;
+  font-weight: 660;
+}
+.platform[data-recommended="true"] {
+  padding: 14px;
+  margin-bottom: 4px;
+  border: 1px solid color-mix(in srgb, var(--ui-brand) 28%, var(--page-line));
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-paper);
+}
+.release-live-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+.release-fallback-card {
+  padding: 18px;
+  border: 1px solid var(--page-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-paper);
+  display: grid;
+  gap: 10px;
+}
+.release-fallback-card .release-build {
+  margin-bottom: 0;
+  color: var(--page-ink);
+  font-size: .96rem;
+  font-weight: 650;
+}
+.release-fallback-desc {
+  color: var(--page-muted);
+  font-size: .875rem;
+  line-height: 1.62;
+}
+.release-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.release-fallback-noscript { margin-top: 8px; }
+
 /* Footer */
 .footer {
   display: flex;
@@ -1728,13 +1821,349 @@ kbd {
 .docs-callout.tone-tip { border-left-color: var(--ui-done); }
 .docs-callout.tone-info { border-left-color: var(--ui-brand); }
 
+/* ==========================================================================
+   v0.9.0 Interactive Demo Upgrades: Multi-Layout, HITL Review & ⌘K Palette
+   ========================================================================== */
+.wv-demo-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wv-layout-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--ui-radius-control);
+  background: var(--page-tabs-bg);
+  border: 1px solid var(--page-divider);
+}
+.wv-layout-btn {
+  padding: 4px 8px;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--page-muted);
+  font-size: .75rem;
+  font-weight: 560;
+  white-space: nowrap;
+  transition: background-color .14s ease, color .14s ease;
+}
+.wv-layout-btn:hover { color: var(--page-ink); }
+.wv-layout-btn[aria-pressed="true"] {
+  background: var(--ui-paper);
+  color: var(--page-deep);
+  font-weight: 660;
+  box-shadow: var(--ui-switch-shadow);
+}
+.wv-cmdk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--page-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-paper);
+  color: var(--page-ink);
+  font-size: .76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.wv-cmdk-btn:hover { background: var(--ui-hover); border-color: var(--page-accent); }
+.wv-meta-review {
+  color: var(--ui-review);
+  border-color: color-mix(in srgb, var(--ui-review) 32%, var(--page-line));
+  background: var(--ui-card-review);
+  transition: border-color .14s ease;
+}
+.wv-meta-review:hover { border-color: var(--ui-review); }
+
+/* Task Map Layout Variants: Two-Sided & Org-Chart */
+.wv-mini-map[data-layout="two-sided"] {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+.wv-mini-map[data-layout="two-sided"] .wv-map-root {
+  text-align: center;
+  min-width: 124px;
+}
+.wv-mini-map[data-layout="two-sided"] .wv-map-lane {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-left: 0;
+  border-left: 0;
+}
+.wv-mini-map[data-layout="two-sided"] .wv-lane-left {
+  padding-right: 14px;
+  border-right: 2px solid var(--page-line);
+}
+.wv-mini-map[data-layout="two-sided"] .wv-lane-right {
+  padding-left: 14px;
+  border-left: 2px solid var(--page-line);
+}
+.wv-mini-map[data-layout="two-sided"] .wv-map-cards {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wv-mini-map[data-layout="org"] {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 16px;
+}
+.wv-mini-map[data-layout="org"] .wv-map-root {
+  min-width: 180px;
+  text-align: center;
+}
+.wv-mini-map[data-layout="org"] .wv-map-branches {
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 2px solid var(--page-line);
+  align-items: start;
+}
+.wv-mini-map[data-layout="org"] .wv-map-lane {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-left: 0;
+  border-left: 0;
+  align-items: start;
+}
+.wv-mini-map[data-layout="org"] .wv-map-cards {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Unlocked Card Highlight */
+.wv-card-status-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.wv-unlocked-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-card-done);
+  color: var(--ui-done);
+  font-size: .66rem;
+  font-weight: 700;
+}
+.wv-task-card[data-just-unlocked="true"] {
+  border-color: var(--ui-done);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-done) 24%, transparent);
+}
+
+/* Live HITL Agent Review Cockpit Bar */
+.wv-hitl-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid color-mix(in srgb, var(--ui-review) 28%, var(--page-divider));
+  background: color-mix(in srgb, var(--ui-card-review) 72%, var(--ui-paper));
+}
+.wv-hitl-info {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.wv-hitl-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wv-hitl-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-review);
+  color: var(--ui-paper);
+  font-family: var(--page-mono);
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+.wv-hitl-title {
+  color: var(--page-ink);
+  font-size: .86rem;
+  font-weight: 660;
+}
+.wv-hitl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wv-hitl-chip {
+  padding: 2px 7px;
+  border-radius: var(--ui-radius-xs);
+  border: 1px solid var(--page-line);
+  background: var(--ui-paper);
+  color: var(--page-muted);
+  font-family: var(--page-mono);
+  font-size: .71rem;
+  font-weight: 560;
+}
+.wv-hitl-pass {
+  color: var(--ui-done);
+  border-color: color-mix(in srgb, var(--ui-done) 30%, var(--page-line));
+  background: var(--ui-card-done);
+}
+.wv-hitl-impact {
+  color: var(--page-muted);
+  font-size: .79rem;
+  line-height: 1.5;
+}
+.wv-hitl-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.wv-hitl-approve {
+  padding: 7px 14px;
+  min-height: 34px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-done);
+  color: var(--ui-paper);
+  font-size: .82rem;
+  font-weight: 660;
+  white-space: nowrap;
+  transition: opacity .15s ease;
+}
+.wv-hitl-approve:hover { opacity: .9; }
+.wv-hitl-reject {
+  padding: 6px 11px;
+  min-height: 34px;
+  border: 1px solid var(--page-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-paper);
+  color: var(--page-muted);
+  font-size: .8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.wv-hitl-reject:hover { background: var(--ui-hover); color: var(--page-ink); }
+.wv-foot-unlock {
+  color: var(--ui-done);
+  font-weight: 620;
+}
+.wv-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Demo ⌘K Quick Command Palette */
+.wv-cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: start center;
+  padding: min(14vh, 110px) 16px 24px;
+  background: var(--ui-scrim);
+}
+.wv-cmdk-dialog {
+  width: min(520px, 100%);
+  border: 1px solid var(--page-line);
+  border-radius: var(--ui-radius-panel);
+  background: var(--ui-paper);
+  box-shadow: var(--ui-shadow-dialog);
+  overflow: hidden;
+}
+.wv-cmdk-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--page-divider);
+}
+.wv-cmdk-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--page-ink);
+  font-size: .92rem;
+  outline: none;
+}
+.wv-cmdk-input::placeholder { color: var(--page-muted); }
+.wv-cmdk-list {
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+}
+.wv-cmdk-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--page-ink);
+  text-align: start;
+  font-size: .85rem;
+}
+.wv-cmdk-item[aria-selected="true"] {
+  background: var(--ui-selection);
+  color: var(--page-deep);
+}
+.wv-cmdk-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.wv-cmdk-cat {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--page-surface-soft);
+  border: 1px solid var(--page-divider);
+  color: var(--page-muted);
+  font-size: .69rem;
+  font-weight: 640;
+  flex-shrink: 0;
+}
+.wv-cmdk-label {
+  overflow-wrap: anywhere;
+  font-weight: 560;
+}
+.wv-cmdk-empty {
+  padding: 16px;
+  text-align: center;
+  color: var(--page-muted);
+  font-size: .84rem;
+}
+
 @media (max-width: 1020px) {
   .pillar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .docs-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wv-mini-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 745px) {
-  .wv-mini-map { grid-template-columns: minmax(0, 1fr); }
+  .wv-mini-map,
+  .wv-mini-map[data-layout="two-sided"] { grid-template-columns: minmax(0, 1fr); }
+  .wv-mini-map[data-layout="two-sided"] .wv-lane-left,
+  .wv-mini-map[data-layout="two-sided"] .wv-lane-right { padding-inline: 0; border-inline: 0; }
   .wv-map-lane { grid-template-columns: minmax(0, 1fr); border-left: 0; padding-left: 0; }
   .wv-dep-grid, .wv-mcp-grid { grid-template-columns: minmax(0, 1fr); }
   .wv-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1742,12 +2171,13 @@ kbd {
 }
 @media (max-width: 560px) {
   .pillar-grid, .docs-card-grid, .wv-mini-board, .wv-status-grid { grid-template-columns: minmax(0, 1fr); }
+  .wv-mini-map[data-layout="org"] .wv-map-branches { grid-template-columns: minmax(0, 1fr); border-top: 0; padding-top: 0; }
   .wv-sc-row { flex-direction: column; align-items: flex-start; gap: 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .hero-copy, .workspace-preview, .feature, .demo-detail { animation: none; }
-  .primary, .secondary, .demo-branch, .demo-task, .docs-sidebar, .docs-entry, .wv-task-card, .wv-flow-node { transition: none; }
+  .primary, .secondary, .demo-branch, .demo-task, .docs-sidebar, .docs-entry, .wv-task-card, .wv-flow-node, .wv-layout-btn, .wv-cmdk-btn, .wv-hitl-approve { transition: none; }
   .primary:hover { transform: none; }
 }
