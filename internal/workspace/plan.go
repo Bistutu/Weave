@@ -22,24 +22,32 @@ type PlanInput struct {
 }
 
 type PlanItem struct {
-	Key           string   `json:"key" jsonschema:"Unique short key inside this plan"`
-	Title         string   `json:"title" jsonschema:"Single-line task title, up to 140 characters"`
-	Parent        string   `json:"parent,omitempty" jsonschema:"Key of another item in this plan. Omit for a top-level item"`
-	Status        string   `json:"status,omitempty" jsonschema:"todo (default), doing, waiting, review or done"`
-	Priority      string   `json:"priority,omitempty" jsonschema:"urgent, high, medium, low or empty"`
-	Markers       []string `json:"markers,omitempty" jsonschema:"Optional emoji markers (up to 8)"`
-	Owner         string   `json:"owner,omitempty" jsonschema:"Person or agent responsible for the task"`
-	Notes         string   `json:"notes,omitempty" jsonschema:"Notes or concrete acceptance criteria"`
-	Link          string   `json:"link,omitempty" jsonschema:"HTTP or HTTPS source link"`
-	DependsOn     []int64  `json:"dependsOn,omitempty" jsonschema:"IDs of existing prerequisite tasks"`
-	DependsOnKeys []string `json:"dependsOnKeys,omitempty" jsonschema:"Keys of prerequisite tasks in this submission"`
+	Key            string     `json:"key" jsonschema:"Unique short key inside this plan"`
+	Title          string     `json:"title" jsonschema:"Single-line task title, up to 140 characters"`
+	Parent         string     `json:"parent,omitempty" jsonschema:"Key of another item in this plan. Omit for a top-level item"`
+	Status         string     `json:"status,omitempty" jsonschema:"todo (default), doing, waiting, review or done"`
+	Priority       string     `json:"priority,omitempty" jsonschema:"urgent, high, medium, low or empty"`
+	Markers        []string   `json:"markers,omitempty" jsonschema:"Optional emoji markers (up to 8)"`
+	Owner          string     `json:"owner,omitempty" jsonschema:"Person or agent responsible for the task"`
+	Notes          string     `json:"notes,omitempty" jsonschema:"Notes or concrete acceptance criteria"`
+	Link           string     `json:"link,omitempty" jsonschema:"HTTP or HTTPS source link"`
+	Links          []TaskLink `json:"links,omitempty" jsonschema:"Optional list of HTTP/HTTPS links with labels (up to 16)"`
+	Tags           []string   `json:"tags,omitempty" jsonschema:"Optional tags (up to 16)"`
+	DueAt          string     `json:"dueAt,omitempty" jsonschema:"Optional due date/time (RFC3339 or YYYY-MM-DD)"`
+	DeferUntil     string     `json:"deferUntil,omitempty" jsonschema:"Optional defer-until date/time (RFC3339 or YYYY-MM-DD)"`
+	RecurrenceRule string     `json:"recurrenceRule,omitempty" jsonschema:"Optional recurrence: daily, weekdays, weekly or monthly"`
+	DependsOn      []int64    `json:"dependsOn,omitempty" jsonschema:"IDs of existing prerequisite tasks"`
+	DependsOnKeys  []string   `json:"dependsOnKeys,omitempty" jsonschema:"Keys of prerequisite tasks in this submission"`
 }
 
 var planKey = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$`)
 
 func (item PlanItem) fields(projectID int64) TaskFields {
-	return TaskFields{ProjectID: projectID, Status: item.Status, Priority: item.Priority, Markers: item.Markers,
-		Owner: item.Owner, Notes: item.Notes, Link: item.Link, DependsOn: item.DependsOn}
+	return TaskFields{
+		ProjectID: projectID, Status: item.Status, Priority: item.Priority, Markers: item.Markers,
+		Owner: item.Owner, Notes: item.Notes, Link: item.Link, Links: item.Links, Tags: item.Tags,
+		DueAt: item.DueAt, DeferUntil: item.DeferUntil, RecurrenceRule: item.RecurrenceRule, DependsOn: item.DependsOn,
+	}
 }
 
 func normalizePlan(input *PlanInput) (map[string]int, map[string][]int, []int, error) {
@@ -66,6 +74,8 @@ func normalizePlan(input *PlanInput) (map[string]int, map[string][]int, []int, e
 			return nil, nil, nil, err
 		}
 		item.Title, item.Owner, item.Notes, item.Link = title, fields.Owner, fields.Notes, fields.Link
+		item.Links, item.Tags = fields.Links, fields.Tags
+		item.DueAt, item.DeferUntil, item.RecurrenceRule = fields.DueAt, fields.DeferUntil, fields.RecurrenceRule
 		item.Markers = fields.Markers
 		item.DependsOn = slices.Clone(item.DependsOn)
 		item.DependsOnKeys = slices.Clone(item.DependsOnKeys)

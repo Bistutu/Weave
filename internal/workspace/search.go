@@ -38,6 +38,7 @@ const (
 	matchFieldNotes
 	matchFieldOwner
 	matchFieldMarkers
+	matchFieldTags
 	matchFieldLink
 )
 
@@ -96,22 +97,52 @@ func isCaseInvariantNonASCII(s string) bool {
 
 // appendSearchSQLFilter pushes exact, zero-false-negative pre-filters into SQLite
 // so large workspaces (5,000+ tasks) avoid crossing CGO for non-matching rows.
-func appendSearchSQLFilter(clauses *[]string, args *[]any, terms []searchTerm) {
+// When useFTS5 is true, >= 3-rune terms route to the FTS5 trigram index while
+// < 3-rune terms (e.g. short CJK "同步", "发布") stay on normalized instr()/LIKE.
+func appendSearchSQLFilter(clauses *[]string, args *[]any, terms []searchTerm, useFTS5 bool) {
 	const fullWidthGlob = "*[\uFF01-\uFF5E\u0130\u212A]*"
-	// Emit case-invariant non-ASCII terms (e.g. CJK) first because instr() needs no lower() or GLOB.
-	for _, term := range terms {
-		if term.idPrefix == "" && isCaseInvariantNonASCII(term.text) {
-			*clauses = append(*clauses, `(instr(title, ?) > 0 OR (notes != '' AND instr(notes, ?) > 0) OR (owner != '' AND instr(owner, ?) > 0) OR (markers != '' AND instr(markers, ?) > 0) OR (link != '' AND instr(link, ?) > 0))`)
-			*args = append(*args, term.text, term.text, term.text, term.text, term.text)
+	const allFieldsConcat = "(title || char(10) || notes || char(10) || owner || char(10) || markers || char(10) || tags || char(10) || link || char(10) || links)"
+	const allFieldsGlob = "(title || notes || owner || markers || tags || link || links)"
+
+	// First pass: FTS5 trigram clauses for eligible >= 3-rune terms when FTS5 is available.
+	if useFTS5 {
+		for _, term := range terms {
+			if !canRouteToFTS5(term) {
+				continue
+			}
+			literal := fts5PhraseLiteral(term.text)
+			if isCaseInvariantNonASCII(term.text) {
+				*clauses = append(*clauses, "id IN (SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ?)")
+				*args = append(*args, literal)
+			} else {
+				*clauses = append(*clauses, "(id IN (SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ?) OR "+allFieldsGlob+" GLOB ?)")
+				*args = append(*args, literal, fullWidthGlob)
+			}
 		}
 	}
+
+	// Second pass: short (< 3 rune) or fallback case-invariant non-ASCII terms via fast instr().
 	for _, term := range terms {
+		if useFTS5 && canRouteToFTS5(term) {
+			continue
+		}
+		if term.idPrefix == "" && isCaseInvariantNonASCII(term.text) {
+			*clauses = append(*clauses, `(instr(title, ?) > 0 OR (notes != '' AND instr(notes, ?) > 0) OR (owner != '' AND instr(owner, ?) > 0) OR (markers != '' AND instr(markers, ?) > 0) OR (tags != '[]' AND instr(tags, ?) > 0) OR (link != '' AND instr(link, ?) > 0) OR (links != '[]' AND instr(links, ?) > 0))`)
+			*args = append(*args, term.text, term.text, term.text, term.text, term.text, term.text, term.text)
+		}
+	}
+
+	// Third pass: #id terms and short/fallback pure ASCII terms via lower() + full-width guard.
+	for _, term := range terms {
+		if useFTS5 && canRouteToFTS5(term) {
+			continue
+		}
 		switch {
 		case term.idPrefix != "":
-			*clauses = append(*clauses, `(CAST(id AS TEXT) LIKE ? OR instr(lower(title || char(10) || notes || char(10) || owner || char(10) || markers || char(10) || link), ?) > 0 OR (title || notes || owner || markers || link) GLOB ?)`)
+			*clauses = append(*clauses, "(CAST(id AS TEXT) LIKE ? OR instr(lower("+allFieldsConcat+"), ?) > 0 OR "+allFieldsGlob+" GLOB ?)")
 			*args = append(*args, term.idPrefix+"%", term.text, fullWidthGlob)
 		case isPureASCII(term.text):
-			*clauses = append(*clauses, `(instr(lower(title || char(10) || notes || char(10) || owner || char(10) || markers || char(10) || link), ?) > 0 OR (title || notes || owner || markers || link) GLOB ?)`)
+			*clauses = append(*clauses, "(instr(lower("+allFieldsConcat+"), ?) > 0 OR "+allFieldsGlob+" GLOB ?)")
 			*args = append(*args, term.text, fullWidthGlob)
 		}
 	}
@@ -154,7 +185,7 @@ func isASCIIDigits(s string) bool {
 	return true
 }
 
-func matchTaskFields(id int64, title, notes, owner, rawMarkers, link string, terms []searchTerm) (bool, []string, string) {
+func matchTaskFields(id int64, title, notes, owner, rawMarkers, rawTags, link, rawLinks string, terms []searchTerm) (bool, []string, string) {
 	if len(terms) == 0 {
 		return true, nil, ""
 	}
@@ -169,8 +200,12 @@ func matchTaskFields(id int64, title, notes, owner, rawMarkers, link string, ter
 		ownerReady    bool
 		lowerMarkers  []string
 		markersReady  bool
+		lowerTags     []string
+		tagsReady     bool
 		lowerLink     string
 		linkReady     bool
+		lowerLinks    []string
+		linksReady    bool
 		hitMask       uint8
 		firstNoteTerm string
 	)
@@ -233,6 +268,24 @@ func matchTaskFields(id int64, title, notes, owner, rawMarkers, link string, ter
 				}
 			}
 		}
+		if rawTags != "" && rawTags != "[]" {
+			if !tagsReady {
+				tags := decodeTags(rawTags)
+				if len(tags) > 0 {
+					lowerTags = make([]string, len(tags))
+					for i, tag := range tags {
+						lowerTags[i] = normalizeSearchText(tag)
+					}
+				}
+				tagsReady = true
+			}
+			for _, tag := range lowerTags {
+				if strings.Contains(tag, term.text) {
+					termHit |= matchFieldTags
+					break
+				}
+			}
+		}
 		if link != "" {
 			if !linkReady {
 				lowerLink = normalizeSearchText(link)
@@ -242,12 +295,33 @@ func matchTaskFields(id int64, title, notes, owner, rawMarkers, link string, ter
 				termHit |= matchFieldLink
 			}
 		}
+		if rawLinks != "" && rawLinks != "[]" && termHit&matchFieldLink == 0 {
+			if !linksReady {
+				links := decodeTaskLinks(rawLinks)
+				if len(links) > 0 {
+					lowerLinks = make([]string, 0, len(links)*2)
+					for _, l := range links {
+						lowerLinks = append(lowerLinks, normalizeSearchText(l.URL))
+						if l.Label != "" {
+							lowerLinks = append(lowerLinks, normalizeSearchText(l.Label))
+						}
+					}
+				}
+				linksReady = true
+			}
+			for _, l := range lowerLinks {
+				if strings.Contains(l, term.text) {
+					termHit |= matchFieldLink
+					break
+				}
+			}
+		}
 		if termHit == 0 {
 			return false, nil, ""
 		}
 		hitMask |= termHit
 	}
-	matchedIn := make([]string, 0, 6)
+	matchedIn := make([]string, 0, 7)
 	if hitMask&matchFieldID != 0 {
 		matchedIn = append(matchedIn, "id")
 	}
@@ -262,6 +336,9 @@ func matchTaskFields(id int64, title, notes, owner, rawMarkers, link string, ter
 	}
 	if hitMask&matchFieldMarkers != 0 {
 		matchedIn = append(matchedIn, "markers")
+	}
+	if hitMask&matchFieldTags != 0 {
+		matchedIn = append(matchedIn, "tags")
 	}
 	if hitMask&matchFieldLink != 0 {
 		matchedIn = append(matchedIn, "link")
@@ -307,8 +384,9 @@ func extractNoteExcerpt(notes, term string) string {
 	return b.String()
 }
 
-// Search matches tasks across title, notes, owner, markers, link and #id using
-// case-insensitive normalized substring matching with multi-term AND semantics.
+// Search matches tasks across title, notes, owner, markers, tags, links and #id using
+// CJK hybrid routing (SQLite FTS5 trigram for >= 3-rune terms when compiled in,
+// normalized LIKE/instr for < 3-rune terms and fallback) with multi-term AND semantics.
 func (s *Store) Search(ctx context.Context, rawQuery string, projectID int64) (SearchResult, error) {
 	if projectID < 0 {
 		return SearchResult{}, InvalidInput("项目编号无效。")
@@ -324,7 +402,7 @@ func (s *Store) Search(ctx context.Context, rawQuery string, projectID int64) (S
 	if len(terms) == 0 && projectID == 0 {
 		return res, nil
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -347,8 +425,8 @@ func (s *Store) Search(ctx context.Context, rawQuery string, projectID int64) (S
 		clauses = append(clauses, "project_id = ?")
 		args = append(args, projectID)
 	}
-	appendSearchSQLFilter(&clauses, &args, terms)
-	q := "SELECT id, project_id, title, notes, owner, markers, link FROM tasks"
+	appendSearchSQLFilter(&clauses, &args, terms, s.fts5)
+	q := "SELECT id, project_id, title, notes, owner, markers, tags, link, links FROM tasks"
 	if len(clauses) > 0 {
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
@@ -365,12 +443,14 @@ func (s *Store) Search(ctx context.Context, rawQuery string, projectID int64) (S
 			notes      string
 			owner      string
 			rawMarkers string
+			rawTags    string
 			link       string
+			rawLinks   string
 		)
-		if err := rows.Scan(&id, &projID, &title, &notes, &owner, &rawMarkers, &link); err != nil {
+		if err := rows.Scan(&id, &projID, &title, &notes, &owner, &rawMarkers, &rawTags, &link, &rawLinks); err != nil {
 			return SearchResult{}, err
 		}
-		ok, matchedIn, noteTerm := matchTaskFields(id, title, notes, owner, rawMarkers, link, terms)
+		ok, matchedIn, noteTerm := matchTaskFields(id, title, notes, owner, rawMarkers, rawTags, link, rawLinks, terms)
 		if !ok {
 			continue
 		}

@@ -344,6 +344,9 @@ func TestAgentHistoryRestoresContentWhenFormerRelationsAreUnavailable(t *testing
 	expected.Title, expected.Status, expected.Owner = original.Title, original.Status, original.Owner
 	expected.Notes, expected.Link, expected.Version = original.Notes, original.Link, written.Version+1
 	expected.NoteSnippet, expected.HasLink = original.NoteSnippet, original.HasLink
+	if len(recovered.Tasks) == 1 {
+		expected.UpdatedAt = recovered.Tasks[0].UpdatedAt
+	}
 	if !reflect.DeepEqual(recovered.Tasks, []workspace.Task{expected}) || recovered.Reload ||
 		recovered.PreviousPlacement != nil || len(recovered.MovedDescendants) != 0 {
 		t.Fatalf("content restore changed the branch or missed fields: %+v", recovered)

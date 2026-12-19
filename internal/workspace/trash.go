@@ -65,12 +65,15 @@ func (s *Store) EmptyTrash(ctx context.Context) (EmptyTrashResult, error) {
 	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
 		return EmptyTrashResult{}, err
 	}
+	if !s.isMem {
+		_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	}
 	return res, nil
 }
 
 func (s *Store) Trash(ctx context.Context, before int64) (TrashPage, error) {
 	page := TrashPage{Branches: []TrashedBranch{}}
-	rows, err := s.db.QueryContext(ctx, `WITH entries AS (
+	rows, err := s.reader().QueryContext(ctx, `WITH entries AS (
 		SELECT d.id, d.version, d.title, COALESCE(p.name, ''),
 			(SELECT count(*) FROM task_deletions AS m WHERE m.creation_id = '' AND m.deleted_at = d.deleted_at),
 			d.removed_on, d.deleted_at, 0 AS is_project

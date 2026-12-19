@@ -158,7 +158,9 @@ class PortablePackaging(unittest.TestCase):
                     if platform == "linux":
                         compiler.extend(("-idirafter", str(sysroot.resolve() / "usr/include")))
                         link_flags.extend(("-L", str(sysroot.resolve() / "usr/lib" / f"{zig_target.split('-')[0]}-linux-gnu")))
-                        build_flags.extend(("-tags", "libsqlite3"))
+                        build_flags.extend(("-tags", "libsqlite3,sqlite_fts5"))
+                    else:
+                        build_flags.extend(("-tags", "sqlite_fts5"))
                     self.assertEqual(shlex.split(cc), compiler)
                     self.assertEqual(shlex.split(linker), link_flags)
                     self.assertEqual(arguments, build_flags + ["github.com/mattn/go-sqlite3"])

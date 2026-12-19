@@ -51,7 +51,7 @@ func (s *Store) BackupImportReceipt(ctx context.Context, id string) (BackupImpor
 	if err := ValidateBackupImportID(id); err != nil {
 		return BackupImport{}, false, err
 	}
-	receipt, _, err := readBackupReceipt(ctx, s.db, id)
+	receipt, _, err := readBackupReceipt(ctx, s.reader(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BackupImport{}, false, nil
 	}

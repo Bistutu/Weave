@@ -163,7 +163,7 @@ func (s *Store) TaskImage(ctx context.Context, taskID, imageID int64, thumbnail 
 	item := TaskImage{ID: imageID}
 	var mime string
 	var data []byte
-	err := s.db.QueryRowContext(ctx, "SELECT "+columns+" FROM task_images WHERE task_id = ? AND id = ?", taskID, imageID).
+	err := s.reader().QueryRowContext(ctx, "SELECT "+columns+" FROM task_images WHERE task_id = ? AND id = ?", taskID, imageID).
 		Scan(&item.Name, &mime, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound

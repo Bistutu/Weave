@@ -13,7 +13,7 @@ mode=${4:-}
 core_go=${PARALLEL_CORE_GO:-go}
 desktop_go=${PARALLEL_DESKTOP_GO:-go}
 tags=production
-core_tags=
+core_tags=sqlite_fts5
 core_ldflags='-s -w'
 core_cgo_cflags=${CGO_CFLAGS:--Os}
 core_cgo_ldflags=${CGO_LDFLAGS:--O2}
@@ -41,7 +41,7 @@ case "$platform:$mode" in
       exit 2
     fi
     tags="$tags,gtk3"
-    core_tags=libsqlite3
+    core_tags=libsqlite3,sqlite_fts5
     core_ldflags="$core_ldflags -extldflags=-Wl,--strip-all"
     ldflags="$core_ldflags"
     ;;

@@ -67,10 +67,10 @@ var registeredTools = []toolRegistration{
 	}},
 	{register: func(s *mcp.Server, api client) {
 		addTool(s, "parallel_list_tasks", "List tasks",
-			"Browse tasks with projectId, parentId, prerequisites and versions. Use nextAfterId to continue.", true, false, api.tasks)
+			"Browse tasks with projectId, parentId, dates, tags, prerequisites and versions. Use nextAfterId to continue.", true, false, api.tasks)
 	}},
 	{register: func(s *mcp.Server, api client) {
-		addTool(s, "parallel_get_task", "Read task", "Read one task by ID, including notes, links and version.", true, false, api.task)
+		addTool(s, "parallel_get_task", "Read task", "Read one task by ID, including notes, links, tags, dates, recurrence and version.", true, false, api.task)
 	}},
 	{writeOnly: true, register: func(s *mcp.Server, api client) {
 		addTool(s, "parallel_create_plan", "Create plan",
@@ -118,9 +118,10 @@ func (c client) projects(ctx context.Context, _ struct{}) (workspace.AgentProjec
 
 type taskList struct {
 	ProjectID int64  `json:"projectId,omitempty" jsonschema:"The approved project ID. Omit to use it automatically"`
-	Query     string `json:"query,omitempty" jsonschema:"Text in the task title, notes, owner, markers, link or #id"`
+	Query     string `json:"query,omitempty" jsonschema:"Text in the task title, notes, owner, markers, tags, links or #id"`
 	Status    string `json:"status,omitempty" jsonschema:"Saved status: todo, doing, waiting, review or done"`
 	Priority  string `json:"priority,omitempty" jsonschema:"Priority filter: urgent, high, medium or low"`
+	Tag       string `json:"tag,omitempty" jsonschema:"Optional exact tag filter (case-insensitive)"`
 	AfterID   int64  `json:"afterId,omitempty" jsonschema:"nextAfterId from the previous result"`
 	Limit     int    `json:"limit,omitempty" jsonschema:"From 1 to 200 tasks (default 60)"`
 }
@@ -128,7 +129,7 @@ type taskList struct {
 func (c client) tasks(ctx context.Context, input taskList) (workspace.AgentTaskPage, error) {
 	query := url.Values{
 		"projectId": {strconv.FormatInt(input.ProjectID, 10)}, "afterId": {strconv.FormatInt(input.AfterID, 10)},
-		"q": {input.Query}, "status": {input.Status}, "priority": {input.Priority},
+		"q": {input.Query}, "status": {input.Status}, "priority": {input.Priority}, "tag": {input.Tag},
 	}
 	if input.Limit != 0 {
 		query.Set("limit", strconv.Itoa(input.Limit))

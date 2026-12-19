@@ -104,9 +104,11 @@ func (s *Store) CreateTasks(ctx context.Context, input TaskBatch) (Change, error
 
 func inboxProject(ctx context.Context, tx *sql.Tx) (Project, bool, error) {
 	var project Project
-	err := tx.QueryRowContext(ctx, "SELECT id, name, color, version, position FROM projects WHERE name = ? ORDER BY id LIMIT 1", inboxProjectName).
-		Scan(&project.ID, &project.Name, &project.Color, &project.Version, &project.Position)
+	var archivedInt int
+	err := tx.QueryRowContext(ctx, "SELECT id, name, color, archived, version, position FROM projects WHERE name = ? ORDER BY id LIMIT 1", inboxProjectName).
+		Scan(&project.ID, &project.Name, &project.Color, &archivedInt, &project.Version, &project.Position)
 	if !errors.Is(err, sql.ErrNoRows) {
+		project.Archived = archivedInt != 0
 		return project, false, err
 	}
 	project, err = insertProject(ctx, tx, ProjectInput{Name: inboxProjectName, Color: "blue"})

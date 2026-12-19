@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -13,36 +14,75 @@ type Project struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	Color    string `json:"color"`
+	Archived bool   `json:"archived,omitempty"`
 	Version  int    `json:"version"`
 	Position int64  `json:"position,omitempty"`
 }
 
+type TaskLink struct {
+	URL   string `json:"url"`
+	Label string `json:"label,omitempty"`
+}
+
 type Task struct {
-	ID           int64       `json:"id"`
-	ProjectID    int64       `json:"projectId"`
-	ParentID     int64       `json:"parentId"`
-	Position     int64       `json:"position"`
-	Title        string      `json:"title"`
-	Status       string      `json:"status"`
-	Priority     string      `json:"priority,omitempty"`
-	Markers      []string    `json:"markers,omitempty"`
-	Owner        string      `json:"owner"`
-	Notes        string      `json:"notes,omitempty"`
-	Link         string      `json:"link,omitempty"`
-	NoteSnippet  string      `json:"noteSnippet,omitempty"`
-	ImageCount   int         `json:"imageCount,omitempty"`
-	CoverImageID int64       `json:"coverImageId,omitempty"`
-	HasLink      bool        `json:"hasLink,omitempty"`
-	DependsOn    []int64     `json:"dependsOn"`
-	Version      int         `json:"version"`
-	Images       []TaskImage `json:"images,omitempty"`
+	ID             int64       `json:"id"`
+	ProjectID      int64       `json:"projectId"`
+	ParentID       int64       `json:"parentId"`
+	Position       int64       `json:"position"`
+	Title          string      `json:"title"`
+	Status         string      `json:"status"`
+	Priority       string      `json:"priority,omitempty"`
+	Markers        []string    `json:"markers,omitempty"`
+	Owner          string      `json:"owner"`
+	Notes          string      `json:"notes,omitempty"`
+	Link           string      `json:"link,omitempty"`
+	Links          []TaskLink  `json:"links,omitempty"`
+	Tags           []string    `json:"tags,omitempty"`
+	CreatedAt      string      `json:"createdAt,omitempty"`
+	UpdatedAt      string      `json:"updatedAt,omitempty"`
+	CompletedAt    string      `json:"completedAt,omitempty"`
+	DueAt          string      `json:"dueAt,omitempty"`
+	DeferUntil     string      `json:"deferUntil,omitempty"`
+	RecurrenceRule string      `json:"recurrenceRule,omitempty"`
+	NoteSnippet    string      `json:"noteSnippet,omitempty"`
+	ImageCount     int         `json:"imageCount,omitempty"`
+	CoverImageID   int64       `json:"coverImageId,omitempty"`
+	HasLink        bool        `json:"hasLink,omitempty"`
+	DependsOn      []int64     `json:"dependsOn"`
+	Version        int         `json:"version"`
+	Images         []TaskImage `json:"images,omitempty"`
+}
+
+type SavedView struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Query     string `json:"query"`
+	ProjectID int64  `json:"projectId,omitempty"`
+	Position  int64  `json:"position"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+type SavedViewInput struct {
+	Name      string `json:"name"`
+	Query     string `json:"query"`
+	ProjectID int64  `json:"projectId,omitempty"`
+	Position  *int64 `json:"position,omitempty"`
+}
+
+type SavedViewPatch struct {
+	Name      *string `json:"name,omitempty"`
+	Query     *string `json:"query,omitempty"`
+	ProjectID *int64  `json:"projectId,omitempty"`
+	Position  *int64  `json:"position,omitempty"`
 }
 
 type Snapshot struct {
-	Format   int       `json:"format"`
-	Revision int64     `json:"revision"`
-	Projects []Project `json:"projects"`
-	Tasks    []Task    `json:"tasks"`
+	Format     int         `json:"format"`
+	Revision   int64       `json:"revision"`
+	Projects   []Project   `json:"projects"`
+	Tasks      []Task      `json:"tasks"`
+	SavedViews []SavedView `json:"savedViews,omitempty"`
 }
 
 type TaskPosition struct {
@@ -68,6 +108,7 @@ type Change struct {
 	// Older clients use Reload to refresh after a sibling rebalance.
 	TaskPositions       []TaskPosition `json:"taskPositions,omitempty"`
 	MissingDependencies int64          `json:"missingDependencies,omitempty"`
+	SpawnedTask         *Task          `json:"spawnedTask,omitempty"`
 }
 
 func (c *Change) includeTaskPositions(positions []TaskPosition) {
@@ -78,20 +119,38 @@ func (c *Change) includeTaskPositions(positions []TaskPosition) {
 }
 
 type ProjectInput struct {
-	Name    string `json:"name"`
-	Color   string `json:"color"`
-	Version int    `json:"version"`
+	Name     string `json:"name"`
+	Color    string `json:"color"`
+	Archived *bool  `json:"archived,omitempty"`
+	Version  int    `json:"version"`
+}
+
+type ProjectPatch struct {
+	Name     *string `json:"name,omitempty"`
+	Color    *string `json:"color,omitempty"`
+	Archived *bool   `json:"archived,omitempty"`
+	Version  int     `json:"version"`
+}
+
+type ProjectArchiveToggle struct {
+	Archived *bool `json:"archived,omitempty"`
+	Version  int   `json:"version"`
 }
 
 type TaskFields struct {
-	ProjectID int64    `json:"projectId"`
-	Status    string   `json:"status"`
-	Priority  string   `json:"priority,omitempty"`
-	Markers   []string `json:"markers,omitempty"`
-	Owner     string   `json:"owner"`
-	Notes     string   `json:"notes"`
-	Link      string   `json:"link"`
-	DependsOn []int64  `json:"dependsOn"`
+	ProjectID      int64      `json:"projectId"`
+	Status         string     `json:"status"`
+	Priority       string     `json:"priority,omitempty"`
+	Markers        []string   `json:"markers,omitempty"`
+	Owner          string     `json:"owner"`
+	Notes          string     `json:"notes"`
+	Link           string     `json:"link"`
+	Links          []TaskLink `json:"links,omitempty"`
+	Tags           []string   `json:"tags,omitempty"`
+	DueAt          string     `json:"dueAt,omitempty"`
+	DeferUntil     string     `json:"deferUntil,omitempty"`
+	RecurrenceRule string     `json:"recurrenceRule,omitempty"`
+	DependsOn      []int64    `json:"dependsOn"`
 }
 
 type TaskBatch struct {
@@ -104,10 +163,11 @@ type TaskBatch struct {
 
 type TaskEdit struct {
 	TaskFields
-	Title     string     `json:"title"`
-	Version   int        `json:"version"`
-	Placement *Placement `json:"placement,omitempty"`
-	RequestID string     `json:"requestId,omitempty"`
+	Title             string     `json:"title"`
+	Version           int        `json:"version"`
+	Placement         *Placement `json:"placement,omitempty"`
+	RequestID         string     `json:"requestId,omitempty"`
+	AdvanceRecurrence *bool      `json:"advanceRecurrence,omitempty"`
 }
 
 type Placement struct {
@@ -157,9 +217,10 @@ type TitleEdit struct {
 }
 
 type StatusEdit struct {
-	Status    string `json:"status"`
-	Version   int    `json:"version"`
-	RequestID string `json:"requestId,omitempty"`
+	Status            string `json:"status"`
+	Version           int    `json:"version"`
+	RequestID         string `json:"requestId,omitempty"`
+	AdvanceRecurrence *bool  `json:"advanceRecurrence,omitempty"`
 }
 
 type MarksEdit struct {
@@ -209,7 +270,179 @@ func validatePriority(priority string) error {
 	}
 }
 
-const maxTaskMarkers = 8
+const (
+	maxTaskMarkers = 8
+	maxTaskTags    = 16
+	maxTaskLinks   = 16
+)
+
+func nowUTC() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+func validateRecurrenceRule(rule string) error {
+	switch rule {
+	case "", "daily", "weekdays", "weekly", "monthly":
+		return nil
+	default:
+		return InvalidInput("请选择有效的重复规则（daily、weekdays、weekly 或 monthly）。")
+	}
+}
+
+func normalizeDateTime(raw string, endOfDay bool) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if len(trimmed) == 10 {
+		if d, err := time.Parse("2006-01-02", trimmed); err == nil {
+			if endOfDay {
+				d = time.Date(d.Year(), d.Month(), d.Day(), 23, 59, 59, 0, time.UTC)
+			} else {
+				d = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+			}
+			return d.Format(time.RFC3339), nil
+		}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return t.UTC().Format(time.RFC3339), nil
+	}
+	return "", InvalidInput("日期时间格式无效，请使用 RFC3339 或 YYYY-MM-DD 格式。")
+}
+
+func validateTags(tags []string) ([]string, error) {
+	if len(tags) == 0 {
+		return nil, nil
+	}
+	if len(tags) > maxTaskTags {
+		return nil, InvalidInput("单项任务最多添加 16 个标签。")
+	}
+	cleaned := make([]string, 0, len(tags))
+	seen := make(map[string]bool, len(tags))
+	for _, raw := range tags {
+		tag := strings.TrimSpace(raw)
+		if tag == "" || utf8.RuneCountInString(tag) > 32 {
+			return nil, InvalidInput("标签须为 1 到 32 个非空字符。")
+		}
+		for _, r := range tag {
+			if unicode.IsControl(r) || unicode.IsSpace(r) {
+				return nil, InvalidInput("标签不能包含空格或控制字符。")
+			}
+		}
+		key := strings.ToLower(tag)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		cleaned = append(cleaned, tag)
+	}
+	if len(cleaned) == 0 {
+		return nil, nil
+	}
+	return cleaned, nil
+}
+
+func encodeTags(tags []string) string {
+	if len(tags) == 0 {
+		return "[]"
+	}
+	encoded, err := json.Marshal(tags)
+	if err != nil {
+		return "[]"
+	}
+	return string(encoded)
+}
+
+func decodeTags(raw string) []string {
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	var tags []string
+	if err := json.Unmarshal([]byte(raw), &tags); err != nil || len(tags) == 0 {
+		return nil
+	}
+	return tags
+}
+
+func validateHTTPURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || len(trimmed) > 2048 || u.Hostname() == "" || u.User != nil ||
+		(u.Scheme != "http" && u.Scheme != "https") {
+		return "", InvalidInput("任务来源须为有效的 http 或 https 链接。")
+	}
+	return trimmed, nil
+}
+
+func validateTaskLinks(link string, links []TaskLink) (string, []TaskLink, error) {
+	cleanLink, err := validateHTTPURL(link)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(links) == 0 {
+		return cleanLink, nil, nil
+	}
+	if len(links) > maxTaskLinks {
+		return "", nil, InvalidInput("单项任务最多关联 16 条链接。")
+	}
+	cleaned := make([]TaskLink, 0, len(links))
+	seen := make(map[string]bool, len(links))
+	for _, entry := range links {
+		cleanURL, err := validateHTTPURL(entry.URL)
+		if err != nil || cleanURL == "" {
+			return "", nil, InvalidInput("任务链接须为有效的 http 或 https 链接。")
+		}
+		label := strings.TrimSpace(entry.Label)
+		if utf8.RuneCountInString(label) > 80 {
+			return "", nil, InvalidInput("链接名称最多 80 个字符。")
+		}
+		for _, r := range label {
+			if unicode.IsControl(r) {
+				return "", nil, InvalidInput("链接名称不能包含控制字符。")
+			}
+		}
+		if seen[cleanURL] {
+			continue
+		}
+		seen[cleanURL] = true
+		cleaned = append(cleaned, TaskLink{URL: cleanURL, Label: label})
+	}
+	if cleanLink != "" && !seen[cleanLink] {
+		if len(cleaned) >= maxTaskLinks {
+			return "", nil, InvalidInput("单项任务最多关联 16 条链接。")
+		}
+		cleaned = append([]TaskLink{{URL: cleanLink}}, cleaned...)
+	}
+	if cleanLink == "" && len(cleaned) > 0 {
+		cleanLink = cleaned[0].URL
+	}
+	return cleanLink, cleaned, nil
+}
+
+func encodeTaskLinks(links []TaskLink) string {
+	if len(links) == 0 {
+		return "[]"
+	}
+	encoded, err := json.Marshal(links)
+	if err != nil {
+		return "[]"
+	}
+	return string(encoded)
+}
+
+func decodeTaskLinks(raw string) []TaskLink {
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	var links []TaskLink
+	if err := json.Unmarshal([]byte(raw), &links); err != nil || len(links) == 0 {
+		return nil
+	}
+	return links
+}
 
 func validateMarkers(markers []string) ([]string, error) {
 	if len(markers) == 0 {
@@ -287,16 +520,33 @@ func (t *TaskFields) validateForDestination(allowInbox bool) error {
 	}
 	t.Owner = strings.TrimSpace(t.Owner)
 	t.Notes = strings.TrimSpace(t.Notes)
-	t.Link = strings.TrimSpace(t.Link)
 	if utf8.RuneCountInString(t.Owner) > 40 || utf8.RuneCountInString(t.Notes) > 4000 {
 		return InvalidInput("负责人最多 40 个字符，备注最多 4,000 个字符。")
 	}
-	if t.Link != "" {
-		u, err := url.Parse(t.Link)
-		if err != nil || len(t.Link) > 2048 || u.Hostname() == "" || u.User != nil ||
-			(u.Scheme != "http" && u.Scheme != "https") {
-			return InvalidInput("任务来源须为有效的 http 或 https 链接。")
-		}
+	cleanLink, cleanLinks, err := validateTaskLinks(t.Link, t.Links)
+	if err != nil {
+		return err
+	}
+	t.Link = cleanLink
+	t.Links = cleanLinks
+	tags, err := validateTags(t.Tags)
+	if err != nil {
+		return err
+	}
+	t.Tags = tags
+	dueAt, err := normalizeDateTime(t.DueAt, true)
+	if err != nil {
+		return err
+	}
+	t.DueAt = dueAt
+	deferUntil, err := normalizeDateTime(t.DeferUntil, false)
+	if err != nil {
+		return err
+	}
+	t.DeferUntil = deferUntil
+	t.RecurrenceRule = strings.TrimSpace(t.RecurrenceRule)
+	if err := validateRecurrenceRule(t.RecurrenceRule); err != nil {
+		return err
 	}
 	if len(t.DependsOn) > 200 {
 		return InvalidInput("单项任务最多关联 200 项前置任务。")

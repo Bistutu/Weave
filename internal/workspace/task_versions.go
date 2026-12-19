@@ -16,7 +16,10 @@ CREATE TABLE task_versions (
 PRAGMA user_version = 7;
 `
 
-const versionPageSize = 25
+const (
+	versionPageSize        = 25
+	maxTaskVersionsPerTask = 100
+)
 
 type TaskRevision struct {
 	Task      Task   `json:"task"`
@@ -46,15 +49,21 @@ func rememberTaskVersion(ctx context.Context, tx *sql.Tx, id int64, operation st
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO task_versions (task_id, version, operation, payload) VALUES (?, ?, ?, ?)",
-		id, task.Version, operation, payload)
+	if _, err = tx.ExecContext(ctx, "INSERT INTO task_versions (task_id, version, operation, payload) VALUES (?, ?, ?, ?)",
+		id, task.Version, operation, payload); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM task_versions
+		WHERE task_id = ? AND version NOT IN (
+			SELECT version FROM task_versions WHERE task_id = ? ORDER BY version DESC LIMIT ?
+		)`, id, id, maxTaskVersionsPerTask)
 	return err
 }
 
 func (s *Store) TaskVersions(ctx context.Context, id int64, before int) (TaskRevisionPage, error) {
 	page := TaskRevisionPage{Versions: []TaskRevision{}}
 	// Read the displayed history and the expected restore version from the same snapshot.
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return page, err
 	}
@@ -119,16 +128,39 @@ func (s *Store) RestoreTaskVersion(ctx context.Context, id int64, target int, in
 			return Change{}, err
 		}
 		if input.ContentOnly {
+			var oldStatus, oldCompletedAt string
+			if err := tx.QueryRowContext(ctx, "SELECT status, completed_at FROM tasks WHERE id = ?", id).Scan(&oldStatus, &oldCompletedAt); err != nil {
+				return Change{}, err
+			}
+			nowStr := nowUTC()
+			completedAt := task.CompletedAt
+			if task.Status == "done" && completedAt == "" {
+				completedAt = nextCompletedTimestamp(oldStatus, task.Status, oldCompletedAt, nowStr)
+			} else if task.Status != "done" {
+				completedAt = ""
+			}
 			_, err := tx.ExecContext(ctx, `UPDATE tasks SET title = ?, status = ?, priority = ?, markers = ?, owner = ?, notes = ?,
-				link = ?, version = version + 1 WHERE id = ?`, task.Title, task.Status, task.Priority, encodeMarkers(task.Markers), task.Owner, task.Notes, task.Link, id)
+				link = ?, links = ?, tags = ?, due_at = ?, defer_until = ?, recurrence_rule = ?, updated_at = ?, completed_at = ?,
+				version = version + 1 WHERE id = ?`,
+				task.Title, task.Status, task.Priority, encodeMarkers(task.Markers), task.Owner, task.Notes,
+				task.Link, encodeTaskLinks(task.Links), encodeTags(task.Tags), task.DueAt, task.DeferUntil,
+				task.RecurrenceRule, nowStr, completedAt, id)
 			if err != nil {
 				return Change{}, err
 			}
 			restored, err := readTask(ctx, tx, id)
 			return Change{Tasks: []Task{restored}}, err
 		}
-		edit := TaskEdit{TaskFields: TaskFields{ProjectID: task.ProjectID, Status: task.Status, Priority: task.Priority,
-			Markers: task.Markers, Owner: task.Owner, Notes: task.Notes, Link: task.Link, DependsOn: task.DependsOn}}
+		skipRecurrence := false
+		edit := TaskEdit{
+			AdvanceRecurrence: &skipRecurrence,
+			TaskFields: TaskFields{
+				ProjectID: task.ProjectID, Status: task.Status, Priority: task.Priority,
+				Markers: task.Markers, Owner: task.Owner, Notes: task.Notes, Link: task.Link,
+				Links: task.Links, Tags: task.Tags, DueAt: task.DueAt, DeferUntil: task.DeferUntil,
+				RecurrenceRule: task.RecurrenceRule, DependsOn: task.DependsOn,
+			},
+		}
 		if from.projectID != task.ProjectID || from.parentID != task.ParentID || from.position != task.Position {
 			destination := Placement{ParentID: task.ParentID}
 			err = tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE project_id = ? AND parent_id IS NULLIF(?, 0)

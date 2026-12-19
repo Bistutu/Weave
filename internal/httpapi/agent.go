@@ -160,7 +160,8 @@ func (a *routes) agentTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := a.store.AgentTasks(r.Context(), agentProject(r), workspace.TaskQuery{
-		ProjectID: project, AfterID: from, Limit: limit, Text: query.Get("q"), Status: query.Get("status"), Priority: query.Get("priority"),
+		ProjectID: project, AfterID: from, Limit: limit, Text: query.Get("q"),
+		Status: query.Get("status"), Priority: query.Get("priority"), Tag: query.Get("tag"),
 	})
 	agentReply(w, r, http.StatusOK, page, err)
 }
@@ -213,7 +214,8 @@ func (a *routes) agentResult(w http.ResponseWriter, r *http.Request, status int,
 	for _, task := range change.Tasks {
 		if task.ProjectID == project {
 			visible.Tasks = append(visible.Tasks, workspace.AgentTaskRef{ID: task.ID, ProjectID: task.ProjectID,
-				ParentID: task.ParentID, Title: task.Title, Status: task.Status, Priority: task.Priority, Markers: task.Markers, Version: task.Version})
+				ParentID: task.ParentID, Title: task.Title, Status: task.Status, Priority: task.Priority,
+				Markers: task.Markers, Tags: task.Tags, DueAt: task.DueAt, RecurrenceRule: task.RecurrenceRule, Version: task.Version})
 		}
 	}
 	agentReply(w, r, status, visible, nil)

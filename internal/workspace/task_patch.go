@@ -7,17 +7,23 @@ import (
 )
 
 type TaskPatch struct {
-	Version   int       `json:"version" jsonschema:"Version from the latest read of this task"`
-	RequestID string    `json:"requestId" jsonschema:"UUID for this update. Reuse it with the same input if the reply is lost"`
-	Title     *string   `json:"title,omitempty" jsonschema:"Replacement title"`
-	Status    *string   `json:"status,omitempty" jsonschema:"todo, doing, waiting, review or done"`
-	Priority  *string   `json:"priority,omitempty" jsonschema:"urgent, high, medium, low or empty string to clear"`
-	Markers   *[]string `json:"markers,omitempty" jsonschema:"Replacement emoji markers (up to 8). Use an empty list to clear"`
-	Owner     *string   `json:"owner,omitempty" jsonschema:"Replacement owner. Use an empty string to clear"`
-	Notes     *string   `json:"notes,omitempty" jsonschema:"Replacement notes. Use an empty string to clear"`
-	Link      *string   `json:"link,omitempty" jsonschema:"Replacement source link. Use an empty string to clear"`
-	DependsOn *[]int64  `json:"dependsOn,omitempty" jsonschema:"Replacement prerequisite task IDs. Use an empty list to clear"`
-	ParentID  *int64    `json:"parentId,omitempty" jsonschema:"Move below this task in the same project. Use 0 for the project root"`
+	Version           int         `json:"version" jsonschema:"Version from the latest read of this task"`
+	RequestID         string      `json:"requestId" jsonschema:"UUID for this update. Reuse it with the same input if the reply is lost"`
+	Title             *string     `json:"title,omitempty" jsonschema:"Replacement title"`
+	Status            *string     `json:"status,omitempty" jsonschema:"todo, doing, waiting, review or done"`
+	Priority          *string     `json:"priority,omitempty" jsonschema:"urgent, high, medium, low or empty string to clear"`
+	Markers           *[]string   `json:"markers,omitempty" jsonschema:"Replacement emoji markers (up to 8). Use an empty list to clear"`
+	Owner             *string     `json:"owner,omitempty" jsonschema:"Replacement owner. Use an empty string to clear"`
+	Notes             *string     `json:"notes,omitempty" jsonschema:"Replacement notes. Use an empty string to clear"`
+	Link              *string     `json:"link,omitempty" jsonschema:"Replacement source link. Use an empty string to clear"`
+	Links             *[]TaskLink `json:"links,omitempty" jsonschema:"Replacement links array (up to 16). Use an empty list to clear"`
+	Tags              *[]string   `json:"tags,omitempty" jsonschema:"Replacement tags (up to 16). Use an empty list to clear"`
+	DueAt             *string     `json:"dueAt,omitempty" jsonschema:"Due date/time (RFC3339 or YYYY-MM-DD). Use an empty string to clear"`
+	DeferUntil        *string     `json:"deferUntil,omitempty" jsonschema:"Defer-until date/time (RFC3339 or YYYY-MM-DD). Use an empty string to clear"`
+	RecurrenceRule    *string     `json:"recurrenceRule,omitempty" jsonschema:"Recurrence rule: daily, weekdays, weekly, monthly, or empty string to clear"`
+	AdvanceRecurrence *bool       `json:"advanceRecurrence,omitempty" jsonschema:"When completing a recurring task, spawn the next occurrence (defaults to true)"`
+	DependsOn         *[]int64    `json:"dependsOn,omitempty" jsonschema:"Replacement prerequisite task IDs. Use an empty list to clear"`
+	ParentID          *int64      `json:"parentId,omitempty" jsonschema:"Move below this task in the same project. Use 0 for the project root"`
 }
 
 // PatchTask merges just the supplied fields against the chosen version. The
@@ -31,7 +37,9 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 		return Change{}, InvalidInput("请提供任务版本和有效的操作编号。")
 	}
 	if patch.Title == nil && patch.Status == nil && patch.Priority == nil && patch.Markers == nil &&
-		patch.Owner == nil && patch.Notes == nil && patch.Link == nil && patch.DependsOn == nil && patch.ParentID == nil {
+		patch.Owner == nil && patch.Notes == nil && patch.Link == nil && patch.Links == nil &&
+		patch.Tags == nil && patch.DueAt == nil && patch.DeferUntil == nil &&
+		patch.RecurrenceRule == nil && patch.DependsOn == nil && patch.ParentID == nil {
 		return Change{}, InvalidInput("请选择要修改的任务字段。")
 	}
 	return s.writeTaskChangeInProject(ctx, patch.RequestID, "patch", id, scope, patch, func(tx *sql.Tx) (Change, error) {
@@ -42,8 +50,16 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 		if task.Version != patch.Version {
 			return Change{}, ErrConflict
 		}
-		edit := TaskEdit{Title: task.Title, TaskFields: TaskFields{ProjectID: task.ProjectID, Status: task.Status,
-			Priority: task.Priority, Markers: task.Markers, Owner: task.Owner, Notes: task.Notes, Link: task.Link, DependsOn: task.DependsOn}}
+		edit := TaskEdit{
+			Title:             task.Title,
+			AdvanceRecurrence: patch.AdvanceRecurrence,
+			TaskFields: TaskFields{
+				ProjectID: task.ProjectID, Status: task.Status, Priority: task.Priority,
+				Markers: task.Markers, Owner: task.Owner, Notes: task.Notes, Link: task.Link,
+				Links: task.Links, Tags: task.Tags, DueAt: task.DueAt, DeferUntil: task.DeferUntil,
+				RecurrenceRule: task.RecurrenceRule, DependsOn: task.DependsOn,
+			},
+		}
 		if patch.Title != nil {
 			edit.Title = *patch.Title
 		}
@@ -62,8 +78,33 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 		if patch.Notes != nil {
 			edit.Notes = *patch.Notes
 		}
+		if patch.Links != nil {
+			edit.Links = *patch.Links
+			if patch.Link == nil {
+				if len(edit.Links) > 0 {
+					edit.Link = edit.Links[0].URL
+				} else {
+					edit.Link = ""
+				}
+			}
+		}
 		if patch.Link != nil {
 			edit.Link = *patch.Link
+			if patch.Links == nil && *patch.Link == "" && len(edit.Links) == 1 && edit.Links[0].URL == task.Link {
+				edit.Links = nil
+			}
+		}
+		if patch.Tags != nil {
+			edit.Tags = *patch.Tags
+		}
+		if patch.DueAt != nil {
+			edit.DueAt = *patch.DueAt
+		}
+		if patch.DeferUntil != nil {
+			edit.DeferUntil = *patch.DeferUntil
+		}
+		if patch.RecurrenceRule != nil {
+			edit.RecurrenceRule = *patch.RecurrenceRule
 		}
 		if patch.DependsOn != nil {
 			edit.DependsOn = *patch.DependsOn

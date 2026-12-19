@@ -85,8 +85,10 @@ func archiveTaskRow(ctx context.Context, tx *sql.Tx, id int64, location topicLoc
 	}
 	var imageBytes int64
 	if err := tx.QueryRowContext(ctx, `INSERT INTO task_deletions (
-		id, project_id, parent_id, position, before_id, after_id, title, status, priority, markers, owner, notes, link, version, deleted_at, image_bytes, creation_id
-	) SELECT id, project_id, parent_id, position, ?, ?, title, status, priority, markers, owner, notes, link, version + 1,
+		id, project_id, parent_id, position, before_id, after_id, title, status, priority, markers, owner, notes, link,
+		links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version, deleted_at, image_bytes, creation_id
+	) SELECT id, project_id, parent_id, position, ?, ?, title, status, priority, markers, owner, notes, link,
+		links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1,
 		(SELECT revision FROM workspace_meta),
 		(SELECT COALESCE(SUM(length(original) + length(thumbnail)), 0) FROM task_images WHERE task_id = tasks.id), ?
 	FROM tasks WHERE id = ? RETURNING image_bytes`, before, after, creationID, id).Scan(&imageBytes); err != nil {
@@ -173,8 +175,10 @@ func restoreArchivedRow(ctx context.Context, tx *sql.Tx, deleted TopicVersion, c
 			return nil, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, parent_id, position, title, status, priority, markers, owner, notes, link, version)
-			SELECT id, project_id, parent_id, ?, title, status, priority, markers, owner, notes, link, version + 1 FROM task_deletions WHERE id = ?`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, parent_id, position, title, status, priority, markers, owner, notes, link,
+			links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version)
+			SELECT id, project_id, parent_id, ?, title, status, priority, markers, owner, notes, link,
+				links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1 FROM task_deletions WHERE id = ?`,
 		position, id); err != nil {
 		return nil, err
 	}

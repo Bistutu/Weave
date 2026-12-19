@@ -206,3 +206,27 @@ func (a *routes) backupImportReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 	result(w, http.StatusOK, receipt, err)
 }
+
+func (a *routes) createLocalSnapshot(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Retain int `json:"retain,omitempty"`
+	}
+	if r.ContentLength != 0 || r.Header.Get("Content-Type") != "" {
+		if !decode(w, r, &input) {
+			return
+		}
+	}
+	if !a.beginBackupOperation(w) {
+		return
+	}
+	defer a.backups.operation.Unlock()
+	snapshot, err := a.store.CreateLocalSnapshot(r.Context(), input.Retain)
+	result(w, http.StatusCreated, snapshot, err)
+}
+
+func (a *routes) listLocalSnapshots(w http.ResponseWriter, r *http.Request) {
+	snapshots, err := a.store.ListLocalSnapshots(r.Context())
+	result(w, http.StatusOK, struct {
+		Snapshots []workspace.LocalSnapshotInfo `json:"snapshots"`
+	}{Snapshots: snapshots}, err)
+}
