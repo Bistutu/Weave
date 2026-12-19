@@ -4,6 +4,7 @@ export type MarkdownInlineToken =
   | { kind: 'italic'; text: string }
   | { kind: 'code'; text: string }
   | { kind: 'link'; text: string; href: string }
+  | { kind: 'taskRef'; text: string; taskId: number }
 
 export type MarkdownBlock =
   | { kind: 'heading'; level: 1 | 2 | 3; tokens: MarkdownInlineToken[] }
@@ -13,7 +14,11 @@ export type MarkdownBlock =
   | { kind: 'paragraph'; tokens: MarkdownInlineToken[] }
 
 const safeHrefPattern = /^https?:\/\/[^\s<>]+$/i
-const inlinePattern = /(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|(https?:\/\/[^\s<>()]+))/g
+const inlinePattern = /(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|(https?:\/\/[^\s<>()]+)|(weave:\/\/task\/([1-9]\d*))|(#([1-9]\d*)))/gi
+
+function isWordChar(ch: string | undefined): boolean {
+  return Boolean(ch && /[0-9a-zA-Z_]/.test(ch))
+}
 
 export function parseInlineMarkdown(input: string): MarkdownInlineToken[] {
   const tokens: MarkdownInlineToken[] = []
@@ -21,6 +26,25 @@ export function parseInlineMarkdown(input: string): MarkdownInlineToken[] {
   inlinePattern.lastIndex = 0
   for (const match of input.matchAll(inlinePattern)) {
     const start = match.index!
+    const end = start + match[0].length
+    if (match[8] && match[9]) {
+      const before = start > 0 ? input[start - 1] : undefined
+      const after = end < input.length ? input[end] : undefined
+      if (isWordChar(before) || isWordChar(after)) continue
+      if (start > lastIndex) tokens.push({ kind: 'text', text: input.slice(lastIndex, start) })
+      tokens.push({ kind: 'taskRef', text: match[8], taskId: Number(match[9]) })
+      lastIndex = end
+      continue
+    }
+    if (match[10] && match[11]) {
+      const before = start > 0 ? input[start - 1] : undefined
+      const after = end < input.length ? input[end] : undefined
+      if (isWordChar(before) || before === '#' || isWordChar(after)) continue
+      if (start > lastIndex) tokens.push({ kind: 'text', text: input.slice(lastIndex, start) })
+      tokens.push({ kind: 'taskRef', text: match[10], taskId: Number(match[11]) })
+      lastIndex = end
+      continue
+    }
     if (start > lastIndex) tokens.push({ kind: 'text', text: input.slice(lastIndex, start) })
     if (match[2] && match[3] && safeHrefPattern.test(match[3])) {
       tokens.push({ kind: 'link', text: match[2], href: match[3] })
@@ -33,7 +57,7 @@ export function parseInlineMarkdown(input: string): MarkdownInlineToken[] {
     } else if (match[7]) {
       tokens.push({ kind: 'link', text: match[7], href: match[7] })
     }
-    lastIndex = start + match[0].length
+    lastIndex = end
   }
   if (lastIndex < input.length) tokens.push({ kind: 'text', text: input.slice(lastIndex) })
   return tokens

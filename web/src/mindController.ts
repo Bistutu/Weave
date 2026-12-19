@@ -423,7 +423,7 @@ export function createMindController(s: MindState) {
 
   const deletedTopic = () => { s.pendingDeletion.value = undefined; void nextTick(() => { if (!s.props.selected || !s.focusTopic(s.props.selected)) s.focusViewport() }) }
   const cancelDeletion = () => { s.pendingDeletion.value = undefined; s.scene.value.nodes.has(s.active.value) ? closeActions() : s.choose(s.scene.value.root.topic.key) }
-  function menuEmit(event: 'locateInDiagram' | 'reviewBranch' | 'editProject', id: number) { s.closeMenu(); s.emit(event, id) }
+  function menuEmit(event: 'locateInDiagram' | 'reviewBranch' | 'editProject' | 'startFocus', id: number) { s.closeMenu(); s.emit(event, id) }
   function menuMarks() {
     const el = s.camera.viewport.value?.querySelector(cardSelector(s.active.value))
     if (el) void openMarks(s.active.value, el)

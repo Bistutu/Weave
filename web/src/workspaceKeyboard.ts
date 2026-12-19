@@ -21,6 +21,7 @@ export interface WorkspaceKeyHost {
   paletteOpen?: () => boolean
   interopOpen?: () => boolean
   quickCaptureOpen?: () => boolean
+  cockpitOpen?: () => boolean
   navOpen: () => boolean
   optionsOpen: () => boolean
   projectMenuOpen: () => boolean
@@ -33,6 +34,7 @@ export interface WorkspaceKeyHost {
   openSettings: () => void
   openPalette?: () => void
   openQuickCapture?: () => void
+  startFocus?: () => void
   addTask: () => void
   showSearch: () => void
   openHelp: () => void
@@ -40,6 +42,7 @@ export interface WorkspaceKeyHost {
   closePalette?: () => void
   closeInterop?: () => void
   closeQuickCapture?: () => void
+  closeCockpit?: () => void
   closeProjectMenu: () => void
   closeNavigation: () => void
   closeOptions: (focus?: boolean) => void
@@ -102,16 +105,22 @@ export function handleWorkspaceKey(event: KeyboardEvent, host: WorkspaceKeyHost)
     return
   }
   if (host.modalOpen() || host.openDialog()) {
-    if (event.key === 'Escape' && (host.paletteOpen?.() || host.interopOpen?.() || host.quickCaptureOpen?.() || host.settingsOpen() || host.mind()?.helpOpen) && !host.openDialog()) {
+    if (event.key === 'Escape' && (host.paletteOpen?.() || host.interopOpen?.() || host.quickCaptureOpen?.() || host.cockpitOpen?.() || host.settingsOpen() || host.mind()?.helpOpen) && !host.openDialog()) {
       event.preventDefault()
       if (host.paletteOpen?.()) host.closePalette?.()
       else if (host.interopOpen?.()) host.closeInterop?.()
       else if (host.quickCaptureOpen?.()) host.closeQuickCapture?.()
+      else if (host.cockpitOpen?.()) host.closeCockpit?.()
       else host.settingsOpen() ? host.closeSettings() : host.mind()?.closeHelp()
     }
     return
   }
   const key = event.key
+  if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && key.toLowerCase() === 'f' && host.hasSelected() && !isEditingTarget(event.target)) {
+    event.preventDefault()
+    host.startFocus?.()
+    return
+  }
   if ((key === '?' || key === 'F1') && host.mind() && !isEditingTarget(event.target)) {
     event.preventDefault()
     host.openHelp()

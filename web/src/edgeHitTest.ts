@@ -135,7 +135,7 @@ export function hitTestBezierEdges<T extends BezierEdge>(
 }
 
 export function buildDetailsWithoutDependency(task: Task, prerequisiteId: number): TaskDetails {
-  const { projectId, title, owner, status, priority, markers, notes, link, links, dueAt, deferUntil, recurrenceRule, tags } = task
+  const { projectId, title, owner, status, priority, markers, notes, link, links, dueAt, deferUntil, recurrenceRule, tags, acceptanceCriteria } = task
   return {
     projectId,
     title,
@@ -151,5 +151,6 @@ export function buildDetailsWithoutDependency(task: Task, prerequisiteId: number
     ...(deferUntil ? { deferUntil } : {}),
     ...(recurrenceRule ? { recurrenceRule } : {}),
     ...(tags?.length ? { tags } : {}),
+    ...(acceptanceCriteria?.length ? { acceptanceCriteria } : {}),
   }
 }

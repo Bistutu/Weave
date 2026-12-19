@@ -31,6 +31,7 @@ const hideLeaving = (el: Element) => el.setAttribute('aria-hidden', 'true')
       @return-to-diagram="s.closeMenu(); s.emit('toggleTerminals')" @move="ctrl.openMove" @status="ctrl.setStatus"
       @marks="ctrl.menuMarks" @fold-completed="ctrl.foldCompleted()" @add="ctrl.start" @rename="ctrl.rename()"
       @focus-branch="ctrl.focusBranch" @copy="ctrl.copyBranch" @copy-link="ctrl.copyDeepLink" @clone="ctrl.cloneBranch"
+      @start-focus="(id: number) => ctrl.menuEmit('startFocus', id)"
       @edit-project="(id: number) => ctrl.menuEmit('editProject', id)" @close="ctrl.closeActions"
       @delete="(task: Task) => { s.pendingDeletion.value = task; s.error.value = ''; s.closeMenu() }" />
   </Transition>

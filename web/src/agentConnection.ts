@@ -7,7 +7,7 @@ export interface AgentConnection {
 }
 
 export type AgentConfigFormat = 'codex' | 'json'
-export type AgentClientName = 'claude' | 'cursor' | 'codex'
+export type AgentClientName = 'claude' | 'cursor' | 'codex' | 'antigravity'
 
 export interface AgentAccess {
   enabled: boolean
@@ -36,7 +36,19 @@ export const agentClientTabs: readonly { id: AgentClientName; label: string }[] 
   { id: 'claude', label: 'Claude Code' },
   { id: 'cursor', label: 'Cursor' },
   { id: 'codex', label: 'Codex' },
+  { id: 'antigravity', label: 'Antigravity' },
 ]
+
+export function formatMcpInstallCommand(
+  client: AgentClientName,
+  options: { projectId?: number; allowWrite?: boolean; allowImages?: boolean } = {},
+): string {
+  const parts = ['weave mcp install --client', client]
+  if (options.projectId && options.projectId > 0) parts.push('--project-id', String(options.projectId))
+  if (options.allowWrite) parts.push('--write')
+  if (options.allowImages) parts.push('--images')
+  return parts.join(' ')
+}
 
 export function selectedAgentProjects(primary: number | '', extras: readonly number[], validIds?: ReadonlySet<number>): number[] {
   const ids: number[] = []

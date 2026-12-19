@@ -57,6 +57,7 @@ const emit = defineEmits<{
   clearFilters: []; createTask: []; editProject: [id: number]; status: [task: Task, status: Status]; marks: [task: Task, marks: TaskMarks]
   returnToMap: []
   toggleTerminals: []; toggleDependencyGraph: []; reviewBranch: [id: number]; locateInDiagram: [id: number]
+  startFocus: [id: number]
   cardWidth: [width: number | null]; attachImages: [id: number, files: File[]]
 }>()
 

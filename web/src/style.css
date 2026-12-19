@@ -49,6 +49,14 @@
 }
 .nav-item:hover:not(:disabled) { background: var(--ui-hover); }
 .nav-item[aria-current] { font-weight: 600; }
+.sidebar-agent-badge { color: var(--ui-review); }
+.sidebar-agent-badge .agent-badge-pill {
+  padding: 1px 6px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-tint-review);
+  color: var(--ui-review);
+  font-weight: 640;
+}
 .project-row { position: relative; display: flex; align-items: center; }
 .project-row + .project-row { margin-top: 2px; }
 .project-row .project-item { margin-top: 0; }

@@ -38,6 +38,8 @@ export interface CommandPaletteContext {
   openInterop?: (tab?: 'export' | 'import') => void
   exportRoadmapHtml?: () => void
   cloneBranch?: () => void
+  openCockpit?: () => void
+  startFocus?: () => void
   hasSelectedTask?: boolean
 }
 
@@ -109,6 +111,7 @@ export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandIte
     { id: 'view:map', group: 'views', label: t('依赖图'), shortcut: 'G', icon: 'map', keywords: 'dependency dagre graph 依赖', run: () => ctx.switchView('map') },
     { id: 'view:leaves', group: 'views', label: t('末端任务'), shortcut: 'L', icon: 'branch', keywords: 'leaves terminal 末端', run: () => ctx.switchView('leaves') },
     { id: 'view:board', group: 'views', label: t('看板'), icon: 'board', keywords: 'kanban board 看板', run: () => ctx.switchView('board') },
+    { id: 'view:timeline', group: 'views', label: t('时间轴'), icon: 'timeline', keywords: 'timeline schedule calendar gantt 时间轴 排期 日程', run: () => ctx.switchView('timeline') },
     { id: 'view:today', group: 'views', label: t('今日焦点'), icon: 'ready', keywords: 'today focus daily 今日 焦点', run: () => ctx.switchView('today') },
     { id: 'view:review', group: 'views', label: t('本周回顾'), icon: 'overview', keywords: 'weekly review summary 回顾 周报', run: () => ctx.switchView('review') },
 
@@ -135,6 +138,27 @@ export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandIte
     { id: 'action:settings', group: 'actions', label: t('打开设置'), shortcut: '⌘,', icon: 'settings', keywords: 'settings preferences 设置', run: ctx.openSettings },
     { id: 'action:snapshot', group: 'actions', label: t('创建本地安全快照'), icon: 'export', keywords: 'backup snapshot local 备份 快照', run: ctx.createSnapshot },
   ]
+  if (ctx.openCockpit) {
+    items.push({
+      id: 'action:agent-cockpit',
+      group: 'actions',
+      label: t('打开 Agent 指挥台'),
+      icon: 'cockpit',
+      keywords: 'agent cockpit review lease hitl 指挥台 验收 租约',
+      run: ctx.openCockpit,
+    })
+  }
+  if (ctx.hasSelectedTask && ctx.startFocus) {
+    items.push({
+      id: 'action:focus-timer',
+      group: 'actions',
+      label: t('开始专注计时'),
+      shortcut: '⇧F',
+      icon: 'timer',
+      keywords: 'focus timer pomodoro stopwatch 专注 番茄 计时',
+      run: ctx.startFocus,
+    })
+  }
   if (ctx.openQuickCapture) {
     items.push({
       id: 'action:quick-capture',

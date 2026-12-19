@@ -44,6 +44,8 @@ export interface WorkspaceAppRefs {
   detailsOpen: Ref<boolean>
   settingsOpen: Ref<boolean>
   paletteOpen: Ref<boolean>
+  cockpitOpen: Ref<boolean>
+  focusTaskId: Ref<number | null>
   interopDialog: ShallowRef<{ projectId?: number; tab?: 'export' | 'import' } | undefined>
   quickCaptureDialog: ShallowRef<QuickCapturePreset | undefined>
   editor: ShallowRef<EditorState | undefined>
@@ -154,21 +156,35 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   const closePalette = () => { app.paletteOpen.value = false; restoreDialogFocus() }
   const closeInterop = () => { app.interopDialog.value = undefined; restoreDialogFocus() }
   const closeQuickCapture = () => { app.quickCaptureDialog.value = undefined; restoreDialogFocus() }
+  const closeCockpit = () => { app.cockpitOpen.value = false; restoreDialogFocus() }
+  const openCockpit = () => {
+    if (app.settingsOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.editor.value || openingEditor.value) return
+    app.paletteOpen.value = false
+    rememberDialogFocus()
+    closePopups()
+    app.cockpitOpen.value = true
+  }
+  const startFocus = (taskId?: number) => {
+    const targetId = taskId ?? app.state.task
+    if (!targetId || !app.index.value.tasks.has(targetId)) return
+    app.focusTaskId.value = targetId
+  }
+  const closeFocus = () => { app.focusTaskId.value = null }
   const openQuickCapture = (preset: QuickCapturePreset = {}) => {
-    if (app.settingsOpen.value || app.interopDialog.value || app.editor.value || openingEditor.value) return
+    if (app.settingsOpen.value || app.interopDialog.value || app.cockpitOpen.value || app.editor.value || openingEditor.value) return
     app.paletteOpen.value = false
     rememberDialogFocus()
     closePopups()
     app.quickCaptureDialog.value = preset
   }
   const openInterop = (projectId?: number, tab: 'export' | 'import' = 'export') => {
-    if (app.settingsOpen.value || app.quickCaptureDialog.value || app.editor.value || openingEditor.value) return
+    if (app.settingsOpen.value || app.quickCaptureDialog.value || app.cockpitOpen.value || app.editor.value || openingEditor.value) return
     rememberDialogFocus()
     closePopups()
     app.interopDialog.value = { projectId, tab }
   }
   const openPalette = () => {
-    if (app.settingsOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.editor.value || openingEditor.value) return
+    if (app.settingsOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.cockpitOpen.value || app.editor.value || openingEditor.value) return
     rememberDialogFocus()
     closePopups()
     app.paletteOpen.value = true
@@ -260,6 +276,13 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
       : '已打回修改'
     await accept(res, undefined, feedback)
     if (res.action === 'approve' && res.tasks?.[0]) app.mind.value?.finishedTopic(res.tasks[0].id)
+  }
+  async function handleRunReleased(res: import('./agentCockpit.ts').ReleaseRunResponse) {
+    await accept(res, undefined, '已释放 Agent 租约')
+  }
+  async function handleFocusLogged(res: import('./focusTimer.ts').FocusSessionResponse) {
+    app.focusTaskId.value = null
+    await accept({ revision: res.revision, tasks: [res.task] }, undefined, '已记录专注时长')
   }
   function handleInteropImported(res: import('./interopApi.ts').InteropImportResult) {
     closeInterop()
@@ -377,7 +400,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
       notice(`未找到任务 #${target.id}`)
       return
     }
-    const nextView = app.state.view === 'today' || app.state.view === 'review' ? 'mind' : app.state.view
+    const nextView = app.state.view === 'today' || app.state.view === 'review' || app.state.view === 'timeline' ? 'mind' : app.state.view
     app.navigate({
       view: nextView,
       project: targetTask.projectId,
@@ -413,7 +436,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   async function jumpToTask(id: number) {
     const task = app.index.value.tasks.get(id)
     if (!task) return
-    if (app.state.view === 'today' || app.state.view === 'review') {
+    if (app.state.view === 'today' || app.state.view === 'review' || app.state.view === 'timeline') {
       app.navigate({ task: id })
       return
     }
@@ -481,20 +504,21 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   }
 
   const keyHost = {
-    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || app.paletteOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.mind.value?.helpOpen),
+    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || app.paletteOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.cockpitOpen.value || app.mind.value?.helpOpen),
     getUndoAction: (command: HistoryCommand) => app.writeState.undoHistory?.get(command),
     inspectorTaskId: () => app.inspector.value?.taskId, mind: () => app.mind.value,
     hasSnapshot: () => Boolean(app.snapshot.value), settingsOpen: () => app.settingsOpen.value,
     paletteOpen: () => app.paletteOpen.value,
     interopOpen: () => Boolean(app.interopDialog.value),
     quickCaptureOpen: () => Boolean(app.quickCaptureDialog.value),
+    cockpitOpen: () => app.cockpitOpen.value,
     navOpen: () => app.navOpen.value, optionsOpen: () => app.optionsOpen.value,
     projectMenuOpen: () => Boolean(app.projectMenu.value), searchActive: () => searchHasFocus() || app.searchOpen.value,
     showInspector: () => Boolean(app.showInspector.value), inLeaves: () => app.state.view === 'leaves',
     hasBranch: () => Boolean(app.state.branch), hasSelected: () => Boolean(app.selected.value),
-    replayTaskChange, openSettings: () => { void run('runOpenSettings') }, openPalette, openQuickCapture: () => openQuickCapture(), addTask: () => addTask(),
+    replayTaskChange, openSettings: () => { void run('runOpenSettings') }, openPalette, openQuickCapture: () => openQuickCapture(), startFocus: () => startFocus(), addTask: () => addTask(),
     showSearch: () => { void run('runShowSearch') }, openHelp: () => { void run('runOpenHelp') },
-    closeSettings, closePalette, closeInterop, closeQuickCapture, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
+    closeSettings, closePalette, closeInterop, closeQuickCapture, closeCockpit, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
     closeSearch, closeInspector, toggleTerminalView, returnToMap: () => { void returnToMap() },
     clearSelection: () => selectTask(null),
   }
@@ -502,7 +526,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   return {
     app, run,
     parseView,
-    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closePalette, openPalette, closeInterop, openInterop, openQuickCapture, closeQuickCapture, handleQuickCaptured, handleDeepLink, handleStartupDeepLink, closeEditor,
+    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closePalette, openPalette, closeInterop, openInterop, openQuickCapture, closeQuickCapture, openCockpit, closeCockpit, startFocus, closeFocus, handleFocusLogged, handleRunReleased, handleQuickCaptured, handleDeepLink, handleStartupDeepLink, closeEditor,
     closeInspector, dismissOptions, restore, imageDrop, pasteOverview, searchConfirm, focusMindInspector,
     navigateScope, switchView, toggleTerminalView, toggleDependencyGraph, pickMindTask, inspectMindTask, toggleMindDetails,
     selectTask, editProject, archiveProject, handleTaskReviewed, handleInteropImported, cloneSelectedBranch, createLocalSnapshot, cycleTheme, toggleMindAlign, setMindLayout, exportRoadmapHtml, jumpToTask, addTask, editTask, returnToMap, acceptImages, saveNewTasks, saveTaskDetails,

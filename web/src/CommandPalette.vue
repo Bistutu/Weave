@@ -35,6 +35,8 @@ const emit = defineEmits<{
   openInterop: [tab: 'export' | 'import']
   exportRoadmapHtml: []
   cloneBranch: []
+  openCockpit: []
+  startFocus: []
 }>()
 
 const query = ref('')
@@ -66,6 +68,8 @@ const allItems = computed(() => buildCommandPaletteItems({
   openInterop: (tab = 'export') => emit('openInterop', tab),
   exportRoadmapHtml: () => emit('exportRoadmapHtml'),
   cloneBranch: () => emit('cloneBranch'),
+  openCockpit: () => emit('openCockpit'),
+  startFocus: () => emit('startFocus'),
   hasSelectedTask: props.hasSelectedTask,
 }))
 

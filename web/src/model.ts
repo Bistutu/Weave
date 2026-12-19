@@ -23,6 +23,11 @@ export interface TaskLink {
   label?: string
 }
 
+export interface AcceptanceCriterion {
+  text: string
+  done: boolean
+}
+
 export interface ActiveRunSummary {
   id: number
   agentName: string
@@ -86,6 +91,7 @@ export interface TaskFields {
   deferUntil?: string
   recurrenceRule?: RecurrenceRule
   tags?: string[]
+  acceptanceCriteria?: AcceptanceCriterion[]
   dependsOn: number[]
 }
 
@@ -101,6 +107,9 @@ export interface Task extends TaskFields {
   imageCount?: number
   coverImageId?: number
   hasLink?: boolean
+  acceptanceTotal?: number
+  acceptanceDone?: number
+  focusSeconds?: number
   createdAt?: string
   updatedAt?: string
   completedAt?: string

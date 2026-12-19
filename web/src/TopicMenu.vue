@@ -63,6 +63,7 @@ const emit = defineEmits<{
   copy: [format: PlanFormat]
   copyLink: []
   clone: []
+  startFocus: [id: number]
   delete: [task: Task]
 }>()
 
@@ -124,6 +125,9 @@ function chooseWithArrow(e: KeyboardEvent) {
           <button type="button" :disabled="changing" @click="emit('marks')">
             <Icon name="smile" :size="16" /><span>{{ t('等级与表情标记') }}</span><kbd aria-hidden="true">E</kbd>
           </button>
+          <button type="button" :disabled="changing" @click="emit('startFocus', task.id)">
+            <Icon name="timer" :size="16" /><span>{{ t('开始专注') }}</span><kbd aria-hidden="true">⇧F</kbd>
+          </button>
           <div class="menu-rule"></div>
           <button type="button" @click="emit('copyLink')"><Icon name="link" :size="15" /><span>{{ t('复制 weave:// 链接') }}</span></button>
           <button type="button" @click="emit('locate', task.id)"><Icon name="focus" :size="16" /><span>{{ t('在导图中定位') }}</span></button>
@@ -139,6 +143,9 @@ function chooseWithArrow(e: KeyboardEvent) {
           </button>
           <button type="button" :disabled="changing" @click="emit('marks')">
             <Icon name="smile" :size="16" /><span>{{ t('等级与表情标记') }}</span><kbd aria-hidden="true">E</kbd>
+          </button>
+          <button type="button" :disabled="changing" @click="emit('startFocus', task.id)">
+            <Icon name="timer" :size="16" /><span>{{ t('开始专注') }}</span><kbd aria-hidden="true">⇧F</kbd>
           </button>
           <div class="menu-rule"></div>
         </template>

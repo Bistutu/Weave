@@ -14,6 +14,7 @@ const viewEntries = [
   { view: 'map' as const, icon: 'map' as const, key: 'G' },
   { view: 'leaves' as const, icon: 'branch' as const, key: 'L' },
   { view: 'board' as const, icon: 'board' as const, key: '' },
+  { view: 'timeline' as const, icon: 'timeline' as const, key: '' },
   { view: 'today' as const, icon: 'ready' as const, key: '' },
   { view: 'review' as const, icon: 'overview' as const, key: '' },
 ] as const
@@ -29,6 +30,7 @@ const props = defineProps<{
   activeProjects: Project[]
   archivedProjects: Project[]
   counts: { all: number; ready: number; blocked: number; projects: Map<number, number> }
+  agentCount?: number
   ctrl?: WorkspaceController
   setNavButton: (el: HTMLButtonElement | null) => void
 }>()
@@ -40,6 +42,7 @@ const emit = defineEmits<{
   editProject: []
   projectMenu: [payload: { project: Project; e: MouseEvent | KeyboardEvent }]
   startProjectDrag: [event: DragEvent, id: number]
+  openCockpit: []
   openSettings: []
   openHelp: []
 }>()
@@ -74,6 +77,12 @@ const sidebarToggleLabel = computed(() => t(props.sidebarDocked ? '取消固定�
           <Icon :name="item.icon" :size="17" />
           <span>{{ t(filterLabels[item.filter]) }}</span>
           <small v-if="hasSnapshot">{{ counts[item.filter] }}</small>
+        </button>
+        <button v-if="agentCount && agentCount > 0" type="button" class="nav-item sidebar-agent-badge"
+          data-testid="sidebar-agent-badge" @click="emit('openCockpit')">
+          <Icon name="cockpit" :size="16" />
+          <span>{{ t('Agent 指挥台') }}</span>
+          <small class="agent-badge-pill">{{ agentCount }}</small>
         </button>
       </div>
       <div class="nav-group projects-group" @dragend="ctrl?.clearProjectHint()">
