@@ -182,7 +182,7 @@ static const struct {
         }
         NSMenuItem *paste = nil;
         for (NSMenuItem *menuItem in NSApp.mainMenu.itemArray) {
-            if (![menuItem.submenu.title isEqualToString:@"编辑"]) continue;
+            if (![menuItem.submenu.title isEqualToString:@"编辑"] && ![menuItem.submenu.title isEqualToString:@"Edit"]) continue;
             NSInteger index = [menuItem.submenu indexOfItemWithTarget:nil andAction:@selector(paste:)];
             if (index >= 0) paste = [menuItem.submenu itemAtIndex:index];
             break;

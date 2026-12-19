@@ -118,7 +118,7 @@ func (c client) projects(ctx context.Context, _ struct{}) (workspace.AgentProjec
 
 type taskList struct {
 	ProjectID int64  `json:"projectId,omitempty" jsonschema:"The approved project ID. Omit to use it automatically"`
-	Query     string `json:"query,omitempty" jsonschema:"Text in the task title, owner or markers"`
+	Query     string `json:"query,omitempty" jsonschema:"Text in the task title, notes, owner, markers, link or #id"`
 	Status    string `json:"status,omitempty" jsonschema:"Saved status: todo, doing, waiting, review or done"`
 	Priority  string `json:"priority,omitempty" jsonschema:"Priority filter: urgent, high, medium or low"`
 	AfterID   int64  `json:"afterId,omitempty" jsonschema:"nextAfterId from the previous result"`

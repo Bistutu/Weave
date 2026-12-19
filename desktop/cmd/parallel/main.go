@@ -21,7 +21,13 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"parallel-desktop/internal/session"
+	"parallel-desktop/internal/theme"
 )
+
+func windowBackground(profile string) (application.RGBA, bool) {
+	color, dark := theme.Resolve(profile, theme.SystemDark)
+	return application.NewRGB(color.R, color.G, color.B), dark
+}
 
 //go:embed brand.png
 var brand []byte
@@ -84,16 +90,21 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 	active, err := session.Start(ctx, filepath.Join(filepath.Dir(executable), serviceName), args, &diagnostics)
 	cancel()
+	bg, dark := windowBackground(*profile)
 	if err != nil {
 		startupError := err.Error()
 		if detail := strings.TrimSpace(diagnostics.String()); detail != "" {
 			startupError += "\n" + detail
 		}
+		errorStyle := "font:14px system-ui;margin:24px;background:#ffffff;color:#111419"
+		if dark {
+			errorStyle = "font:14px system-ui;margin:24px;background:#111419;color:#eef1f6"
+		}
 		app := application.New(config)
 		app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Title: "Weave", Width: 560, Height: 260, BackgroundColour: application.NewRGB(255, 255, 255),
-			HTML: "<meta charset=utf-8><main style='font:14px system-ui;margin:24px'><h2>Weave 暂时无法启动</h2><pre style='white-space:pre-wrap'>" +
-				html.EscapeString(startupError) + "</pre></main>",
+			Title: "Weave", Width: 560, Height: 260, BackgroundColour: bg,
+			HTML: "<meta charset=utf-8><body style='" + errorStyle + "'><main><h2>Weave 暂时无法启动</h2><pre style='white-space:pre-wrap'>" +
+				html.EscapeString(startupError) + "</pre></main></body>",
 		})
 		return app.Run()
 	}
@@ -102,9 +113,21 @@ func run() error {
 	app := application.New(config)
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "workspace", Title: "Weave", Width: 1280, Height: 800, MinWidth: 380, MinHeight: 440,
-		URL: active.Page(url.Values{"desktop": {"1"}}), BackgroundColour: application.NewRGB(255, 255, 255),
+		URL: active.Page(url.Values{"desktop": {"1"}}), BackgroundColour: bg,
 		DefaultContextMenuDisabled: true, AllowSimpleEventEmit: true,
 	})
+	for eventName, pref := range map[string]theme.Preference{
+		"parallel-theme-dark":   theme.PreferenceDark,
+		"parallel-theme-light":  theme.PreferenceLight,
+		"parallel-theme-system": theme.PreferenceSystem,
+	} {
+		eventName, pref := eventName, pref
+		app.Event.On(eventName, func(event *application.CustomEvent) {
+			if event.Sender == "workspace" || event.Sender == "settings" {
+				_ = theme.SavePreference(*profile, pref)
+			}
+		})
+	}
 	var settingsLock sync.Mutex
 	app.Event.On("parallel-settings", func(event *application.CustomEvent) {
 		if event.Sender != "workspace" {
@@ -117,9 +140,10 @@ func run() error {
 			settings.Focus()
 			return
 		}
+		settingsBG, _ := windowBackground(*profile)
 		app.Window.NewWithOptions(application.WebviewWindowOptions{
 			Name: "settings", Title: "设置", Width: 704, Height: 484, MinWidth: 410, MinHeight: 330,
-			URL: active.Page(url.Values{"window": {"settings"}}), BackgroundColour: application.NewRGB(255, 255, 255),
+			URL: active.Page(url.Values{"window": {"settings"}}), BackgroundColour: settingsBG,
 			DefaultContextMenuDisabled: true,
 		})
 	})

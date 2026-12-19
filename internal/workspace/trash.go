@@ -23,6 +23,51 @@ type TrashPage struct {
 	NextBefore int64           `json:"nextBefore,omitempty"`
 }
 
+type EmptyTrashResult struct {
+	Change
+	DeletedTasks        int64 `json:"deletedTasks"`
+	DeletedProjects     int64 `json:"deletedProjects"`
+	DeletedImages       int64 `json:"deletedImages"`
+	DeletedDependencies int64 `json:"deletedDependencies"`
+}
+
+// EmptyTrash permanently clears all archived trash tables, bumps the workspace
+// revision, and runs VACUUM outside the transaction to reclaim BLOB storage.
+func (s *Store) EmptyTrash(ctx context.Context) (EmptyTrashResult, error) {
+	var res EmptyTrashResult
+	change, err := s.write(ctx, func(tx *sql.Tx) (Change, error) {
+		execCount := func(query string) (int64, error) {
+			r, err := tx.ExecContext(ctx, query)
+			if err != nil {
+				return 0, err
+			}
+			return r.RowsAffected()
+		}
+		var err error
+		if res.DeletedImages, err = execCount("DELETE FROM deleted_images"); err != nil {
+			return Change{}, err
+		}
+		if res.DeletedDependencies, err = execCount("DELETE FROM deleted_dependencies"); err != nil {
+			return Change{}, err
+		}
+		if res.DeletedTasks, err = execCount("DELETE FROM task_deletions"); err != nil {
+			return Change{}, err
+		}
+		if res.DeletedProjects, err = execCount("DELETE FROM project_deletions"); err != nil {
+			return Change{}, err
+		}
+		return Change{}, nil
+	})
+	if err != nil {
+		return EmptyTrashResult{}, err
+	}
+	res.Change = change
+	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
+		return EmptyTrashResult{}, err
+	}
+	return res, nil
+}
+
 func (s *Store) Trash(ctx context.Context, before int64) (TrashPage, error) {
 	page := TrashPage{Branches: []TrashedBranch{}}
 	rows, err := s.db.QueryContext(ctx, `WITH entries AS (

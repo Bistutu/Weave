@@ -28,6 +28,14 @@ func (a *routes) trash(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (a *routes) emptyTrash(w http.ResponseWriter, r *http.Request) {
+	res, err := a.store.EmptyTrash(r.Context())
+	if err == nil {
+		a.updates.publish(res.Change)
+	}
+	result(w, http.StatusOK, res, err)
+}
+
 func (a *routes) restoreTrash(w http.ResponseWriter, r *http.Request, id int64) {
 	var input workspace.TaskArchiveRequest
 	if decode(w, r, &input) {

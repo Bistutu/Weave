@@ -5,6 +5,7 @@
 @interface TestWindow : NSObject
 @property(nonatomic, strong) NSResponder *firstResponder;
 @property(nonatomic, strong) NSWindow *attachedSheet;
+@property(nonatomic, copy) NSString *title;
 @end
 @implementation TestWindow
 @end
@@ -25,6 +26,8 @@
 
 @interface TestApplication : NSObject
 @property(nonatomic, strong) NSWindow *keyWindow;
+@property(nonatomic, strong) NSMenu *mainMenu;
+@property(nonatomic, strong) NSMenu *windowsMenu;
 @property(nonatomic, strong) id undoTarget;
 @property(nonatomic, strong) id lastTarget;
 @property(nonatomic) SEL lastAction;
@@ -61,9 +64,85 @@ static void checkWorkspaceArguments(void) {
         isEqualToArray:(@[@"-port", @"47635", @"-db", @"/tmp/preview.db", @"-port", @"0", @"-preview", @"-open=false"])]);
 }
 
+static void checkMenuLocalization(void) {
+    assert([resolveMenuLocale(@[@"zh-Hans-CN", @"en-US"], nil) isEqualToString:@"zh-CN"]);
+    assert([resolveMenuLocale(@[@"en-US", @"zh-Hans-CN"], nil) isEqualToString:@"en"]);
+    assert([resolveMenuLocale(@[@"ja-JP", @"zh-Hant-TW"], nil) isEqualToString:@"zh-CN"]);
+    assert([resolveMenuLocale(@[@"fr-FR"], nil) isEqualToString:@"en"]);
+    assert([resolveMenuLocale(@[], nil) isEqualToString:@"en"]);
+    assert([resolveMenuLocale(@[@"zh-Hans-CN"], @"en") isEqualToString:@"en"]);
+    assert([resolveMenuLocale(@[@"en-US"], @"zh-CN") isEqualToString:@"zh-CN"]);
+    assert([resolveMenuLocale(@[@"zh-Hans-CN"], @"invalid") isEqualToString:@"zh-CN"]);
+
+    ParallelLauncher *launcher = [ParallelLauncher new];
+    TestWindow *settingsWin = [TestWindow new];
+    launcher.settingsWindow = (NSWindow *)settingsWin;
+
+    // Verify English native menu bar.
+    [launcher installMenu:@"Weave" locale:@"en"];
+    assert([launcher.menuLocale isEqualToString:@"en"]);
+    assert([settingsWin.title isEqualToString:@"Settings"]);
+    assert(launcher.menuBar.itemArray.count == 5);
+    NSMenu *appMenuEn = launcher.menuBar.itemArray[0].submenu;
+    NSMenu *fileMenuEn = launcher.menuBar.itemArray[1].submenu;
+    NSMenu *editMenuEn = launcher.menuBar.itemArray[2].submenu;
+    NSMenu *viewMenuEn = launcher.menuBar.itemArray[3].submenu;
+    NSMenu *winMenuEn = launcher.menuBar.itemArray[4].submenu;
+    assert([appMenuEn.title isEqualToString:@"Weave"]);
+    assert([[appMenuEn itemAtIndex:0].title isEqualToString:@"Settings…"]);
+    assert([[appMenuEn itemAtIndex:0].representedObject isEqual:@"settings"]);
+    assert([[appMenuEn itemAtIndex:2].title isEqualToString:@"Quit Weave"]);
+    assert([fileMenuEn.title isEqualToString:@"File"]);
+    assert([[fileMenuEn itemAtIndex:0].title isEqualToString:@"New Task…"]);
+    assert([[fileMenuEn itemAtIndex:0].keyEquivalent isEqualToString:@"n"]);
+    assert([editMenuEn.title isEqualToString:@"Edit"]);
+    assert([[editMenuEn itemAtIndex:0].title isEqualToString:@"Undo"]);
+    assert([[editMenuEn itemAtIndex:1].title isEqualToString:@"Redo"]);
+    assert([editMenuEn indexOfItemWithTarget:nil andAction:@selector(paste:)] >= 0);
+    assert([[editMenuEn itemAtIndex:editMenuEn.numberOfItems - 1].title isEqualToString:@"Search Tasks…"]);
+    assert([viewMenuEn.title isEqualToString:@"View"]);
+    assert([[viewMenuEn itemAtIndex:0].title isEqualToString:@"Zoom In"]);
+    assert([[viewMenuEn itemAtIndex:1].title isEqualToString:@"Zoom Out"]);
+    assert([[viewMenuEn itemAtIndex:2].title isEqualToString:@"Fit to Canvas"]);
+    assert([[viewMenuEn itemAtIndex:3].title isEqualToString:@"Actual Size"]);
+    assert([winMenuEn.title isEqualToString:@"Window"]);
+    assert([[winMenuEn itemAtIndex:0].title isEqualToString:@"Close Window"]);
+    assert([[winMenuEn itemAtIndex:1].title isEqualToString:@"Minimize"]);
+
+    // Dynamically switch to Simplified Chinese native menu bar.
+    [launcher applyMenuLocale:@"zh-CN" persist:NO];
+    assert([launcher.menuLocale isEqualToString:@"zh-CN"]);
+    assert([settingsWin.title isEqualToString:@"设置"]);
+    NSMenu *appMenuZh = launcher.menuBar.itemArray[0].submenu;
+    NSMenu *fileMenuZh = launcher.menuBar.itemArray[1].submenu;
+    NSMenu *editMenuZh = launcher.menuBar.itemArray[2].submenu;
+    NSMenu *viewMenuZh = launcher.menuBar.itemArray[3].submenu;
+    NSMenu *winMenuZh = launcher.menuBar.itemArray[4].submenu;
+    assert([[appMenuZh itemAtIndex:0].title isEqualToString:@"设置…"]);
+    assert([[appMenuZh itemAtIndex:2].title isEqualToString:@"退出Weave"]);
+    assert([fileMenuZh.title isEqualToString:@"文件"]);
+    assert([[fileMenuZh itemAtIndex:0].title isEqualToString:@"新建任务…"]);
+    assert([editMenuZh.title isEqualToString:@"编辑"]);
+    assert([[editMenuZh itemAtIndex:0].title isEqualToString:@"撤销"]);
+    assert([[editMenuZh itemAtIndex:1].title isEqualToString:@"重做"]);
+    assert([[editMenuZh itemAtIndex:editMenuZh.numberOfItems - 1].title isEqualToString:@"搜索任务…"]);
+    assert([viewMenuZh.title isEqualToString:@"视图"]);
+    assert([[viewMenuZh itemAtIndex:0].title isEqualToString:@"放大画布"]);
+    assert([[viewMenuZh itemAtIndex:2].title isEqualToString:@"适应画布"]);
+    assert([winMenuZh.title isEqualToString:@"窗口"]);
+    assert([[winMenuZh itemAtIndex:0].title isEqualToString:@"关闭窗口"]);
+    assert([[winMenuZh itemAtIndex:1].title isEqualToString:@"最小化"]);
+
+    // Unknown locale does not overwrite active locale.
+    [launcher applyMenuLocale:@"de-DE" persist:NO];
+    assert([launcher.menuLocale isEqualToString:@"zh-CN"]);
+    launcher.settingsWindow = nil;
+}
+
 int main(void) {
     @autoreleasepool {
         checkWorkspaceArguments();
+        checkMenuLocalization();
         TestApplication *app = [TestApplication new];
         NSApp = (NSApplication *)app;
         TestWindow *mainWindow = [TestWindow new];

@@ -151,6 +151,10 @@ func TestAgentDiscoversCreatesReadsAndUpdatesAPlan(t *testing.T) {
 	if len(last.Tasks) != 1 || last.Tasks[0].ID != review.ID || last.NextAfter != 0 {
 		t.Fatalf("cursor: %+v", last)
 	}
+	byNote := resultAs[workspace.AgentTaskPage](t, call("parallel_list_tasks", taskList{ProjectID: release.ProjectID, Query: "核对窄窗"}))
+	if len(byNote.Tasks) != 1 || byNote.Tasks[0].ID != review.ID {
+		t.Fatalf("note query: %+v", byNote)
+	}
 	details := resultAs[workspace.Task](t, call("parallel_get_task", taskID{ID: review.ID}))
 	if details.Notes != "核对窄窗" || details.Owner != "我" {
 		t.Fatalf("task detail: %+v", details)
