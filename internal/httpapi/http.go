@@ -34,26 +34,51 @@ func (h *Handler) Close() {
 func New(store *workspace.Store, assets fs.FS, host string, connection AgentConnection, session UISession) *Handler {
 	revisions, stopRevisions := context.WithCancel(context.Background())
 	api := &routes{store: store, updates: workspaceUpdates{changed: make(chan struct{}), stopped: revisions.Done()}}
+	api.agentGrant.init(store)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, struct {
 			OK bool `json:"ok"`
 		}{true})
 	})
+	mux.HandleFunc("GET /api/agent/v1/capabilities", api.requireAgent(false, api.agentCapabilities))
 	mux.HandleFunc("GET /api/agent/v1/projects", api.requireAgent(false, api.agentProjects))
 	mux.HandleFunc("GET /api/agent/v1/tasks", api.requireAgent(false, api.agentTasks))
+	mux.HandleFunc("GET /api/agent/v1/ready-leaves", api.requireAgent(false, api.agentReadyLeaves))
 	mux.HandleFunc("GET /api/agent/v1/tasks/{id}", api.requireAgent(false, withID(api.agentTask)))
 	mux.HandleFunc("PATCH /api/agent/v1/tasks/{id}", api.requireAgent(true, withID(api.agentPatchTask)))
 	mux.HandleFunc("POST /api/agent/v1/plans", api.requireAgent(true, api.agentCreatePlan))
+	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/claim", api.requireAgent(true, withID(api.agentClaimTask)))
+	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/heartbeat", api.requireAgent(true, withID(api.agentHeartbeatTask)))
+	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/submit-review", api.requireAgent(true, withID(api.agentSubmitForReview)))
+	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/discovered", api.requireAgent(true, withID(api.agentReportDiscovered)))
+	mux.HandleFunc("POST /api/agent/v1/batch-mutate", api.requireAgent(true, api.agentBatchMutate))
+	mux.HandleFunc("GET /api/agent/v1/tasks/{id}/images", api.requireAgentScope(false, true, withID(api.agentGetTaskImages)))
+	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/images", api.requireAgentScope(true, true, withID(api.agentAttachTaskImage)))
 	mux.HandleFunc("GET /api/agent/v1/revisions", session.resource(api.updates.stream))
 	mux.HandleFunc("GET /api/export", session.resource(api.export))
+	mux.HandleFunc("GET /api/v1/export/markdown", session.resource(api.exportMarkdown))
+	mux.HandleFunc("GET /api/v1/export/xmind", session.resource(api.exportXMind))
+	mux.HandleFunc("GET /api/v1/export/opml", session.resource(api.exportOPML))
+	mux.HandleFunc("GET /api/v1/export/mermaid", session.resource(api.exportMermaid))
 	mux.HandleFunc("GET /api/backup/{token}", session.resource(api.downloadBackup))
 	mux.HandleFunc("GET /api/tasks/{id}/images/{image}", session.resource(withID(api.taskImage)))
 
 	app := http.NewServeMux()
 	app.HandleFunc("GET /api/workspace", api.workspace)
+	app.HandleFunc("GET /api/v1/projects/{id}/snapshot", withID(api.projectSnapshot))
 	app.HandleFunc("GET /api/agent/v1/connection", api.agentConnection(connection))
+	app.HandleFunc("GET /api/agent/v1/client-config", api.agentClientConfig(connection))
 	app.HandleFunc("PUT /api/agent/v1/access", api.setAgentAccess)
+	app.HandleFunc("POST /api/agent/v1/access/rotate", api.rotateAgentAccess)
+	app.HandleFunc("POST /api/agent/v1/access/revoke", api.revokeAgentAccess)
+	app.HandleFunc("DELETE /api/agent/v1/access", api.revokeAgentAccess)
+	app.HandleFunc("POST /api/v1/import/markdown", api.importMarkdown)
+	app.HandleFunc("POST /api/v1/import/xmind", api.importXMind)
+	app.HandleFunc("POST /api/v1/import/opml", api.importOPML)
+	app.HandleFunc("POST /api/v1/import/mermaid", api.importMermaid)
+	app.HandleFunc("GET /api/v1/tasks/{id}/runs", withID(api.taskRuns))
+	app.HandleFunc("POST /api/v1/tasks/{id}/review", withID(api.reviewTask))
 	app.HandleFunc("POST /api/plans", api.createPlan)
 	app.HandleFunc("POST /api/backup", api.prepareBackup)
 	app.HandleFunc("POST /api/backup/import", api.importBackup)
@@ -211,6 +236,8 @@ func result(w http.ResponseWriter, status int, value any, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "creation_conflict"})
 	case errors.Is(err, workspace.ErrBackupImportConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "backup_import_conflict"})
+	case errors.Is(err, workspace.ErrLeaseConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "lease_conflict"})
 	case errors.Is(err, workspace.ErrConflict), errors.Is(err, workspace.ErrTaskWriteConflict):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, workspace.ErrNotFound):

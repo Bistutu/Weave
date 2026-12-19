@@ -23,6 +23,7 @@ import (
 
 	"parallel/internal/agent"
 	"parallel/internal/httpapi"
+	"parallel/internal/runtimeinfo"
 	"parallel/internal/workspace"
 )
 
@@ -122,6 +123,21 @@ func run(ctx context.Context, flags *flag.FlagSet, args []string, stdin io.Reade
 	}
 	address := listener.Addr().(*net.TCPAddr)
 	host := address.String()
+	runtimeDir := runtimeinfo.RuntimeDirForDB(store.DBPath())
+	if runtimeDir != "" {
+		pid := os.Getpid()
+		runtimePath, runtimeErr := runtimeinfo.WriteRuntime(runtimeDir, runtimeinfo.RuntimeInfo{
+			PID:             pid,
+			Port:            address.Port,
+			ProtocolVersion: runtimeinfo.ProtocolVersion,
+			StartedAt:       time.Now().UTC().Format(time.RFC3339),
+		})
+		if runtimeErr != nil {
+			log.Printf("write runtime discovery file: %v", runtimeErr)
+		} else {
+			defer runtimeinfo.RemoveRuntime(runtimePath, pid, address.Port)
+		}
+	}
 	connection := httpapi.AgentConnection{
 		Name: profile.agent,
 		Args: []string{"agent", "-port", strconv.Itoa(address.Port)},

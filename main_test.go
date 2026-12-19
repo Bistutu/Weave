@@ -13,11 +13,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"parallel/internal/httpapi"
+	"parallel/internal/runtimeinfo"
 	"parallel/internal/workspace"
 )
 
@@ -237,5 +240,32 @@ func TestManagedShutdownClosesAnIncompleteUpload(t *testing.T) {
 	data, err := store.Snapshot(context.Background(), false)
 	if err != nil || data.Revision != 0 || len(data.Projects) != 0 || len(data.Tasks) != 0 {
 		t.Fatalf("incomplete upload changed the workspace: %+v, %v", data, err)
+	}
+}
+
+func TestWorkspaceWritesAndCleansUpRuntimeDiscoveryFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "workspace.db")
+	origin, stop, wait := startTestWorkspace(t, file, false)
+	runtimeDir := runtimeinfo.RuntimeDirForDB(file)
+	info, err := runtimeinfo.ReadRuntime(runtimeDir)
+	if err != nil {
+		t.Fatalf("ReadRuntime while server running: %v", err)
+	}
+	wantOrigin := "http://127.0.0.1:" + strconv.Itoa(info.Port)
+	if origin != wantOrigin || info.PID != os.Getpid() || info.ProtocolVersion != runtimeinfo.ProtocolVersion {
+		t.Fatalf("runtime.json mismatch: got %+v (origin=%s)", info, origin)
+	}
+	if runtime.GOOS != "windows" {
+		rtPath := filepath.Join(runtimeDir, runtimeinfo.RuntimeFileName)
+		if st, err := os.Stat(rtPath); err != nil || st.Mode().Perm() != 0600 {
+			t.Fatalf("runtime.json mode = %o, want 0600 (%v)", st.Mode().Perm(), err)
+		}
+	}
+	stop()
+	if err := wait(); err != nil {
+		t.Fatalf("workspace shutdown: %v", err)
+	}
+	if _, err := runtimeinfo.ReadRuntime(runtimeDir); !os.IsNotExist(err) {
+		t.Fatalf("runtime.json was not removed on shutdown: %v", err)
 	}
 }

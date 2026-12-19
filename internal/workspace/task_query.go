@@ -126,6 +126,13 @@ func (s *Store) listTasks(ctx context.Context, query TaskQuery, projectOnly bool
 	if err := readPageDependencies(ctx, tx, page.Tasks, scope); err != nil {
 		return page, err
 	}
+	byID := make(map[int64]int, len(page.Tasks))
+	for i, t := range page.Tasks {
+		byID[t.ID] = i
+	}
+	if err := fillSnapshotActiveRuns(ctx, tx, page.Tasks, byID, nowUTC()); err != nil {
+		return page, err
+	}
 	return page, tx.Commit()
 }
 
@@ -222,7 +229,7 @@ func readPageDependencies(ctx context.Context, tx *sql.Tx, tasks []Task, project
 		positions[task.ID] = index
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(params)), ",")
-	q := "SELECT task_id, prerequisite_id FROM dependencies WHERE task_id IN (" + placeholders + ")"
+	q := "SELECT task_id, prerequisite_id, kind FROM dependencies WHERE task_id IN (" + placeholders + ")"
 	if projectID != 0 {
 		q += " AND prerequisite_id IN (SELECT id FROM tasks WHERE project_id = ?)"
 		params = append(params, projectID)
@@ -233,16 +240,22 @@ func readPageDependencies(ctx context.Context, tx *sql.Tx, tasks []Task, project
 		return err
 	}
 	defer rows.Close()
+	collector := newTaskEdgeCollector()
 	for rows.Next() {
 		var id, dependency int64
-		if err := rows.Scan(&id, &dependency); err != nil {
+		var kind string
+		if err := rows.Scan(&id, &dependency, &kind); err != nil {
 			return err
 		}
 		index, found := positions[id]
 		if !found {
 			return fmt.Errorf("unexpected task dependency for %d", id)
 		}
-		tasks[index].DependsOn = append(tasks[index].DependsOn, dependency)
+		collector.add(index, &tasks[index], dependency, kind)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	collector.finalize(tasks)
+	return nil
 }

@@ -937,21 +937,27 @@ func (s *Store) loadEvalSnapshot(ctx context.Context, projectID int64, now time.
 	if err := fillSnapshotImageStats(ctx, tx, tasks, byID); err != nil {
 		return 0, nil, err
 	}
-	edges, err := tx.QueryContext(ctx, "SELECT task_id, prerequisite_id FROM dependencies ORDER BY task_id, prerequisite_id")
+	edges, err := tx.QueryContext(ctx, "SELECT task_id, prerequisite_id, kind FROM dependencies ORDER BY task_id, prerequisite_id")
 	if err != nil {
 		return 0, nil, err
 	}
+	edgeCollector := newTaskEdgeCollector()
 	for edges.Next() {
 		var to, from int64
-		if err := edges.Scan(&to, &from); err != nil {
+		var kind string
+		if err := edges.Scan(&to, &from, &kind); err != nil {
 			edges.Close()
 			return 0, nil, err
 		}
 		if idx, ok := byID[to]; ok {
-			tasks[idx].DependsOn = append(tasks[idx].DependsOn, from)
+			edgeCollector.add(idx, &tasks[idx], from, kind)
 		}
 	}
 	if err := edges.Err(); err != nil {
+		return 0, nil, err
+	}
+	edgeCollector.finalize(tasks)
+	if err := fillSnapshotActiveRuns(ctx, tx, tasks, byID, now.UTC().Format(time.RFC3339)); err != nil {
 		return 0, nil, err
 	}
 	if err := tx.Commit(); err != nil {

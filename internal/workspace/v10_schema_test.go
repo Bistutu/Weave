@@ -50,8 +50,8 @@ func TestSchemaV10MigrationIdempotentFromV9(t *testing.T) {
 	defer s.Close()
 
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 10 {
-		t.Fatalf("expected schema version 10, got %d (%v)", version, err)
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
+		t.Fatalf("expected schema version %d, got %d (%v)", currentSchemaVersion, version, err)
 	}
 
 	// Re-running migrateToV10 manually must be 100% idempotent (PRAGMA table_info guards).
