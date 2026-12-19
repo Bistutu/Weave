@@ -13,7 +13,8 @@ import (
 )
 
 const backupApplicationID = 0x50415241
-const backupSchemaVersion = 5
+const backupSchemaVersion = 6
+const backupSchemaV5 = 5
 const backupSchemaBeforeMarks = 4
 const backupSchemaBeforeProjectOrder = 3
 const maxBackupThumbnail = 1024 * 1024
@@ -54,15 +55,20 @@ func (s *Store) SaveBackup(ctx context.Context, filename string) error {
 		return err
 	}
 	defer tx.Rollback()
-	// Backups import active projects as copies. The source workspace keeps its local recovery history.
-	_, err = tx.ExecContext(ctx, fmt.Sprintf(`DROP TABLE task_creation_receipts;
-		DROP TABLE agent_access;
-		DROP TABLE backup_import_receipts;
-		DROP TABLE task_versions;
-		DROP TABLE project_deletions;
-		DROP TABLE deleted_images;
-		DROP TABLE deleted_dependencies;
-		DROP TABLE task_deletions;
+	// Backups import active projects as copies. The source workspace keeps its local recovery history
+	// and derived full-text index structures (virtual/shadow tables and triggers).
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(`DROP TRIGGER IF EXISTS tasks_fts_ai;
+		DROP TRIGGER IF EXISTS tasks_fts_ad;
+		DROP TRIGGER IF EXISTS tasks_fts_au;
+		DROP TABLE IF EXISTS tasks_fts;
+		DROP TABLE IF EXISTS task_creation_receipts;
+		DROP TABLE IF EXISTS agent_access;
+		DROP TABLE IF EXISTS backup_import_receipts;
+		DROP TABLE IF EXISTS task_versions;
+		DROP TABLE IF EXISTS project_deletions;
+		DROP TABLE IF EXISTS deleted_images;
+		DROP TABLE IF EXISTS deleted_dependencies;
+		DROP TABLE IF EXISTS task_deletions;
 		PRAGMA user_version = %d;
 		PRAGMA application_id = %d;`, backupSchemaVersion, backupApplicationID))
 	if err != nil {
@@ -71,7 +77,10 @@ func (s *Store) SaveBackup(ctx context.Context, filename string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	// Remove free pages that previously held local history or deleted attachments.
+	// Ensure portable backup uses DELETE journal mode and has no free pages from dropped tables.
+	if _, err = backup.ExecContext(ctx, "PRAGMA journal_mode = DELETE"); err != nil {
+		return err
+	}
 	_, err = backup.ExecContext(ctx, "VACUUM")
 	return err
 }
@@ -109,8 +118,12 @@ func (s *Store) ImportBackupWithReceipt(ctx context.Context, filename string, re
 	if err != nil {
 		return BackupImport{}, err
 	}
-	backup := &Store{db: source}
-	snapshot, _, err := backup.snapshot(ctx, true, nil, version == backupSchemaBeforeProjectOrder, version < backupSchemaVersion)
+	backup := &Store{db: source, readDB: source}
+	snapshot, _, err := backup.snapshot(ctx, true, nil, snapshotLegacy{
+		projectOrder: version == backupSchemaBeforeProjectOrder,
+		marks:        version < backupSchemaV5,
+		v10:          version < backupSchemaVersion,
+	})
 	if err != nil {
 		return BackupImport{}, badBackup(ctx)
 	}
@@ -186,7 +199,7 @@ func verifyBackup(ctx context.Context, source *sql.DB) (int, error) {
 	if version > backupSchemaVersion {
 		return 0, InvalidInput("这份备份由新版 Weave 保存，请更新应用后导入。")
 	}
-	if version != backupSchemaVersion && version != backupSchemaBeforeMarks && version != backupSchemaBeforeProjectOrder {
+	if version != backupSchemaVersion && version != backupSchemaV5 && version != backupSchemaBeforeMarks && version != backupSchemaBeforeProjectOrder {
 		return 0, badBackup(ctx)
 	}
 	err := source.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema
@@ -222,7 +235,8 @@ func validateBackupTasks(snapshot Snapshot) error {
 	tasks := make(map[int64]Task, len(snapshot.Tasks))
 	for _, task := range snapshot.Tasks {
 		fields := TaskFields{ProjectID: task.ProjectID, Status: task.Status, Priority: task.Priority, Markers: task.Markers,
-			Owner: task.Owner, Notes: task.Notes, Link: task.Link, DependsOn: task.DependsOn}
+			Owner: task.Owner, Notes: task.Notes, Link: task.Link, Links: task.Links, Tags: task.Tags,
+			DueAt: task.DueAt, DeferUntil: task.DeferUntil, RecurrenceRule: task.RecurrenceRule, DependsOn: task.DependsOn}
 		if _, err := validateTitle(task.Title); task.ID < 1 || tasks[task.ID].ID != 0 ||
 			!projects[task.ProjectID] || err != nil || fields.validate() != nil {
 			return invalid
@@ -297,7 +311,8 @@ func insertBackupProjects(ctx context.Context, tx *sql.Tx, snapshot Snapshot) (m
 	projects := make(map[int64]int64, len(snapshot.Projects))
 	for _, p := range snapshot.Projects {
 		name := backupProjectName(p.Name, names)
-		copy, err := insertProject(ctx, tx, ProjectInput{Name: name, Color: p.Color})
+		archived := p.Archived
+		copy, err := insertProject(ctx, tx, ProjectInput{Name: name, Color: p.Color, Archived: &archived})
 		if err != nil {
 			return nil, err
 		}
@@ -306,8 +321,10 @@ func insertBackupProjects(ctx context.Context, tx *sql.Tx, snapshot Snapshot) (m
 	}
 	tasks := make(map[int64]int64, len(snapshot.Tasks))
 	for _, t := range snapshot.Tasks {
-		added, err := insertTask(ctx, tx, t.Title, TaskFields{ProjectID: projects[t.ProjectID], Status: t.Status,
-			Priority: t.Priority, Markers: t.Markers, Owner: t.Owner, Notes: t.Notes, Link: t.Link}, 0, t.Position)
+		added, err := insertTaskWithTimestamps(ctx, tx, t.Title, TaskFields{ProjectID: projects[t.ProjectID], Status: t.Status,
+			Priority: t.Priority, Markers: t.Markers, Owner: t.Owner, Notes: t.Notes, Link: t.Link, Links: t.Links,
+			Tags: t.Tags, DueAt: t.DueAt, DeferUntil: t.DeferUntil, RecurrenceRule: t.RecurrenceRule},
+			0, t.Position, t.CreatedAt, t.UpdatedAt, t.CompletedAt)
 		if err != nil {
 			return nil, err
 		}

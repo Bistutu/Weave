@@ -114,16 +114,91 @@ func (s *Store) ArchiveProject(ctx context.Context, id int64, input ProjectArchi
 	})
 }
 
+func (s *Store) PatchProject(ctx context.Context, id int64, patch ProjectPatch) (Change, error) {
+	if patch.Name == nil && patch.Color == nil && patch.Archived == nil {
+		return Change{}, InvalidInput("请提供要修改的项目字段。")
+	}
+	return s.write(ctx, func(tx *sql.Tx) (Change, error) {
+		var project Project
+		var archivedInt int
+		err := tx.QueryRowContext(ctx, "SELECT id, name, color, archived, version, position FROM projects WHERE id = ?", id).
+			Scan(&project.ID, &project.Name, &project.Color, &archivedInt, &project.Version, &project.Position)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Change{}, ErrNotFound
+		}
+		if err != nil {
+			return Change{}, err
+		}
+		if patch.Version < 1 || project.Version != patch.Version {
+			return Change{}, ErrConflict
+		}
+		project.Archived = archivedInt != 0
+		if patch.Name != nil {
+			project.Name = *patch.Name
+		}
+		if patch.Color != nil {
+			project.Color = *patch.Color
+		}
+		if patch.Archived != nil {
+			project.Archived = *patch.Archived
+		}
+		check := ProjectInput{Name: project.Name, Color: project.Color, Version: project.Version}
+		if err := check.validate(); err != nil {
+			return Change{}, err
+		}
+		project.Name = check.Name
+		nextArchived := 0
+		if project.Archived {
+			nextArchived = 1
+		}
+		err = tx.QueryRowContext(ctx, `UPDATE projects SET name = ?, color = ?, archived = ?, version = version + 1
+			WHERE id = ? RETURNING version`, project.Name, project.Color, nextArchived, project.ID).Scan(&project.Version)
+		return Change{Projects: []Project{project}}, err
+	})
+}
+
+func (s *Store) SetProjectArchived(ctx context.Context, id int64, input ProjectArchiveToggle) (Change, error) {
+	return s.write(ctx, func(tx *sql.Tx) (Change, error) {
+		var project Project
+		var archivedInt int
+		err := tx.QueryRowContext(ctx, "SELECT id, name, color, archived, version, position FROM projects WHERE id = ?", id).
+			Scan(&project.ID, &project.Name, &project.Color, &archivedInt, &project.Version, &project.Position)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Change{}, ErrNotFound
+		}
+		if err != nil {
+			return Change{}, err
+		}
+		if input.Version < 1 || project.Version != input.Version {
+			return Change{}, ErrConflict
+		}
+		if input.Archived != nil {
+			project.Archived = *input.Archived
+		} else {
+			project.Archived = archivedInt == 0
+		}
+		nextArchived := 0
+		if project.Archived {
+			nextArchived = 1
+		}
+		err = tx.QueryRowContext(ctx, `UPDATE projects SET archived = ?, version = version + 1
+			WHERE id = ? RETURNING version`, nextArchived, project.ID).Scan(&project.Version)
+		return Change{Projects: []Project{project}}, err
+	})
+}
+
 func archiveProjectRows(ctx context.Context, tx *sql.Tx, id int64, count int) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_deletions (id, name, color, position, version, task_count, deleted_at)
-		SELECT id, name, color, position, version + 1, ?, (SELECT revision FROM workspace_meta)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO project_deletions (id, name, color, archived, position, version, task_count, deleted_at)
+		SELECT id, name, color, archived, position, version + 1, ?, (SELECT revision FROM workspace_meta)
 		FROM projects WHERE id = ?`, count, id); err != nil {
 		return err
 	}
 	for _, statement := range []string{
 		`INSERT INTO task_deletions (id, project_id, parent_id, position, before_id, after_id, title, status, priority, markers, owner, notes, link,
+			links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule,
 			version, deleted_at, image_bytes, creation_id)
-		SELECT id, project_id, parent_id, position, 0, 0, title, status, priority, markers, owner, notes, link, version + 1,
+		SELECT id, project_id, parent_id, position, 0, 0, title, status, priority, markers, owner, notes, link,
+			links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1,
 			(SELECT revision FROM workspace_meta),
 			(SELECT COALESCE(sum(length(original) + length(thumbnail)), 0) FROM task_images WHERE task_id = tasks.id), ''
 		FROM tasks WHERE project_id = ?`,
@@ -169,13 +244,15 @@ func (s *Store) RestoreProject(ctx context.Context, id int64, version int) (Chan
 }
 
 func restoreProjectRows(ctx context.Context, tx *sql.Tx, id int64, revision int64) (int64, error) {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, color, position, version)
-		SELECT id, name, color, position, version + 1 FROM project_deletions WHERE id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, color, archived, position, version)
+		SELECT id, name, color, archived, position, version + 1 FROM project_deletions WHERE id = ?`, id); err != nil {
 		return 0, err
 	}
 	const members = "SELECT id FROM task_deletions WHERE project_id = ? AND deleted_at = ?"
-	if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, parent_id, position, title, status, priority, markers, owner, notes, link, version)
-		SELECT id, project_id, parent_id, position, title, status, priority, markers, owner, notes, link, version + 1
+	if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, parent_id, position, title, status, priority, markers, owner, notes, link,
+		links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version)
+		SELECT id, project_id, parent_id, position, title, status, priority, markers, owner, notes, link,
+			links, tags, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1
 		FROM task_deletions WHERE id IN (`+members+`)`, id, revision); err != nil {
 		return 0, err
 	}

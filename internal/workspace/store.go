@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -45,10 +46,11 @@ CREATE INDEX tasks_by_parent ON tasks(parent_id);
 PRAGMA user_version = 2;
 `
 
-const taskColumns = "id, project_id, title, status, priority, markers, owner, version, COALESCE(parent_id, 0), position"
-const legacyMarksTaskColumns = "id, project_id, title, status, '', '', owner, version, COALESCE(parent_id, 0), position"
-const taskSummaryColumns = taskColumns + ", SUBSTR(notes, 1, 200), link != ''"
-const currentSchemaVersion = 9
+const taskColumns = "id, project_id, title, status, priority, markers, owner, version, COALESCE(parent_id, 0), position, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, tags"
+const legacyV10TaskColumns = "id, project_id, title, status, priority, markers, owner, version, COALESCE(parent_id, 0), position, '', '', '', '', '', '', '[]'"
+const legacyMarksTaskColumns = "id, project_id, title, status, '', '', owner, version, COALESCE(parent_id, 0), position, '', '', '', '', '', '', '[]'"
+const taskSummaryColumns = taskColumns + ", SUBSTR(notes, 1, 200), (link != '' OR (links != '' AND links != '[]'))"
+const currentSchemaVersion = 10
 
 const taskMarksSchema = `
 ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT '' CHECK (priority IN ('','urgent','high','medium','low'));
@@ -62,7 +64,18 @@ PRAGMA user_version = 9;
 `
 
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	readDB *sql.DB
+	dbPath string
+	fts5   bool
+	isMem  bool
+}
+
+func (s *Store) reader() *sql.DB {
+	if s.readDB != nil {
+		return s.readDB
+	}
+	return s.db
 }
 
 func Open(ctx context.Context, filename string) (*Store, error) {
@@ -74,7 +87,27 @@ func OpenWithExample(ctx context.Context, filename string) (*Store, error) {
 	return open(ctx, filename, true)
 }
 
+func isMemoryFilename(filename string) bool {
+	return filename == ":memory:" || strings.HasPrefix(filename, "file::memory:")
+}
+
 func open(ctx context.Context, filename string, example bool) (*Store, error) {
+	if isMemoryFilename(filename) {
+		dsn := ":memory:?_foreign_keys=on&_busy_timeout=5000&_txlock=immediate"
+		db, err := sql.Open("sqlite3", dsn)
+		if err != nil {
+			return nil, err
+		}
+		db.SetMaxOpenConns(1)
+		s := &Store{db: db, readDB: db, isMem: true}
+		s.fts5 = detectFTS5(ctx, db)
+		if err := s.migrate(ctx, example); err != nil {
+			db.Close()
+			return nil, err
+		}
+		return s, nil
+	}
+
 	path, err := filepath.Abs(filename)
 	if err != nil {
 		return nil, err
@@ -91,17 +124,33 @@ func open(ctx context.Context, filename string, example bool) (*Store, error) {
 		return nil, err
 	}
 
-	dsn := sqliteURI(filepath.ToSlash(path))
+	slashPath := filepath.ToSlash(path)
+	dsn := sqliteURI(slashPath)
 	db, err := sql.Open("sqlite3", dsn.String())
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, dbPath: path}
+	s.fts5 = detectFTS5(ctx, db)
 	if err := s.migrate(ctx, example); err != nil {
 		db.Close()
 		return nil, err
 	}
+
+	readDSN := sqliteReadURI(slashPath)
+	readDB, err := sql.Open("sqlite3", readDSN.String())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	readDB.SetMaxOpenConns(4)
+	if err := readDB.PingContext(ctx); err != nil {
+		readDB.Close()
+		db.Close()
+		return nil, err
+	}
+	s.readDB = readDB
 	return s, nil
 }
 
@@ -111,10 +160,121 @@ func sqliteURI(path string) url.URL {
 		path = "/" + path
 	}
 	return url.URL{Scheme: "file", Path: path,
-		RawQuery: "_foreign_keys=on&_busy_timeout=5000&_txlock=immediate&_journal_mode=DELETE&_synchronous=FULL"}
+		RawQuery: "_foreign_keys=on&_busy_timeout=5000&_txlock=immediate&_journal_mode=WAL&_synchronous=NORMAL"}
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func sqliteReadURI(path string) url.URL {
+	u := sqliteURI(path)
+	u.RawQuery = "mode=ro&_foreign_keys=on&_busy_timeout=5000&_query_only=on"
+	return u
+}
+
+func (s *Store) Close() error {
+	var readErr error
+	if s.readDB != nil && s.readDB != s.db {
+		readErr = s.readDB.Close()
+	}
+	if s.db == nil {
+		return readErr
+	}
+	if !s.isMem {
+		// Flush WAL frames into the main database file so ?mode=ro readers see a clean single file.
+		_, _ = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	}
+	writeErr := s.db.Close()
+	return errors.Join(readErr, writeErr)
+}
+
+func tableHasColumn(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid        int
+			name, kind string
+			notNull    int
+			dflt       sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &kind, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func ensureColumn(ctx context.Context, tx *sql.Tx, table, column, alterSQL string) error {
+	exists, err := tableHasColumn(ctx, tx, table, column)
+	if err != nil || exists {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, alterSQL)
+	return err
+}
+
+func migrateToV10(ctx context.Context, tx *sql.Tx) error {
+	taskCols := []struct {
+		col, ddl string
+	}{
+		{"created_at", "ALTER TABLE tasks ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"},
+		{"updated_at", "ALTER TABLE tasks ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"},
+		{"completed_at", "ALTER TABLE tasks ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''"},
+		{"due_at", "ALTER TABLE tasks ADD COLUMN due_at TEXT NOT NULL DEFAULT ''"},
+		{"defer_until", "ALTER TABLE tasks ADD COLUMN defer_until TEXT NOT NULL DEFAULT ''"},
+		{"recurrence_rule", "ALTER TABLE tasks ADD COLUMN recurrence_rule TEXT NOT NULL DEFAULT '' CHECK (recurrence_rule IN ('','daily','weekdays','weekly','monthly'))"},
+		{"tags", "ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'"},
+		{"links", "ALTER TABLE tasks ADD COLUMN links TEXT NOT NULL DEFAULT '[]'"},
+	}
+	for _, c := range taskCols {
+		if err := ensureColumn(ctx, tx, "tasks", c.col, c.ddl); err != nil {
+			return err
+		}
+	}
+	deletionCols := []struct {
+		col, ddl string
+	}{
+		{"created_at", "ALTER TABLE task_deletions ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"},
+		{"updated_at", "ALTER TABLE task_deletions ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"},
+		{"completed_at", "ALTER TABLE task_deletions ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''"},
+		{"due_at", "ALTER TABLE task_deletions ADD COLUMN due_at TEXT NOT NULL DEFAULT ''"},
+		{"defer_until", "ALTER TABLE task_deletions ADD COLUMN defer_until TEXT NOT NULL DEFAULT ''"},
+		{"recurrence_rule", "ALTER TABLE task_deletions ADD COLUMN recurrence_rule TEXT NOT NULL DEFAULT ''"},
+		{"tags", "ALTER TABLE task_deletions ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'"},
+		{"links", "ALTER TABLE task_deletions ADD COLUMN links TEXT NOT NULL DEFAULT '[]'"},
+	}
+	for _, c := range deletionCols {
+		if err := ensureColumn(ctx, tx, "task_deletions", c.col, c.ddl); err != nil {
+			return err
+		}
+	}
+	if err := ensureColumn(ctx, tx, "projects", "archived", "ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))"); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, tx, "project_deletions", "archived", "ALTER TABLE project_deletions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, savedViewsSchema); err != nil {
+		return err
+	}
+	now := nowUTC()
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET created_at = ? WHERE created_at = ''`, now); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET updated_at = created_at WHERE updated_at = ''`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET completed_at = updated_at WHERE status = 'done' AND completed_at = ''`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "PRAGMA user_version = 10")
+	return err
+}
 
 func (s *Store) migrate(ctx context.Context, example bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -127,15 +287,15 @@ func (s *Store) migrate(ctx context.Context, example bool) error {
 		return err
 	}
 	var orderedBackup, markedBackup bool
-	if version == backupSchemaVersion || version == backupSchemaBeforeMarks {
+	if version == backupSchemaVersion || version == backupSchemaV5 || version == backupSchemaBeforeMarks {
 		var applicationID int
 		if err := tx.QueryRowContext(ctx, "PRAGMA application_id").Scan(&applicationID); err != nil {
 			return err
 		}
 		if applicationID == backupApplicationID {
 			orderedBackup = true
-			markedBackup = version == backupSchemaVersion
-			// A portable backup has project positions (and marks in v5) but no local write receipts.
+			markedBackup = version >= backupSchemaV5
+			// A portable backup has project positions (and marks in v5+) but no local write receipts.
 			version = backupSchemaBeforeProjectOrder
 		}
 	}
@@ -194,12 +354,22 @@ func (s *Store) migrate(ctx context.Context, example bool) error {
 		if _, err := tx.ExecContext(ctx, taskDeletionMarksSchema); err != nil {
 			return err
 		}
+		fallthrough
+	case 9:
+		if err := migrateToV10(ctx, tx); err != nil {
+			return err
+		}
 	case currentSchemaVersion:
 	default:
 		return fmt.Errorf("database format %d is newer than this version", version)
 	}
 	if _, err := tx.ExecContext(ctx, taskWriteReceipts+";"+taskImageHistory); err != nil {
 		return err
+	}
+	if s.fts5 {
+		if err := ensureFTS5Schema(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if version == 0 && example {
 		if _, err := revisionedChange(ctx, tx, func(tx *sql.Tx) (Change, error) {
@@ -211,20 +381,26 @@ func (s *Store) migrate(ctx context.Context, example bool) error {
 	return tx.Commit()
 }
 
+type snapshotLegacy struct {
+	projectOrder bool
+	marks        bool
+	v10          bool
+}
+
 func (s *Store) Snapshot(ctx context.Context, detail bool) (Snapshot, error) {
-	data, _, err := s.snapshot(ctx, detail, nil, false, false)
+	data, _, err := s.snapshot(ctx, detail, nil, snapshotLegacy{})
 	return data, err
 }
 
 // SnapshotIfChanged omits the workspace data when its revision matches a known revision.
 func (s *Store) SnapshotIfChanged(ctx context.Context, knownRevisions ...int64) (data Snapshot, changed bool, err error) {
-	return s.snapshot(ctx, false, knownRevisions, false, false)
+	return s.snapshot(ctx, false, knownRevisions, snapshotLegacy{})
 }
 
-func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int64, legacyProjectOrder, legacyMarks bool) (Snapshot, bool, error) {
+func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int64, legacy snapshotLegacy) (Snapshot, bool, error) {
 	data := Snapshot{Format: 2, Projects: []Project{}, Tasks: []Task{}}
 	// The revision, tasks and dependencies must describe the same database state.
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return data, false, err
 	}
@@ -238,7 +414,7 @@ func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int6
 		}
 	}
 
-	data.Projects, err = readProjects(ctx, tx, legacyProjectOrder)
+	data.Projects, err = readProjectsWithLegacy(ctx, tx, legacy.projectOrder, legacy.v10)
 	if err != nil {
 		return data, false, err
 	}
@@ -250,12 +426,25 @@ func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int6
 	data.Tasks = make([]Task, 0, taskCount)
 
 	baseCols := taskColumns
-	if legacyMarks {
+	switch {
+	case legacy.marks:
 		baseCols = legacyMarksTaskColumns
+	case legacy.v10:
+		baseCols = legacyV10TaskColumns
 	}
-	columns := baseCols + ", SUBSTR(notes, 1, 200), link != ''"
+	var columns string
 	if detail {
-		columns = baseCols + ", notes, link"
+		if legacy.v10 {
+			columns = baseCols + ", notes, link, '[]'"
+		} else {
+			columns = baseCols + ", notes, link, links"
+		}
+	} else {
+		if legacy.v10 {
+			columns = baseCols + ", SUBSTR(notes, 1, 200), link != ''"
+		} else {
+			columns = baseCols + ", SUBSTR(notes, 1, 200), (link != '' OR (links != '' AND links != '[]'))"
+		}
 	}
 	tasks, err := tx.QueryContext(ctx, "SELECT "+columns+" FROM tasks ORDER BY id")
 	if err != nil {
@@ -299,6 +488,15 @@ func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int6
 	}
 	if err := edges.Err(); err != nil {
 		return data, false, err
+	}
+	if !legacy.v10 {
+		views, err := readSavedViews(ctx, tx)
+		if err != nil {
+			return data, false, err
+		}
+		if len(views) > 0 {
+			data.SavedViews = views
+		}
 	}
 	return data, true, tx.Commit()
 }
@@ -348,22 +546,30 @@ func readTaskImageStats(ctx context.Context, tx *sql.Tx, taskID int64) (int, int
 
 func scanTask(row scanner, t *Task, detail bool) error {
 	t.DependsOn = emptyDependencies
-	var rawMarkers string
+	var rawMarkers, rawTags string
 	if detail {
-		if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Status, &t.Priority, &rawMarkers, &t.Owner, &t.Version, &t.ParentID, &t.Position, &t.Notes, &t.Link); err != nil {
+		var rawLinks string
+		if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Status, &t.Priority, &rawMarkers, &t.Owner,
+			&t.Version, &t.ParentID, &t.Position, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
+			&t.DueAt, &t.DeferUntil, &t.RecurrenceRule, &rawTags, &t.Notes, &t.Link, &rawLinks); err != nil {
 			return err
 		}
 		t.Markers = decodeMarkers(rawMarkers)
+		t.Tags = decodeTags(rawTags)
+		t.Links = decodeTaskLinks(rawLinks)
 		t.NoteSnippet = noteSnippet(t.Notes)
-		t.HasLink = t.Link != ""
+		t.HasLink = t.Link != "" || len(t.Links) > 0
 		return nil
 	}
 	var rawNotes string
 	var hasLink bool
-	if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Status, &t.Priority, &rawMarkers, &t.Owner, &t.Version, &t.ParentID, &t.Position, &rawNotes, &hasLink); err != nil {
+	if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Status, &t.Priority, &rawMarkers, &t.Owner,
+		&t.Version, &t.ParentID, &t.Position, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
+		&t.DueAt, &t.DeferUntil, &t.RecurrenceRule, &rawTags, &rawNotes, &hasLink); err != nil {
 		return err
 	}
 	t.Markers = decodeMarkers(rawMarkers)
+	t.Tags = decodeTags(rawTags)
 	t.NoteSnippet = noteSnippet(rawNotes)
 	t.HasLink = hasLink
 	return nil
@@ -395,7 +601,7 @@ func readTask(ctx context.Context, tx *sql.Tx, id int64) (Task, error) {
 
 func readTaskDetails(ctx context.Context, tx *sql.Tx, id, projectID int64) (Task, error) {
 	var task Task
-	query := "SELECT " + taskColumns + ", notes, link FROM tasks WHERE id = ?"
+	query := "SELECT " + taskColumns + ", notes, link, links FROM tasks WHERE id = ?"
 	args := []any{id}
 	if projectID != 0 {
 		query += " AND project_id = ?"
@@ -412,7 +618,7 @@ func readTaskDetails(ctx context.Context, tx *sql.Tx, id, projectID int64) (Task
 }
 
 func (s *Store) Task(ctx context.Context, id int64) (Task, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Task{}, err
 	}
@@ -477,10 +683,15 @@ func checkVersion(row *sql.Row, expected int) error {
 }
 
 func insertProject(ctx context.Context, tx *sql.Tx, input ProjectInput) (Project, error) {
-	project := Project{Name: input.Name, Color: input.Color, Version: 1}
-	err := tx.QueryRowContext(ctx, `INSERT INTO projects(name, color, position)
-		VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM projects)) RETURNING id, position`,
-		project.Name, project.Color).Scan(&project.ID, &project.Position)
+	archived := input.Archived != nil && *input.Archived
+	archivedInt := 0
+	if archived {
+		archivedInt = 1
+	}
+	project := Project{Name: input.Name, Color: input.Color, Archived: archived, Version: 1}
+	err := tx.QueryRowContext(ctx, `INSERT INTO projects(name, color, archived, position)
+		VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM projects)) RETURNING id, position`,
+		project.Name, project.Color, archivedInt).Scan(&project.ID, &project.Position)
 	return project, err
 }
 
@@ -497,8 +708,19 @@ func (s *Store) SaveProject(ctx context.Context, id int64, input ProjectInput) (
 		if err := checkVersion(tx.QueryRowContext(ctx, "SELECT version FROM projects WHERE id = ?", id), input.Version); err != nil {
 			return Change{}, err
 		}
-		err := tx.QueryRowContext(ctx, "UPDATE projects SET name = ?, color = ?, version = version + 1 WHERE id = ? RETURNING version, position",
-			p.Name, p.Color, p.ID).Scan(&p.Version, &p.Position)
+		var archivedInt int
+		if input.Archived != nil {
+			if *input.Archived {
+				archivedInt = 1
+			}
+			err := tx.QueryRowContext(ctx, "UPDATE projects SET name = ?, color = ?, archived = ?, version = version + 1 WHERE id = ? RETURNING version, position, archived",
+				p.Name, p.Color, archivedInt, p.ID).Scan(&p.Version, &p.Position, &archivedInt)
+			p.Archived = archivedInt != 0
+			return Change{Projects: []Project{p}}, err
+		}
+		err := tx.QueryRowContext(ctx, "UPDATE projects SET name = ?, color = ?, version = version + 1 WHERE id = ? RETURNING version, position, archived",
+			p.Name, p.Color, p.ID).Scan(&p.Version, &p.Position, &archivedInt)
+		p.Archived = archivedInt != 0
 		return Change{Projects: []Project{p}}, err
 	})
 }
@@ -573,16 +795,71 @@ func insertEdges(ctx context.Context, tx *sql.Tx, id int64, prerequisites []int6
 }
 
 func insertTask(ctx context.Context, tx *sql.Tx, title string, fields TaskFields, parentID, position int64) (Task, error) {
-	q := "INSERT INTO tasks(project_id, title, status, priority, markers, owner, notes, link, parent_id, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?) RETURNING id"
-	task := Task{ProjectID: fields.ProjectID, ParentID: parentID, Position: position, Title: title, Status: fields.Status,
-		Priority: fields.Priority, Markers: append([]string(nil), fields.Markers...), Owner: fields.Owner,
-		Notes: fields.Notes, Link: fields.Link, NoteSnippet: noteSnippet(fields.Notes), HasLink: fields.Link != "",
-		DependsOn: append([]int64{}, fields.DependsOn...), Version: 1}
-	err := tx.QueryRowContext(ctx, q, task.ProjectID, task.Title, task.Status, task.Priority, encodeMarkers(task.Markers), task.Owner, task.Notes, task.Link, parentID, position).Scan(&task.ID)
+	now := nowUTC()
+	completedAt := ""
+	if fields.Status == "done" {
+		completedAt = now
+	}
+	return insertTaskWithTimestamps(ctx, tx, title, fields, parentID, position, now, now, completedAt)
+}
+
+func insertTaskWithTimestamps(ctx context.Context, tx *sql.Tx, title string, fields TaskFields, parentID, position int64, createdAt, updatedAt, completedAt string) (Task, error) {
+	if createdAt == "" {
+		createdAt = nowUTC()
+	}
+	if updatedAt == "" {
+		updatedAt = createdAt
+	}
+	if fields.Status == "done" && completedAt == "" {
+		completedAt = updatedAt
+	} else if fields.Status != "done" {
+		completedAt = ""
+	}
+	q := `INSERT INTO tasks(project_id, title, status, priority, markers, owner, notes, link, links, tags,
+		created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, parent_id, position)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?) RETURNING id`
+	task := Task{
+		ProjectID:      fields.ProjectID,
+		ParentID:       parentID,
+		Position:       position,
+		Title:          title,
+		Status:         fields.Status,
+		Priority:       fields.Priority,
+		Markers:        append([]string(nil), fields.Markers...),
+		Owner:          fields.Owner,
+		Notes:          fields.Notes,
+		Link:           fields.Link,
+		Links:          append([]TaskLink(nil), fields.Links...),
+		Tags:           append([]string(nil), fields.Tags...),
+		CreatedAt:      createdAt,
+		UpdatedAt:      updatedAt,
+		CompletedAt:    completedAt,
+		DueAt:          fields.DueAt,
+		DeferUntil:     fields.DeferUntil,
+		RecurrenceRule: fields.RecurrenceRule,
+		NoteSnippet:    noteSnippet(fields.Notes),
+		HasLink:        fields.Link != "" || len(fields.Links) > 0,
+		DependsOn:      append([]int64{}, fields.DependsOn...),
+		Version:        1,
+	}
+	err := tx.QueryRowContext(ctx, q, task.ProjectID, task.Title, task.Status, task.Priority,
+		encodeMarkers(task.Markers), task.Owner, task.Notes, task.Link, encodeTaskLinks(task.Links),
+		encodeTags(task.Tags), task.CreatedAt, task.UpdatedAt, task.CompletedAt, task.DueAt,
+		task.DeferUntil, task.RecurrenceRule, parentID, position).Scan(&task.ID)
 	if err != nil {
 		return task, err
 	}
 	return task, insertEdges(ctx, tx, task.ID, task.DependsOn)
+}
+
+func nextCompletedTimestamp(oldStatus, newStatus, oldCompletedAt, now string) string {
+	if newStatus != "done" {
+		return ""
+	}
+	if oldStatus == "done" && oldCompletedAt != "" {
+		return oldCompletedAt
+	}
+	return now
 }
 
 func (s *Store) EditTask(ctx context.Context, id int64, input TaskEdit) (Change, error) {
@@ -606,6 +883,10 @@ func editTask(ctx context.Context, tx *sql.Tx, id int64, from topicLocation, tit
 	if err := validateReferences(ctx, tx, id, input.TaskFields); err != nil {
 		return Change{}, err
 	}
+	var oldStatus, oldCompletedAt string
+	if err := tx.QueryRowContext(ctx, "SELECT status, completed_at FROM tasks WHERE id = ?", id).Scan(&oldStatus, &oldCompletedAt); err != nil {
+		return Change{}, err
+	}
 	var change Change
 	var err error
 	parentID, position := from.parentID, from.position
@@ -620,9 +901,16 @@ func editTask(ctx context.Context, tx *sql.Tx, id int64, from topicLocation, tit
 		}
 		parentID = to.ParentID
 	}
+	nowTime := time.Now().UTC()
+	nowStr := nowTime.Format(time.RFC3339)
+	completedAt := nextCompletedTimestamp(oldStatus, input.Status, oldCompletedAt, nowStr)
 	_, err = tx.ExecContext(ctx, `UPDATE tasks SET project_id = ?, parent_id = NULLIF(?, 0), position = ?,
-		title = ?, status = ?, priority = ?, markers = ?, owner = ?, notes = ?, link = ?, version = version + 1 WHERE id = ?`,
-		input.ProjectID, parentID, position, title, input.Status, input.Priority, encodeMarkers(input.Markers), input.Owner, input.Notes, input.Link, id)
+		title = ?, status = ?, priority = ?, markers = ?, owner = ?, notes = ?, link = ?, links = ?,
+		tags = ?, due_at = ?, defer_until = ?, recurrence_rule = ?, updated_at = ?, completed_at = ?,
+		version = version + 1 WHERE id = ?`,
+		input.ProjectID, parentID, position, title, input.Status, input.Priority, encodeMarkers(input.Markers),
+		input.Owner, input.Notes, input.Link, encodeTaskLinks(input.Links), encodeTags(input.Tags),
+		input.DueAt, input.DeferUntil, input.RecurrenceRule, nowStr, completedAt, id)
 	if err != nil {
 		return Change{}, err
 	}
@@ -633,8 +921,22 @@ func editTask(ctx context.Context, tx *sql.Tx, id int64, from topicLocation, tit
 		return Change{}, err
 	}
 	task, err := readTask(ctx, tx, id)
+	if err != nil {
+		return Change{}, err
+	}
 	change.Tasks = []Task{task}
-	return change, err
+	if oldStatus != "done" && task.Status == "done" && task.RecurrenceRule != "" && shouldAdvanceRecurrence(input.AdvanceRecurrence) {
+		spawned, positions, err := spawnNextRecurrence(ctx, tx, task, nowTime)
+		if err != nil {
+			return Change{}, err
+		}
+		if spawned.ID != 0 {
+			change.includeTaskPositions(positions)
+			change.Tasks = append(change.Tasks, spawned)
+			change.SpawnedTask = &spawned
+		}
+	}
+	return change, nil
 }
 
 func (s *Store) SetStatus(ctx context.Context, id int64, input StatusEdit) (Change, error) {
@@ -642,14 +944,42 @@ func (s *Store) SetStatus(ctx context.Context, id int64, input StatusEdit) (Chan
 		return Change{}, err
 	}
 	return s.writeTaskChange(ctx, input.RequestID, "status", id, input, func(tx *sql.Tx) (Change, error) {
-		if err := checkVersion(tx.QueryRowContext(ctx, "SELECT version FROM tasks WHERE id = ?", id), input.Version); err != nil {
+		var actual int
+		var oldStatus, oldCompletedAt string
+		err := tx.QueryRowContext(ctx, "SELECT version, status, completed_at FROM tasks WHERE id = ?", id).Scan(&actual, &oldStatus, &oldCompletedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Change{}, ErrNotFound
+		}
+		if err != nil {
 			return Change{}, err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = ?, version = version + 1 WHERE id = ?", input.Status, id); err != nil {
+		if input.Version < 1 || actual != input.Version {
+			return Change{}, ErrConflict
+		}
+		nowTime := time.Now().UTC()
+		nowStr := nowTime.Format(time.RFC3339)
+		completedAt := nextCompletedTimestamp(oldStatus, input.Status, oldCompletedAt, nowStr)
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = ?, updated_at = ?, completed_at = ?, version = version + 1 WHERE id = ?",
+			input.Status, nowStr, completedAt, id); err != nil {
 			return Change{}, err
 		}
 		task, err := readTask(ctx, tx, id)
-		return Change{Tasks: []Task{task}}, err
+		if err != nil {
+			return Change{}, err
+		}
+		change := Change{Tasks: []Task{task}}
+		if oldStatus != "done" && task.Status == "done" && task.RecurrenceRule != "" && shouldAdvanceRecurrence(input.AdvanceRecurrence) {
+			spawned, positions, err := spawnNextRecurrence(ctx, tx, task, nowTime)
+			if err != nil {
+				return Change{}, err
+			}
+			if spawned.ID != 0 {
+				change.includeTaskPositions(positions)
+				change.Tasks = append(change.Tasks, spawned)
+				change.SpawnedTask = &spawned
+			}
+		}
+		return change, nil
 	})
 }
 
@@ -675,20 +1005,21 @@ func (s *Store) SetMarks(ctx context.Context, id int64, input MarksEdit) (Change
 		if err := checkVersion(tx.QueryRowContext(ctx, "SELECT version FROM tasks WHERE id = ?", id), input.Version); err != nil {
 			return Change{}, err
 		}
+		nowStr := nowUTC()
 		switch {
 		case input.Priority != nil && input.Markers != nil:
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET priority = ?, markers = ?, version = version + 1 WHERE id = ?",
-				*input.Priority, encodeMarkers(cleanedMarkers), id); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET priority = ?, markers = ?, updated_at = ?, version = version + 1 WHERE id = ?",
+				*input.Priority, encodeMarkers(cleanedMarkers), nowStr, id); err != nil {
 				return Change{}, err
 			}
 		case input.Priority != nil:
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET priority = ?, version = version + 1 WHERE id = ?",
-				*input.Priority, id); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET priority = ?, updated_at = ?, version = version + 1 WHERE id = ?",
+				*input.Priority, nowStr, id); err != nil {
 				return Change{}, err
 			}
 		default:
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET markers = ?, version = version + 1 WHERE id = ?",
-				encodeMarkers(cleanedMarkers), id); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET markers = ?, updated_at = ?, version = version + 1 WHERE id = ?",
+				encodeMarkers(cleanedMarkers), nowStr, id); err != nil {
 				return Change{}, err
 			}
 		}

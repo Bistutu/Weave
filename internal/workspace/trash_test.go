@@ -112,10 +112,16 @@ func TestEmptyTrashClearsArchivesBumpsRevisionAndVacuumsDiskSpace(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	statBefore, err := os.Stat(dbPath)
-	if err != nil {
-		t.Fatal(err)
+	diskUsage := func() int64 {
+		var total int64
+		for _, suffix := range []string{"", "-wal"} {
+			if info, err := os.Stat(dbPath + suffix); err == nil {
+				total += info.Size()
+			}
+		}
+		return total
 	}
+	sizeBefore := diskUsage()
 
 	trashBefore, err := s.Trash(ctx, 0)
 	if err != nil || len(trashBefore.Branches) != 1 || len(trashBefore.Projects) != 1 {
@@ -138,12 +144,9 @@ func TestEmptyTrashClearsArchivesBumpsRevisionAndVacuumsDiskSpace(t *testing.T) 
 		t.Fatalf("expected empty trash, got %+v, %v", trashAfter, err)
 	}
 
-	statAfter, err := os.Stat(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if statAfter.Size() >= statBefore.Size()-150*1024 {
-		t.Fatalf("expected VACUUM to reclaim image space: before=%d after=%d", statBefore.Size(), statAfter.Size())
+	sizeAfter := diskUsage()
+	if sizeAfter >= sizeBefore-150*1024 {
+		t.Fatalf("expected VACUUM to reclaim image space: before=%d after=%d", sizeBefore, sizeAfter)
 	}
 
 	// Live data must remain completely intact.

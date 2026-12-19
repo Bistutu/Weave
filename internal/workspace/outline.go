@@ -230,7 +230,7 @@ func (s *Store) MoveTopic(ctx context.Context, id int64, input TopicMove) (Chang
 
 func placeTopic(ctx context.Context, tx *sql.Tx, id, projectID, parentID, position int64) error {
 	_, err := tx.ExecContext(ctx, `UPDATE tasks SET project_id = ?, parent_id = NULLIF(?, 0),
-		position = ?, version = version + 1 WHERE id = ?`, projectID, parentID, position, id)
+		position = ?, updated_at = ?, version = version + 1 WHERE id = ?`, projectID, parentID, position, nowUTC(), id)
 	return err
 }
 
@@ -243,7 +243,7 @@ func (s *Store) RenameTopic(ctx context.Context, id int64, input TitleEdit) (Cha
 		if err := checkVersion(tx.QueryRowContext(ctx, "SELECT version FROM tasks WHERE id = ?", id), input.Version); err != nil {
 			return Change{}, err
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE tasks SET title = ?, version = version + 1 WHERE id = ?", title, id)
+		_, err := tx.ExecContext(ctx, "UPDATE tasks SET title = ?, updated_at = ?, version = version + 1 WHERE id = ?", title, nowUTC(), id)
 		if err != nil {
 			return Change{}, err
 		}

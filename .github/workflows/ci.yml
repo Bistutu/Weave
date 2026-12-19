@@ -168,12 +168,14 @@ jobs:
             build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
             libx11-dev libsqlite3-dev
 
-      - name: Vet and test root Go module (with coverage)
+      - name: Vet and test root Go module (default & sqlite_fts5 with coverage)
         env:
           CGO_ENABLED: '1'
         run: |
           go vet ./...
           go test -race -cover -count=1 ./...
+          go vet -tags sqlite_fts5 ./...
+          go test -tags sqlite_fts5 -race -cover -count=1 ./...
 
       - name: Vet and test desktop Go module (Linux)
         if: runner.os == 'Linux'

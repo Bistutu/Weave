@@ -19,6 +19,7 @@ type TaskQuery struct {
 	Text      string
 	Status    string
 	Priority  string
+	Tag       string
 }
 
 type TaskPage struct {
@@ -28,9 +29,16 @@ type TaskPage struct {
 }
 
 func readProjects(ctx context.Context, tx *sql.Tx, legacyOrder bool) ([]Project, error) {
-	query := "SELECT id, name, color, version, position FROM projects ORDER BY position, id"
-	if legacyOrder {
-		query = "SELECT id, name, color, version, id FROM projects ORDER BY id"
+	return readProjectsWithLegacy(ctx, tx, legacyOrder, false)
+}
+
+func readProjectsWithLegacy(ctx context.Context, tx *sql.Tx, legacyOrder, legacyV10 bool) ([]Project, error) {
+	query := "SELECT id, name, color, archived, version, position FROM projects ORDER BY position, id"
+	switch {
+	case legacyOrder:
+		query = "SELECT id, name, color, 0, version, id FROM projects ORDER BY id"
+	case legacyV10:
+		query = "SELECT id, name, color, 0, version, position FROM projects ORDER BY position, id"
 	}
 	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
@@ -40,9 +48,11 @@ func readProjects(ctx context.Context, tx *sql.Tx, legacyOrder bool) ([]Project,
 	projects := []Project{}
 	for rows.Next() {
 		var project Project
-		if err := rows.Scan(&project.ID, &project.Name, &project.Color, &project.Version, &project.Position); err != nil {
+		var archivedInt int
+		if err := rows.Scan(&project.ID, &project.Name, &project.Color, &archivedInt, &project.Version, &project.Position); err != nil {
 			return nil, err
 		}
+		project.Archived = archivedInt != 0
 		projects = append(projects, project)
 	}
 	return projects, rows.Err()
@@ -50,7 +60,7 @@ func readProjects(ctx context.Context, tx *sql.Tx, legacyOrder bool) ([]Project,
 
 func (s *Store) ListProjects(ctx context.Context) (ProjectList, error) {
 	var list ProjectList
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return list, err
 	}
@@ -86,7 +96,7 @@ func (s *Store) listTasks(ctx context.Context, query TaskQuery, projectOnly bool
 			return page, err
 		}
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return page, err
 	}
@@ -105,7 +115,7 @@ func (s *Store) listTasks(ctx context.Context, query TaskQuery, projectOnly bool
 			return page, ErrNotFound
 		}
 	}
-	page.Tasks, page.NextAfter, err = readTaskPage(ctx, tx, query)
+	page.Tasks, page.NextAfter, err = readTaskPage(ctx, tx, query, s.fts5)
 	if err != nil {
 		return page, err
 	}
@@ -119,14 +129,17 @@ func (s *Store) listTasks(ctx context.Context, query TaskQuery, projectOnly bool
 	return page, tx.Commit()
 }
 
-func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery) ([]Task, int64, error) {
+func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery, useFTS5 bool) ([]Task, int64, error) {
 	terms, _, err := parseSearchTerms(query.Text)
 	if err != nil {
 		return nil, 0, err
 	}
+	filterTag := strings.TrimSpace(query.Tag)
+	normFilterTag := normalizeSearchText(filterTag)
+	needsFullRow := len(terms) > 0
 	columns := taskSummaryColumns
-	if len(terms) > 0 {
-		columns = taskColumns + ", notes, link"
+	if needsFullRow {
+		columns = taskColumns + ", notes, link, links"
 	}
 	clauses := []string{"id > ?"}
 	args := []any{query.AfterID}
@@ -143,10 +156,10 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery) ([]Task, int
 		args = append(args, query.Priority)
 	}
 	if len(terms) > 0 {
-		appendSearchSQLFilter(&clauses, &args, terms)
+		appendSearchSQLFilter(&clauses, &args, terms, useFTS5)
 	}
 	q := "SELECT " + columns + " FROM tasks WHERE " + strings.Join(clauses, " AND ") + " ORDER BY id"
-	if len(terms) == 0 {
+	if len(terms) == 0 && filterTag == "" {
 		q += " LIMIT ?"
 		args = append(args, query.Limit+1)
 	}
@@ -158,22 +171,37 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery) ([]Task, int
 	tasks := make([]Task, 0, query.Limit)
 	for rows.Next() {
 		var task Task
-		if len(terms) > 0 {
-			var rawMarkers, fullNotes, fullLink string
+		if needsFullRow {
+			var rawMarkers, rawTags, fullNotes, fullLink, rawLinks string
 			task.DependsOn = emptyDependencies
 			if err := rows.Scan(&task.ID, &task.ProjectID, &task.Title, &task.Status, &task.Priority,
-				&rawMarkers, &task.Owner, &task.Version, &task.ParentID, &task.Position, &fullNotes, &fullLink); err != nil {
+				&rawMarkers, &task.Owner, &task.Version, &task.ParentID, &task.Position,
+				&task.CreatedAt, &task.UpdatedAt, &task.CompletedAt, &task.DueAt, &task.DeferUntil,
+				&task.RecurrenceRule, &rawTags, &fullNotes, &fullLink, &rawLinks); err != nil {
 				return nil, 0, err
 			}
-			matched, _, _ := matchTaskFields(task.ID, task.Title, fullNotes, task.Owner, rawMarkers, fullLink, terms)
+			matched, _, _ := matchTaskFields(task.ID, task.Title, fullNotes, task.Owner, rawMarkers, rawTags, fullLink, rawLinks, terms)
 			if !matched {
 				continue
 			}
 			task.Markers = decodeMarkers(rawMarkers)
+			task.Tags = decodeTags(rawTags)
 			task.NoteSnippet = noteSnippet(fullNotes)
-			task.HasLink = fullLink != ""
+			task.HasLink = fullLink != "" || (rawLinks != "" && rawLinks != "[]")
 		} else if err := scanTask(rows, &task, false); err != nil {
 			return nil, 0, err
+		}
+		if filterTag != "" {
+			hasTag := false
+			for _, tag := range task.Tags {
+				if normalizeSearchText(tag) == normFilterTag {
+					hasTag = true
+					break
+				}
+			}
+			if !hasTag {
+				continue
+			}
 		}
 		if len(tasks) == query.Limit {
 			return tasks, tasks[len(tasks)-1].ID, nil

@@ -24,14 +24,17 @@ type AgentPlanInput struct {
 }
 
 type AgentTaskRef struct {
-	ID        int64    `json:"id"`
-	ProjectID int64    `json:"projectId"`
-	ParentID  int64    `json:"parentId"`
-	Title     string   `json:"title"`
-	Status    string   `json:"status"`
-	Priority  string   `json:"priority,omitempty"`
-	Markers   []string `json:"markers,omitempty"`
-	Version   int      `json:"version"`
+	ID             int64    `json:"id"`
+	ProjectID      int64    `json:"projectId"`
+	ParentID       int64    `json:"parentId"`
+	Title          string   `json:"title"`
+	Status         string   `json:"status"`
+	Priority       string   `json:"priority,omitempty"`
+	Markers        []string `json:"markers,omitempty"`
+	Tags           []string `json:"tags,omitempty"`
+	DueAt          string   `json:"dueAt,omitempty"`
+	RecurrenceRule string   `json:"recurrenceRule,omitempty"`
+	Version        int      `json:"version"`
 }
 
 type AgentChange struct {
@@ -41,11 +44,13 @@ type AgentChange struct {
 
 func (s *Store) AgentProject(ctx context.Context, id int64) (Project, error) {
 	var project Project
-	err := s.db.QueryRowContext(ctx, "SELECT id, name, color, version FROM projects WHERE id = ?", id).
-		Scan(&project.ID, &project.Name, &project.Color, &project.Version)
+	var archivedInt int
+	err := s.reader().QueryRowContext(ctx, "SELECT id, name, color, archived, version FROM projects WHERE id = ?", id).
+		Scan(&project.ID, &project.Name, &project.Color, &archivedInt, &project.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
+	project.Archived = archivedInt != 0
 	return project, err
 }
 
@@ -62,7 +67,7 @@ func (s *Store) AgentTask(ctx context.Context, projectID, id int64) (Task, error
 	if projectID < 1 {
 		return Task{}, ErrNotFound
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Task{}, err
 	}

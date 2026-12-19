@@ -38,7 +38,7 @@ def build_core(root, work, go):
                    CC="clang -mmacosx-version-min=" + MINIMUM_MACOS,
                    CGO_CFLAGS="-Os", CGO_LDFLAGS="-O2",
                    GOAMD64="v1", GOARM64="v8.0", MACOSX_DEPLOYMENT_TARGET=MINIMUM_MACOS)
-        run(go, "build", "-p", "1", "-trimpath", "-ldflags", "-s -w", "-o", binary, ".", cwd=root, env=env)
+        run(go, "build", "-p", "1", "-trimpath", "-tags", "sqlite_fts5", "-ldflags", "-s -w", "-o", binary, ".", cwd=root, env=env)
         binaries.append(binary)
     server = work / "parallel"
     run("xcrun", "lipo", "-create", *binaries, "-output", server)

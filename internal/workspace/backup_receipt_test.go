@@ -34,11 +34,18 @@ func TestImportReceiptSurvivesAnUpgradeAndReopen(t *testing.T) {
 	if err := old.SeedDemo(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.db.Exec(`DROP TABLE backup_import_receipts; DROP TABLE agent_access;
+	if _, err := old.db.Exec(`DROP TRIGGER IF EXISTS tasks_fts_ai; DROP TRIGGER IF EXISTS tasks_fts_ad;
+		DROP TRIGGER IF EXISTS tasks_fts_au; DROP TABLE IF EXISTS tasks_fts;
+		DROP TABLE IF EXISTS saved_views;
+		DROP TABLE backup_import_receipts; DROP TABLE agent_access;
 		DROP TABLE deleted_dependencies; DROP TABLE deleted_images; DROP TABLE task_deletions;
 		DROP TABLE task_versions; DROP TABLE project_deletions;
-		ALTER TABLE projects DROP COLUMN position;
+		ALTER TABLE projects DROP COLUMN position; ALTER TABLE projects DROP COLUMN archived;
 		ALTER TABLE tasks DROP COLUMN priority; ALTER TABLE tasks DROP COLUMN markers;
+		ALTER TABLE tasks DROP COLUMN created_at; ALTER TABLE tasks DROP COLUMN updated_at;
+		ALTER TABLE tasks DROP COLUMN completed_at; ALTER TABLE tasks DROP COLUMN due_at;
+		ALTER TABLE tasks DROP COLUMN defer_until; ALTER TABLE tasks DROP COLUMN recurrence_rule;
+		ALTER TABLE tasks DROP COLUMN tags; ALTER TABLE tasks DROP COLUMN links;
 		PRAGMA user_version=4`); err != nil {
 		t.Fatal(err)
 	}
