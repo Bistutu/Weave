@@ -6,7 +6,7 @@
 
 **Weave your work into one clear map.**
 
-A calm, keyboard-first, local-first desktop workspace for mind mapping and task execution.
+A calm, keyboard-first, local-first visual task workspace and AI Agent review cockpit.
 
 <p>
   <a href="https://bistutu.github.io/Weave/"><img src="https://img.shields.io/badge/Website-Live_Demo-324e78?style=flat-square" alt="Website & Live Demo" /></a>
@@ -15,20 +15,20 @@ A calm, keyboard-first, local-first desktop workspace for mind mapping and task 
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-5c6870?style=flat-square" alt="MIT License" /></a>
 </p>
 
-[Website & Interactive Demo](https://bistutu.github.io/Weave/) · [Online Docs](https://bistutu.github.io/Weave/docs.html) · [Download](#installation) · [Shortcuts](./docs/en/shortcuts.md) · [AI Agent / MCP](./docs/en/agent.md) · [简体中文](./docs/README_zh.md)
+[Website & Interactive Demo](https://bistutu.github.io/Weave/) · [Online Docs](https://bistutu.github.io/Weave/docs.html) · [Download](#installation) · [Shortcuts](./docs/en/shortcuts.md) · [AI Agent / MCP v2](./docs/en/agent.md) · [简体中文](./docs/README_zh.md)
 
 </div>
 
 ---
 
-Weave turns everyday todos, travel plans, and multi-step engineering projects into one clear visual map. Powered by an embedded Go local core, single-file SQLite storage, and a lightweight Vue/TypeScript canvas, it projects one local workspace live across **Task Map**, **Dependency Graph**, **Terminal Leaves**, and **Kanban Board** — with zero accounts, zero telemetry, and smooth **60 FPS** interaction even at **5,000 tasks**.
+Weave turns everyday todos, travel plans, and multi-step engineering projects into one clear visual map. Powered by an embedded Go local core, WAL single-file SQLite storage, and a lightweight Vue/TypeScript hybrid DOM + Canvas 2D renderer, it projects one local workspace live across **7 synced views** — **Task Map**, **Dependency Graph**, **Terminal Leaves**, **Kanban Board**, **Outline View**, **Today Focus**, and **Weekly Review** — with zero accounts, zero telemetry, optional serverless E2EE sync, an opt-in **MCP v2 HITL Review Cockpit**, and locked **60 FPS** even at **5,000 tasks** and **25% overview zoom**.
 
 <div align="center">
   <a href="./site/dist/assets/overview.png">
     <img src="./site/dist/assets/overview.png" alt="Weave Desktop Workspace Overview" width="880" />
   </a>
   <br />
-  <sub><em>Four synced views on the left, calm paper canvas at the center — <a href="https://bistutu.github.io/Weave/#preview">try the interactive canvas demo in your browser →</a></em></sub>
+  <sub><em>Seven synced views on the left, calm paper canvas at the center — <a href="https://bistutu.github.io/Weave/#preview">try the interactive canvas demo in your browser →</a></em></sub>
 </div>
 
 ## Product Showcase
@@ -37,25 +37,25 @@ Weave turns everyday todos, travel plans, and multi-step engineering projects in
   <tr>
     <td width="50%" align="center">
       <a href="./site/dist/assets/details.png"><img src="./site/dist/assets/details.png" alt="Task Map and Right-Hand Inspector" width="440" /></a><br />
-      <strong>Task Map &amp; On-Demand Inspector</strong><br />
-      <sub>Nest branches, attach notes &amp; links, inspect history beside the map.</sub>
+      <strong>Task Map &amp; Markdown Inspector</strong><br />
+      <sub>Flextree compact layouts, parent progress rollups, Markdown notes with checklists, dates, tags &amp; multi-links.</sub>
     </td>
     <td width="50%" align="center">
       <a href="./site/dist/assets/status.png"><img src="./site/dist/assets/status.png" alt="Synced Kanban Status Board" width="440" /></a><br />
-      <strong>Synced Status Board</strong><br />
-      <sub>Track every item across six calm states — synced in real time.</sub>
+      <strong>Synced Kanban &amp; Daily Rhythm</strong><br />
+      <sub>Six calm states, hideable columns, in-column drag reorder, Today Focus &amp; Weekly Review.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <a href="./site/dist/assets/settings.png"><img src="./site/dist/assets/settings.png" alt="Two-Column Standalone Settings" width="440" /></a><br />
-      <strong>Standalone Dual-Theme Settings</strong><br />
-      <sub>Light/Dark/System, 3 motion modes, live EN/中文 switch &amp; backups.</sub>
+      <strong>Settings, Sync &amp; MCP v2 Cockpit</strong><br />
+      <sub>Dual themes, 3 motion modes, live EN/中文 switch, BYO local-first sync &amp; persistent 0600 MCP auth.</sub>
     </td>
     <td width="50%" align="center">
       <a href="./site/dist/assets/image-review-desktop.png"><img src="./site/dist/assets/image-review-desktop.png" alt="Local Multi-Image Gallery Preview" width="440" /></a><br />
-      <strong>Local Image Attachments</strong><br />
-      <sub>Up to 8 full-res images per task in SQLite with keyboard gallery preview.</sub>
+      <strong>Local Images &amp; Open Formats</strong><br />
+      <sub>Full-res images in SQLite plus Markdown, XMind, OPML, Mermaid, SVG/PNG &amp; static HTML roadmap export.</sub>
     </td>
   </tr>
 </table>
@@ -64,26 +64,28 @@ Weave turns everyday todos, travel plans, and multi-step engineering projects in
 
 | Capability | What makes Weave different |
 | --- | --- |
-| **Four Synced Views** | Switch effortlessly between **Task Map**, **Dependency Graph**, **Terminal Leaves (`L`)**, and **Kanban Board** over one local SQLite workspace — unfinished prerequisites automatically mark downstream items **Blocked**. |
-| **Calm Visual Flow** | Paper-clean whitespace, soft six-state cards (`To Do`, `In Progress`, `Waiting`, `In Review`, `Blocked`, `Done`), dual Light/Dark themes, and three motion presets (`Expressive`, `Quiet`, `Reduced`). |
-| **Keyboard-First & 60 FPS** | Build hierarchies (`Tab` / `Enter`), reorder (`Alt+Arrows`), inline-edit (`F2`), toggle inspector (`I`), focus branches (`F`), batch-paste up to **200 items**, dismiss active filters in 1 click, and undo edits/deletes/images uniformly (5s undo toast) — staying fluid at **5,000 tasks** inside a `< 65 KiB` startup bundle. |
-| **Local-First & Resilient** | Strictly bound to `127.0.0.1` with zero telemetry. Includes `.parallel` SQLite `VACUUM INTO` backups (with original images), JSON export, persistent **Trash**, and per-task **Version History**. |
-| **Image Attachments** | Drag, paste screenshots, or upload PNG, JPEG, WebP, and GIF (up to 8 per task, 10 MB / 25 MP each) with local `320 px` thumbnails and keyboard gallery preview. |
-| **Opt-in Local MCP Agent** | Scoped per-project local stdio MCP server (**off & read-only by default**, ephemeral `WEAVE_AGENT_TOKEN`) for Codex, Claude Desktop, and Cursor — every Agent write records a restorable history snapshot. |
+| **7 Synced Views & Multi-Layouts** | Switch seamlessly across **Task Map** (Flextree compact centered / top-aligned, plus lazy-loaded **Two-Sided** & **Org-Chart** layouts), **Dependency Graph** (`G`, Sugiyama layered layout), **Terminal Leaves** (`L`), **Kanban Board** (hide empty columns & within-column drag reorder), **Outline View**, **Today Focus**, and **Weekly Review**. |
+| **Calm Visual Flow & Hybrid LOD** | Paper-clean whitespace, decluttered default `To Do` cards, parent `done/total` progress rollups, dual Light/Dark themes, and **Hybrid `< 0.55` Canvas 2D LOD** that unlocks **25% overview zoom** at **60 FPS** for **5,000 tasks** inside a `< 65 KiB` gzip startup bundle. |
+| **Keyboard Velocity, Search & Notes** | **`⌘K` Command Palette**, **`⌘F` CJK Hybrid FTS5 Full-Text Search** (including notes), **Markdown notes** with interactive `- [ ]` checklists, dates (`due` / `defer` / recurrence), tags, multi-links, marquee multi-select, branch clone (`⌘D`), **Quick Capture (`⇧⌘N`)**, and `weave://` deep links. |
+| **MCP v2 & HITL Review Cockpit** | Opt-in local stdio MCP with persistent **`0600` local auth** (never stored in `workspace.db`), cross-platform **`runtime.json` port discovery**, **9 `core` `weave_*` tools** (`weave_ready_leaves`, TTL-leased `weave_claim_task`, `weave_submit_for_review`, `weave_report_discovered_task`, `weave_batch_mutate`) + optional `media` tools, `task_runs` one-click **Approve / Reject** unlocking downstream tasks, and a **256-step SSE ring buffer**. |
+| **Open Formats & Project Templates** | Zero-frontend-cost Go stdlib bidirectional import/export for **Markdown**, **XMind (`.xmind`)**, **OPML**, and **Mermaid**; high-DPI **SVG / PNG** and self-contained **static HTML roadmap** export; plus built-in templates (**Release Checklist**, **AI Agent Feature Spec**, **Trip Plan**). |
+| **Serverless Local-First Sync & Backups** | Strictly `127.0.0.1` with zero telemetry and WAL dual SQLite pools. Sync safely across devices via **Base-62 Fractional Indexing + Op-Log + 20-peer Vector Clock** over **LocalDir** (iCloud / Syncthing / Dropbox), **WebDAV**, **S3** (optional **AES-256-GCM E2EE**), or **Git-friendly JSONL** — never syncing live `.db` files directly. Includes `.parallel` `VACUUM INTO` backups, automatic snapshots, persistent **Trash**, and **Version History**. |
 
 ## Architecture at a Glance
 
 ```mermaid
 flowchart LR
-  UI["Native Desktop Shell<br/>WKWebView · WebView2 · WebKitGTK<br/>(Vue 3 + Canvas 2D)"]
-  Core["Embedded Go Core<br/>127.0.0.1 Loopback Only<br/>Per-Launch Session Token"]
-  DB[("Local SQLite<br/>workspace.db<br/>Tasks · Images · Trash · History")]
-  Backup[".parallel Snapshot<br/>(SQLite VACUUM INTO)<br/>& JSON Export"]
-  MCP["Opt-in Local stdio MCP<br/>1 Project · Read-Only Default<br/>Codex / Claude / Cursor"]
+  UI["Native Desktop Shell<br/>WKWebView · WebView2 · WebKitGTK<br/>Quick Capture (⇧⌘N) · weave:// Deep Links"]
+  Web["Vue 3 + Hybrid DOM / Canvas 2D LOD<br/>7 Synced Views · <65 KiB Startup · 60 FPS"]
+  Core["Embedded Go Core (127.0.0.1)<br/>256-Step SSE Ring · FTS5 CJK Search<br/>Open Formats · Op-Log Sync Engine"]
+  DB[("Local SQLite (WAL Dual Pool)<br/>workspace.db · tasks_fts · task_runs<br/>op_log · Images · Trash · History")]
+  Sync["Serverless BYO Sync & Exports<br/>LocalDir · WebDAV · S3 (AES-256-GCM)<br/>Git JSONL · .parallel · SVG/PNG/HTML"]
+  MCP["Opt-in Local MCP v2 (stdio)<br/>0600 Auth & runtime.json Discovery<br/>9 Core weave_* Tools · HITL Review"]
 
-  UI <--> Core
+  UI <--> Web
+  Web <--> Core
   Core <--> DB
-  DB --> Backup
+  Core <--> Sync
   MCP <--> Core
 ```
 
@@ -97,7 +99,7 @@ Download prebuilt packages from **[GitHub Releases](https://github.com/Bistutu/W
 | **Windows (x64 / ARM64)** | `weave-*-windows-<arch>-preview.zip` | Extract all files keeping `Weave.exe` beside `parallel-core.exe`, then run `Weave.exe` (requires [Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)). |
 | **Linux Debian 12+ (x64 / ARM64)** | `weave_*_<arch>.deb` | Run `sudo apt update && sudo apt install ./weave_*.deb` and launch **Weave**. |
 
-See the **[Online Quick Start](https://bistutu.github.io/Weave/docs.html#guide)** or **[User Guide](./docs/en/guide.md)** for local data directories, CLI flags (`-port`, `-demo`, `-empty`, `-db`), and platform troubleshooting.
+See the **[Online Quick Start](https://bistutu.github.io/Weave/docs.html#guide)** or **[User Guide](./docs/en/guide.md)** for local data directories, CLI flags (`-port`, `-demo`, `-empty`, `-db`), `weave://` deep links, and platform troubleshooting.
 
 ## Local Development
 
@@ -106,23 +108,23 @@ Requires **Go 1.23+**, a **C compiler**, and **Node.js 22.12+**.
 ```bash
 npm ci
 npm run build
-go build -trimpath -ldflags '-s -w' -o .parallel .
+go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
 ./.parallel -demo -open
 ```
 
 Common verification commands:
 
 ```bash
-npm run test:coverage                  # TypeScript unit tests + coverage
-go vet ./... && go test ./...          # Go core & API tests
-node tools/build-frontend.mjs --check-startup   # Enforce 65 KiB gzip startup budget
+npm run test:coverage                           # TypeScript unit tests + coverage
+go vet -tags sqlite_fts5 ./... && go test -tags sqlite_fts5 ./...   # Go core, FTS5, MCP v2 & sync tests
+node tools/build-frontend.mjs --check-startup   # Enforce 65 KiB gzip startup & 6 KiB form budgets
 ```
 
 ## Documentation
 
 - **Online Portal (Interactive Demos & Search)**: [bistutu.github.io/Weave/docs.html](https://bistutu.github.io/Weave/docs.html)
-- **User Guides**: [Docs Hub](./docs/index.md) · [User Guide](./docs/en/guide.md) · [Keyboard Shortcuts](./docs/en/shortcuts.md) · [AI Agents & MCP](./docs/en/agent.md) · [Backup, Privacy & FAQ](./docs/en/faq.md)
-- **Engineering & Ops**: [Architecture](./docs/architecture.md) · [Design System](./docs/DESIGN.md) · [Release & CI/CD](./docs/release-cicd.md) · [Contributing](./.github/CONTRIBUTING.md) · [Security](./.github/SECURITY.md)
+- **User Guides**: [Docs Hub](./docs/index.md) · [User Guide](./docs/en/guide.md) · [Keyboard Shortcuts](./docs/en/shortcuts.md) · [AI Agents & MCP v2](./docs/en/agent.md) · [Sync, Backup, Privacy & FAQ](./docs/en/faq.md)
+- **Engineering & Ops**: [Architecture](./docs/architecture.md) · [Product Spec](./docs/PRODUCT.md) · [Design System](./docs/DESIGN.md) · [Release & CI/CD](./docs/release-cicd.md) · [Contributing](./.github/CONTRIBUTING.md) · [Security](./.github/SECURITY.md)
 
 ## License
 
