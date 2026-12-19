@@ -89,6 +89,7 @@ const dragPoint = shallowRef<Point>()
 const promoteState = shallowRef<DragPromoteState>()
 const hoveredTopic = ref<string>()
 const openedForDrag = shallowRef<Set<string>>()
+const marquee = shallowRef<{ left: number; top: number; width: number; height: number }>()
 const ctrl = shallowRef<MindController>()
 let loadingCtrl: Promise<MindController | undefined> | undefined
 const display = computed(() => {
@@ -249,7 +250,7 @@ const mindState: MindState = {
   props, emit: emit as (event: string, ...args: unknown[]) => void, camera, base, display, scene, diagramKey, reviewing, solo,
   active, activeTopic, activeTask, selectedKeys, revealedColumns, resizing, inline, openingInline, InlineTopicForm, text,
   busy, error, conflict, help, overviewOpen, chooser, pendingDeletion, menuContent, menuAnchor, markContent, markAnchor,
-  notice, dragged, drop, dragPoint, promoteState, hoveredTopic, openedForDrag, groupForTask, choose, revealCompleted,
+  notice, dragged, drop, dragPoint, promoteState, hoveredTopic, openedForDrag, marquee, groupForTask, choose, revealCompleted,
   focusTopic, focusViewport, closeMenu, invalidateInlineOpening,
   setInlineRequest: req => { inlineRequest = req }, getInlineRequest: () => inlineRequest,
   nextMenuRequest: () => ++menuRequest, getMenuRequest: () => menuRequest,
@@ -319,6 +320,9 @@ const statusLocked = (task: Task) => busy.value || props.changing || inheritsCom
 const statusTitle = (task: Task, label: string) => inheritsCompletion(task, props.index) ? t('随上级任务完成') : label
 const checkLabel = (task: Task) => t('标为{status}', { status: t(statusLabels[toggledCompletion(task.status)]) })
 const foldLabel = (node: MindNode) => t(node.children.length ? '折叠' : '展开') + ' ' + topicTitle(node.topic)
+function onViewportPointerDown(event: PointerEvent) {
+  if (event.shiftKey && event.button === 0) act('beginMarquee', event)
+}
 function onExtentClick(event: MouseEvent) {
   if (lodMode.value && !camera.wasDrag()) {
     const hit = camera.lodHitTest(event.clientX, event.clientY)
@@ -373,6 +377,7 @@ defineExpose({
   focusCanvas: focusViewport, fit, showZoom,
   firstResult: () => firstResultNode()?.topic.task?.id,
   zoomBy, zoomTo, overviewOpen, toggleOverview: () => act('toggleOverview'), finishedTopic,
+  cloneBranch: () => act('cloneBranch'),
 })
 </script>
 
@@ -387,6 +392,7 @@ defineExpose({
         tabindex="0" role="tree" :aria-multiselectable="!reviewing" :aria-label="t(diagramViewLabels[layout].tree)"
         :aria-owns="cardSlots.treeOrder"
         @keydown="acceptKey" @beforepaste="ctrl?.pasteBranch($event)" @paste="ctrl ? ctrl.pasteBranch($event) : act('pasteBranch', $event)"
+        @pointerdown="onViewportPointerDown"
         @click.self="onExtentClick"
         @dragover="act('handleBranchDrag', $event)" @dragleave="act('leaveCanvasDrag', $event)" @drop="act('handleBranchDrag', $event)">
         <div class="mind-extent" role="presentation" :style="{ width: extent.width+'px', height: extent.height+'px' }" @click="onExtentClick">
@@ -449,6 +455,11 @@ defineExpose({
                         :data-priority="node.topic.task.priority" :disabled="locked"
                         @click.stop="act('openMarks', node.topic.key, $event)">{{ t(priorityLabels[node.topic.task.priority]) }}</button>
                       <span class="mind-meta-end">
+                        <span v-if="node.topic.task.activeRun" class="agent-run-dot" data-testid="agent-run-dot"
+                          :data-run-status="node.topic.task.activeRun.status"
+                          :title="t('Agent 运行中：{name}', { name: node.topic.task.activeRun.agentName })">
+                          <i aria-hidden="true"></i><span>{{ node.topic.task.activeRun.agentName }}</span>
+                        </span>
                         <span v-if="node.rollup" class="node-rollup" :class="{ complete: node.rollup.done === node.rollup.total, blocked: node.rollup.blocked > 0 && node.rollup.done < node.rollup.total }"
                           :title="t('已完成 {done} / {total} 项子任务', { done: node.rollup.done, total: node.rollup.total })">{{ node.rollup.done }}/{{ node.rollup.total }}</span>
                         <span v-if="showOwner && node.topic.task.owner" class="node-owner">{{ node.topic.task.owner }}</span>
@@ -530,6 +541,8 @@ defineExpose({
               <span v-if="node.progress" class="lane-rule" aria-hidden="true"></span>
             </div>
           </div>
+          <div v-if="marquee" class="mind-marquee" data-testid="mind-marquee" aria-hidden="true"
+            :style="{ left: marquee.left + 'px', top: marquee.top + 'px', width: marquee.width + 'px', height: marquee.height + 'px' }"></div>
         </div>
       </div>
 

@@ -7,6 +7,7 @@ export type MainWorkspaceView = keyof typeof mainWorkspaceViews
 
 export const workspaceViews = {
   mind: '任务导图',
+  outline: '大纲',
   map: '依赖图',
   leaves: '末端任务',
   board: '看板',

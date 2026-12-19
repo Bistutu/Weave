@@ -44,6 +44,7 @@ export interface AppActionHost {
   projectIndex: ComputedRef<Map<number, Project>>
   search: Ref<HTMLInputElement | undefined>
   board: Ref<{ focusTask: (id: number) => Promise<boolean> | boolean } | undefined>
+  outline?: Ref<{ focusTask: (id: number) => boolean } | undefined>
   mind: ComputedRef<{
     beforeLeave: () => Promise<boolean> | boolean
     focusNextResult: (id: number, next: typeof import('./taskResultNavigation.ts').nextVisibleTask) => void
@@ -132,6 +133,7 @@ export async function runFocusTaskResult(ctx: AppActionHost, id: number, replace
   else runSelectHiddenTask(ctx, ctx.scope.value, id, replace)
   await nextTick()
   if (ctx.mind.value) await ctx.mind.value.focusTopic(id)
+  else if (ctx.outline?.value) ctx.outline.value.focusTask(id)
   else if (ctx.board.value) await ctx.board.value.focusTask(id)
   else if (ctx.state.view === 'board') {
     const ready = ctx.captureViewFocus()
@@ -219,7 +221,7 @@ export async function runPastePlan(ctx: AppActionHost, text: string, projectId: 
 }
 
 export async function runLocateInDiagram(ctx: AppActionHost, id: number) {
-  if (ctx.state.view === 'board' || ctx.state.view === 'today' || ctx.state.view === 'review') {
+  if (ctx.state.view === 'board' || ctx.state.view === 'outline' || ctx.state.view === 'today' || ctx.state.view === 'review') {
     const destination = ctx.inspector.value?.destinationInDiagram(ctx.previousView('mind')?.branch)
     if (destination) {
       ctx.searchOpen.value = false
@@ -315,6 +317,8 @@ export async function runSwitchView(ctx: AppActionHost, view: WorkspaceView, ter
   } else if (view === 'today' || view === 'review') {
     ctx.searchOpen.value = false
     ctx.navigate({ view, branch: null, task: null })
+  } else if (view === 'outline') {
+    ctx.navigate({ view })
   } else if (view === 'board' || from === 'board') {
     const destination = ctx.previousView(view)
     ctx.searchOpen.value = false
@@ -362,6 +366,9 @@ export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
       if (!canRestore() || (task && ctx.state.view === 'board' && await ctx.board.value?.focusTask(task))) return
       if (canRestore()) focusNav()
     })
+  } else if (ctx.state.view === 'outline') {
+    ctx.detailsOpen.value = false
+    if (ctx.state.task) ctx.outline?.value?.focusTask(ctx.state.task)
   } else {
     ctx.detailsOpen.value = false
     if (ctx.state.task) void ctx.mind.value?.focusTopic(ctx.state.task)

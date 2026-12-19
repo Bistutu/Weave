@@ -2,6 +2,8 @@ import { priorities } from './model.ts'
 import type { Priority, Task } from './model.ts'
 import type { MindNode, MindScene, Outline, TopicAction } from './outline.ts'
 import { isComposing, isMac } from './shortcuts.ts'
+import { findSpatialNeighbor } from './spatialNavigation.ts'
+import type { SpatialDirection } from './spatialNavigation.ts'
 import type { PlanFormat } from './branchClipboard.ts'
 import type { TaskMarks } from './taskUndo.ts'
 import type { InlineEdit } from './inlineDraft.ts'
@@ -11,11 +13,16 @@ export function moveInOutline(scene: MindScene, key: string, direction: string):
   if (!current) return
   const shown = (id: string) => scene.foldedTasks?.get(id) ?? id
   const parent = current.parentKey ? scene.nodes.get(shown(current.parentKey)) : undefined
+  const spatialFallback = () => (
+    direction === 'ArrowLeft' || direction === 'ArrowRight' || direction === 'ArrowUp' || direction === 'ArrowDown'
+      ? findSpatialNeighbor(scene, key, direction as SpatialDirection)
+      : undefined
+  )
   if (direction === 'ArrowRight' || direction === 'ArrowLeft') {
-    if (direction === 'ArrowLeft') return current.rank < 0 ? (parent?.width ? parent.topic.key : undefined) : parent?.topic.key
-    if (current.rank < 0) return current.children.map(shown).find(child => scene.nodes.has(child))
-    if (current.completed) return scene.outgoing.get(key)?.[0]?.to.topic.key
-    return current.children[0] && shown(current.children[0])
+    if (direction === 'ArrowLeft') return (current.rank < 0 ? (parent?.width ? parent.topic.key : undefined) : parent?.topic.key) ?? spatialFallback()
+    if (current.rank < 0) return current.children.map(shown).find(child => scene.nodes.has(child)) ?? spatialFallback()
+    if (current.completed) return scene.outgoing.get(key)?.[0]?.to.topic.key ?? spatialFallback()
+    return (current.children[0] && shown(current.children[0])) ?? spatialFallback()
   }
   const candidates = current.width === 0 ? current.children
     : current.rank < 0 && scene.headings.length > 1 ? scene.headings.map(node => node.topic.key)
@@ -25,7 +32,7 @@ export function moveInOutline(scene: MindScene, key: string, direction: string):
   if (direction === 'End') return group.at(-1)
   const ordinal = group.indexOf(key)
   if (ordinal < 0) return direction === 'ArrowUp' ? group.at(-1) : group[0]
-  return group[ordinal + (direction === 'ArrowUp' ? -1 : 1)]
+  return group[ordinal + (direction === 'ArrowUp' ? -1 : 1)] ?? spatialFallback()
 }
 
 export interface MindKeyHost {
@@ -54,6 +61,7 @@ export interface MindKeyHost {
   toggleSelected: (key: string, keyboard?: boolean) => void
   toggleOverview: () => void
   copyBranch: (format: PlanFormat) => void
+  cloneBranch?: () => void
   showCompleted: (node: MindNode) => void
   openActions: (key: string, target: Element) => void
   closeMenu: () => void
@@ -97,6 +105,7 @@ export function handleMindKey(event: KeyboardEvent, ctx: MindKeyHost) {
   const run = (fn: () => void) => { consume(); if (event.repeat && !pressed.startsWith('Arrow')) return; ctx.invalidateInlineOpening(); fn() }
   if (letter === 'm' && unmod) return run(ctx.toggleOverview)
   if (letter === 'c' && mod && !alt && !shift && ctx.moveRoots().length) return run(() => ctx.copyBranch('markdown'))
+  if (letter === 'd' && mod && !alt && !shift && !ctx.reviewing() && ctx.moveRoots().length && ctx.cloneBranch) return run(ctx.cloneBranch)
   const scene = ctx.scene()
   const key = item?.dataset.mindKey ?? ctx.active(), node = scene.nodes.get(key)
   if (!node) return

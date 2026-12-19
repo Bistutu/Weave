@@ -2,13 +2,15 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import Icon from './Icon.vue'
 import TaskImages from './TaskImages.vue'
-import { api, message } from './api'
+import { api, ApiError, message } from './api'
+import { fetchTaskRuns, latestTaskRun, runStatusLabel, safeArtifactLinks, shortCommitSha, submitTaskReview } from './taskRuns'
+import type { ReviewDecisionResponse } from './taskRuns'
 import { isUploadingImages, observeImageUploads } from './taskAttachments'
 import type { ApplyImages } from './taskAttachments'
 import { taskState } from './completion'
 import { priorities, priorityLabels, statuses, statusLabels } from './model'
 import { diagramDestination, taskLocation } from './taskLocation'
-import type { Priority, Project, RecurrenceRule, Status, Task, TaskImage, TaskIndex, TaskLink } from './model'
+import type { Priority, Project, RecurrenceRule, Status, Task, TaskImage, TaskIndex, TaskLink, TaskRun } from './model'
 import type { TaskDetails, TaskMarks } from './taskUndo'
 import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
 import { isSaveShortcut } from './shortcuts'
@@ -27,7 +29,10 @@ const props = defineProps<{
   writeTask?: (task: Task, mutation: import('./taskUndo').TaskWrite) => Promise<import('./model').Change | undefined>
   refresh?: () => Promise<void>
 }>()
-const emit = defineEmits<{ close: []; locate: [number]; edit: [Task]; status: [Task, Status]; marks: [Task, TaskMarks]; ready: [] }>()
+const emit = defineEmits<{
+  close: []; locate: [number]; edit: [Task]; status: [Task, Status]; marks: [Task, TaskMarks]; ready: []
+  reviewed: [ReviewDecisionResponse]
+}>()
 onMounted(() => { void nextTick(() => emit('ready')) })
 
 const trail = shallowRef<number[]>([])
@@ -107,6 +112,36 @@ const addingLink = ref(false)
 const newLinkUrl = ref('')
 const newLinkLabel = ref('')
 const savingField = ref(false)
+const runs = shallowRef<TaskRun[]>([])
+const latestRun = computed(() => latestTaskRun(runs.value))
+const showAllRuns = ref(false)
+const reviewNote = ref('')
+const reviewingAction = ref<'approve' | 'reject' | ''>('')
+const reviewError = ref('')
+const showHitlSection = computed(() => Boolean(runs.value.length || task.value.status === 'review' || task.value.activeRun))
+const safeArtifacts = computed(() => safeArtifactLinks(latestRun.value?.artifactLinks))
+
+async function decideReview(action: 'approve' | 'reject') {
+  if (reviewingAction.value || props.busy || completionSource.value) return
+  reviewingAction.value = action
+  reviewError.value = ''
+  try {
+    const res = await submitTaskReview(taskId.value, {
+      action,
+      note: reviewNote.value,
+      version: info.value?.version ?? task.value.version,
+      runId: latestRun.value?.id,
+    })
+    reviewNote.value = ''
+    emit('reviewed', res)
+    reload.value++
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) await props.refresh?.()
+    reviewError.value = message(e)
+  } finally {
+    reviewingAction.value = ''
+  }
+}
 
 function formatLinkDisplay(raw: string) {
   try {
@@ -397,6 +432,9 @@ watch(taskId, id => {
   addingLink.value = false
   newLinkUrl.value = ''
   newLinkLabel.value = ''
+  showAllRuns.value = false
+  reviewNote.value = ''
+  reviewError.value = ''
   uploadingImages.value = isUploadingImages(id)
   scroll.value?.scrollTo(0, 0)
 }, { flush: 'post' })
@@ -416,6 +454,17 @@ watch(() => [taskId.value, task.value.version, props.imagesRevision, reload.valu
     }
   } catch (e) {
     if (active) failed.value = message(e)
+  }
+}, { immediate: true })
+watch(() => [taskId.value, task.value.version, task.value.activeRun?.id, reload.value] as const, async ([id], _, onCleanup) => {
+  let active = true
+  const controller = new AbortController()
+  onCleanup(() => { active = false; controller.abort() })
+  try {
+    const data = await fetchTaskRuns(id, controller.signal)
+    if (active) runs.value = data.runs ?? []
+  } catch {
+    if (active && runs.value[0]?.taskId !== id) runs.value = []
   }
 }, { immediate: true })
 onBeforeUnmount(observeImageUploads((id, uploading) => {
@@ -522,6 +571,58 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           </button>
         </div>
         <p v-if="waiting" class="inspector-blocker">{{ t('{count} 项前置任务未完成', { count: waiting }) }}</p>
+        <section v-if="showHitlSection" class="inspector-review" data-testid="hitl-review" :aria-label="t('Agent 执行与验收')">
+          <div class="inspector-review-head">
+            <h3>{{ t('Agent 执行与验收') }}</h3>
+            <span v-if="latestRun" class="inspector-run-badge" :data-run-status="latestRun.status">
+              <i aria-hidden="true"></i>
+              <span>{{ latestRun.agentName }}</span>
+              <small>{{ t(runStatusLabel(latestRun.status)) }}</small>
+            </span>
+          </div>
+          <div v-if="latestRun" class="inspector-run-details">
+            <div v-if="latestRun.branch || latestRun.commitSha" class="inspector-run-kv">
+              <span v-if="latestRun.branch" class="inspector-run-code" :title="latestRun.branch">{{ latestRun.branch }}</span>
+              <code v-if="latestRun.commitSha" class="inspector-run-sha">{{ shortCommitSha(latestRun.commitSha) }}</code>
+            </div>
+            <p v-if="latestRun.diffSummary" class="inspector-run-summary"><strong>{{ t('变更摘要') }}</strong> {{ latestRun.diffSummary }}</p>
+            <p v-if="latestRun.testSummary" class="inspector-run-summary"><strong>{{ t('测试摘要') }}</strong> {{ latestRun.testSummary }}</p>
+            <div v-if="safeArtifacts.length" class="inspector-run-artifacts">
+              <a v-for="(item, idx) in safeArtifacts" :key="item.url + ':' + idx" :href="item.url" target="_blank" rel="noopener noreferrer" class="task-link">
+                <Icon name="external" :size="13" /><span>{{ item.label || formatLinkDisplay(item.url) }}</span>
+              </a>
+            </div>
+            <p v-if="latestRun.reviewNote" class="inspector-run-note"><strong>{{ t('验收批注') }}</strong> {{ latestRun.reviewNote }}</p>
+          </div>
+          <div v-if="task.status === 'review' && !completionSource" class="inspector-review-actions">
+            <textarea v-model="reviewNote" rows="2" maxlength="1000" class="inspector-review-input"
+              :aria-label="t('验收批注')" :placeholder="t('验收批注（打回修改时建议填写）…')"
+              :disabled="!!reviewingAction || busy"></textarea>
+            <div class="inspector-review-buttons">
+              <button type="button" class="button primary inspector-approve-btn" :disabled="!!reviewingAction || busy"
+                @click="decideReview('approve')">
+                <Icon name="check" :size="14" />{{ t(reviewingAction === 'approve' ? '正在通过…' : '通过验收') }}
+              </button>
+              <button type="button" class="button ghost inspector-reject-btn" :disabled="!!reviewingAction || busy"
+                @click="decideReview('reject')">
+                {{ t(reviewingAction === 'reject' ? '正在打回…' : '打回修改') }}
+              </button>
+            </div>
+          </div>
+          <p v-if="reviewError" class="inspector-review-error" role="alert">{{ reviewError }}</p>
+          <template v-if="runs.length > 1">
+            <button type="button" class="text-button inspector-runs-toggle" @click="showAllRuns = !showAllRuns">
+              {{ t(showAllRuns ? '收起历史执行记录' : '查看全部 {count} 次执行记录', { count: runs.length }) }}
+            </button>
+            <ul v-if="showAllRuns" class="inspector-runs-list">
+              <li v-for="run in runs.slice(1)" :key="run.id">
+                <span>{{ run.agentName }}</span>
+                <small>{{ t(runStatusLabel(run.status)) }}</small>
+                <small v-if="run.reviewNote">{{ run.reviewNote }}</small>
+              </li>
+            </ul>
+          </template>
+        </section>
         <div class="inspector-marks" @keydown="markerPickerKeydown">
           <div class="inspector-marks-bar">
             <div class="inspector-markers" role="group" :aria-label="t('表情标记')">
@@ -1033,6 +1134,89 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   color: var(--ui-ink);
   font-size: 12px;
 }
+.inspector-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-subtle);
+}
+.inspector-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inspector-review-head h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ui-ink-secondary);
+}
+.inspector-run-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-control);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+}
+.inspector-run-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-muted);
+}
+.inspector-run-badge[data-run-status="running"] i { background: var(--ui-doing); }
+.inspector-run-badge[data-run-status="review"] i { background: var(--ui-review); }
+.inspector-run-badge[data-run-status="approved"] i { background: var(--ui-done); }
+.inspector-run-badge[data-run-status="rejected"] i { background: var(--ui-blocked); }
+.inspector-run-badge small { color: var(--ui-muted); }
+.inspector-run-details { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--ui-ink-secondary); }
+.inspector-run-kv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inspector-run-code, .inspector-run-sha {
+  padding: 1px 6px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-control);
+  color: var(--ui-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+.inspector-run-summary, .inspector-run-note { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.inspector-run-summary strong, .inspector-run-note strong { color: var(--ui-muted); font-weight: 600; margin-right: 4px; }
+.inspector-run-artifacts { display: flex; flex-direction: column; gap: 3px; }
+.inspector-review-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.inspector-review-input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font-size: 12px;
+  font-family: inherit;
+  resize: vertical;
+}
+.inspector-review-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.inspector-reject-btn { color: var(--ui-danger); }
+.inspector-review-error { margin: 0; font-size: 12px; color: var(--ui-danger); }
+.inspector-runs-toggle { align-self: flex-start; font-size: 11.5px; }
+.inspector-runs-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+.inspector-runs-list li { display: flex; flex-wrap: wrap; gap: 6px; }
 .inspector-content[data-direction] { animation: inspector-arrive var(--panel-enter-time) var(--motion-ease); }
 .inspector-content[data-direction="back"] { --inspector-step: -7px; }
 @keyframes inspector-arrive {

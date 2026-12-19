@@ -7,13 +7,46 @@ export interface AgentConnection {
 }
 
 export type AgentConfigFormat = 'codex' | 'json'
+export type AgentClientName = 'claude' | 'cursor' | 'codex'
+
 export interface AgentAccess {
   enabled: boolean
   projectId?: number
+  projectIds?: number[]
   allowWrite?: boolean
+  allowImages?: boolean
+  remember?: boolean
   token?: string
 }
 export type AgentSetup = AgentConnection & AgentAccess & { projects: { id: number; name: string }[] }
+
+export interface AgentClientConfigResponse {
+  client: AgentClientName
+  format: 'json' | 'toml'
+  filename: string
+  snippet: string
+  command: string
+  args: string[]
+  env: Record<string, string>
+  enabled: boolean
+  remember?: boolean
+}
+
+export const agentClientTabs: readonly { id: AgentClientName; label: string }[] = [
+  { id: 'claude', label: 'Claude Code' },
+  { id: 'cursor', label: 'Cursor' },
+  { id: 'codex', label: 'Codex' },
+]
+
+export function selectedAgentProjects(primary: number | '', extras: readonly number[], validIds?: ReadonlySet<number>): number[] {
+  const ids: number[] = []
+  const add = (id: number) => {
+    if (id > 0 && (!validIds || validIds.has(id)) && !ids.includes(id)) ids.push(id)
+  }
+  if (typeof primary === 'number') add(primary)
+  for (const id of extras) add(id)
+  return ids
+}
 
 function entryName(connection: AgentSetup) {
   return connection.allowWrite ? connection.name : connection.name + '-read-only'

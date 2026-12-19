@@ -3,6 +3,8 @@ import { defineAsyncComponent, nextTick, ref, shallowRef } from 'vue'
 import EditorDialog from './EditorDialog.vue'
 import Icon from './Icon.vue'
 import { api, ApiError, message } from './api'
+import { buildTemplateTopics, projectTemplates } from './projectTemplates'
+import type { ProjectTemplateId } from './projectTemplates'
 import { projectWrites } from './projectWrites'
 import { colors } from './projectColors'
 import { t } from './locale'
@@ -24,6 +26,17 @@ const conflict = ref(false)
 const deleting = ref(Boolean(props.startDeleting && props.project))
 let confirmedTaskCount = props.taskCount
 const missing = ref(false)
+const templateId = ref<ProjectTemplateId>('blank')
+
+function pickTemplate(id: ProjectTemplateId) {
+  templateId.value = id
+  const tpl = projectTemplates.find(item => item.id === id)
+  if (!tpl) return
+  draft.value.color = tpl.color
+  if (!draft.value.name.trim() && tpl.suggestedName) {
+    draft.value.name = t(tpl.suggestedName)
+  }
+}
 
 const focusEditor = () => void nextTick(() => (conflict.value ? keep.value : name.value)?.focus({ preventScroll: true }))
 
@@ -38,7 +51,22 @@ async function save() {
   pending.value = true
   error.value = ''
   try {
-    emit('saved', await projectWrites.save(draft.value), t(props.project ? '项目已更新' : '项目已创建'))
+    let saved = await projectWrites.save(draft.value)
+    const createdProject = !props.project ? saved.projects?.[0] : undefined
+    if (createdProject && templateId.value !== 'blank') {
+      const items = buildTemplateTopics(templateId.value, t)
+      if (items.length) {
+        const { submitClipboardPlan } = await import('./clipboardSubmission')
+        const submitted = await submitClipboardPlan({ projectId: createdProject.id, parentId: 0, items })
+        submitted.finish()
+        saved = {
+          ...submitted.change,
+          projects: saved.projects,
+          reload: true,
+        }
+      }
+    }
+    emit('saved', saved, t(props.project ? '项目已更新' : '项目已创建'))
   } catch (e) {
     const status = e instanceof ApiError ? e.status : 0
     if (draft.value.id && status === 404) {
@@ -122,6 +150,16 @@ async function reload(keepChanges: boolean) {
           </button>
         </div>
       </div>
+      <div v-if="!project && !missing" class="template-field" role="group" :aria-label="t('项目模板')">
+        <span>{{ t('项目模板') }}</span>
+        <div class="template-grid">
+          <button v-for="tpl in projectTemplates" :key="tpl.id" type="button" class="template-card"
+            :aria-pressed="templateId === tpl.id" @click="pickTemplate(tpl.id)">
+            <strong>{{ t(tpl.name) }}</strong>
+            <small>{{ t(tpl.description) }}</small>
+          </button>
+        </div>
+      </div>
     </fieldset>
     <template #left>
       <button v-if="project && !missing" type="button" class="text-button danger-text"
@@ -133,3 +171,41 @@ async function reload(keepChanges: boolean) {
     </template>
   </EditorDialog>
 </template>
+
+<style scoped>
+.template-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.template-field > span {
+  font-size: 12.5px;
+  color: var(--ui-muted);
+}
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.template-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.template-card:hover { background: var(--ui-hover); }
+.template-card[aria-pressed="true"] {
+  border-color: var(--ui-brand);
+  background: var(--ui-brand-wash);
+}
+.template-card strong { font-size: 12.5px; font-weight: 600; }
+.template-card small { font-size: 11px; line-height: 1.4; color: var(--ui-muted); }
+</style>

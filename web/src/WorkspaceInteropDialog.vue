@@ -1,0 +1,405 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import Icon from './Icon.vue'
+import { message } from './api'
+import { exportScenePngBlob, exportSceneSvgBlob, readExportPalette, triggerBlobDownload } from './canvasExport'
+import { detectInteropFormat, exportFormatURL, importInteropFile, importInteropText, interopFormats } from './interopApi'
+import type { InteropFormat, InteropImportResult, MermaidFormat } from './interopApi'
+import { t } from './locale'
+import type { Project, Task, TaskIndex } from './model'
+import { layoutOutline, scopedOutline } from './outline'
+import { announceWorkspaceImport } from './useWorkspaceBackup'
+
+const props = defineProps<{
+  projects: readonly Project[]
+  tasks: readonly Task[]
+  index: TaskIndex
+  initialProjectId?: number
+  initialTab?: 'export' | 'import'
+  cardFontSize: number
+  refresh: () => Promise<void>
+}>()
+
+const emit = defineEmits<{
+  close: []
+  imported: [result: InteropImportResult]
+}>()
+
+const tab = ref<'export' | 'import'>(props.initialTab ?? 'export')
+const activeProjects = computed(() => props.projects.filter(p => !p.archived))
+const selectedProjectId = ref<number>(
+  props.initialProjectId
+  ?? activeProjects.value[0]?.id
+  ?? props.projects[0]?.id
+  ?? 0,
+)
+watch(() => props.initialProjectId, id => {
+  if (id) selectedProjectId.value = id
+})
+
+const selectedProject = computed(() => props.projects.find(p => p.id === selectedProjectId.value))
+const mermaidStyle = ref<MermaidFormat>('mindmap')
+const exportingVisual = ref<'svg' | 'png' | ''>('')
+const exportStatus = ref('')
+const exportError = ref('')
+
+// Import state
+const importFormat = ref<InteropFormat>('markdown')
+const importTarget = ref<'new' | 'existing'>('new')
+const importProjectId = ref<number>(selectedProjectId.value)
+const importProjectName = ref('')
+const importText = ref('')
+const importFile = ref<File>()
+const fileInput = ref<HTMLInputElement>()
+const importing = ref(false)
+const importError = ref('')
+const importNotice = ref('')
+
+const canSubmitImport = computed(() => {
+  if (importing.value) return false
+  if (importTarget.value === 'existing' && !importProjectId.value) return false
+  if (importFormat.value === 'xmind') return Boolean(importFile.value)
+  return Boolean(importFile.value || importText.value.trim())
+})
+
+function onPickFile(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  importFile.value = file
+  importError.value = ''
+  importNotice.value = ''
+  if (file) {
+    const detected = detectInteropFormat(file.name)
+    if (detected) importFormat.value = detected
+  }
+}
+
+function buildExportScene() {
+  const pid = selectedProjectId.value
+  const projectList = pid ? props.projects.filter(p => p.id === pid) : [...props.projects]
+  const graph = scopedOutline(projectList, [...props.tasks], { projectId: pid || undefined })
+  return layoutOutline(graph, new Set(), {
+    layout: 'mind',
+    index: props.index,
+    cardFontSize: props.cardFontSize,
+  })
+}
+
+async function exportVisual(kind: 'svg' | 'png') {
+  if (exportingVisual.value) return
+  exportingVisual.value = kind
+  exportError.value = ''
+  exportStatus.value = ''
+  try {
+    const scene = buildExportScene()
+    const palette = readExportPalette(document.documentElement)
+    const baseName = (selectedProject.value?.name || 'weave-map').replace(/[\\/:*?"<>|]/g, '_')
+    if (kind === 'svg') {
+      const blob = exportSceneSvgBlob(scene, props.index, palette, {
+        title: selectedProject.value?.name,
+        fontSize: props.cardFontSize,
+      })
+      triggerBlobDownload(blob, `${baseName}.svg`)
+      exportStatus.value = t('已导出 SVG 矢量图')
+    } else {
+      const blob = await exportScenePngBlob(scene, props.index, palette, {
+        scale: 2,
+        fontSize: props.cardFontSize,
+      })
+      triggerBlobDownload(blob, `${baseName}.png`)
+      exportStatus.value = t('已导出高清 PNG 图片')
+    }
+  } catch (error) {
+    exportError.value = message(error)
+  } finally {
+    exportingVisual.value = ''
+  }
+}
+
+async function submitImport() {
+  if (!canSubmitImport.value) return
+  importing.value = true
+  importError.value = ''
+  importNotice.value = ''
+  try {
+    const options = importTarget.value === 'existing'
+      ? { projectId: importProjectId.value }
+      : (importProjectName.value.trim() ? { projectName: importProjectName.value.trim() } : undefined)
+    let result: InteropImportResult
+    if (importFile.value) {
+      result = await importInteropFile(importFormat.value, importFile.value, options)
+    } else if (importFormat.value !== 'xmind') {
+      result = await importInteropText(importFormat.value, importText.value, options)
+    } else {
+      return
+    }
+    announceWorkspaceImport(result.revision)
+    await props.refresh()
+    importNotice.value = t('已导入 {count} 项任务到「{project}」', { count: result.taskCount, project: result.project.name })
+    importFile.value = undefined
+    importText.value = ''
+    if (fileInput.value) fileInput.value.value = ''
+    emit('imported', result)
+  } catch (error) {
+    importError.value = message(error)
+  } finally {
+    importing.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="interop-scrim" role="presentation" @pointerdown.self="emit('close')">
+    <div class="interop-dialog" role="dialog" aria-modal="true" :aria-label="t('开放格式导入与导出')"
+      data-testid="interop-dialog" @keydown.esc.stop.prevent="emit('close')">
+      <header class="interop-header">
+        <h2>{{ t('导入与导出') }}</h2>
+        <div class="interop-tabs" role="tablist" :aria-label="t('操作类型')">
+          <button type="button" role="tab" :aria-selected="tab === 'export'" @click="tab = 'export'">{{ t('导出') }}</button>
+          <button type="button" role="tab" :aria-selected="tab === 'import'" @click="tab = 'import'">{{ t('导入') }}</button>
+        </div>
+        <button type="button" class="icon-button" :aria-label="t('关闭')" @click="emit('close')">
+          <Icon name="close" :size="16" />
+        </button>
+      </header>
+
+      <div v-if="tab === 'export'" class="interop-body" role="tabpanel" :aria-label="t('导出')">
+        <label class="interop-field">
+          <span>{{ t('目标项目') }}</span>
+          <select v-model.number="selectedProjectId" :aria-label="t('导出项目')">
+            <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+        </label>
+
+        <div class="interop-section">
+          <h3>{{ t('开放文档格式') }}</h3>
+          <div class="interop-grid">
+            <a v-if="selectedProjectId" :href="exportFormatURL('markdown', selectedProjectId)" class="interop-card" download>
+              <strong>Markdown</strong>
+              <small>.md</small>
+            </a>
+            <a v-if="selectedProjectId" :href="exportFormatURL('xmind', selectedProjectId)" class="interop-card" download>
+              <strong>XMind</strong>
+              <small>.xmind</small>
+            </a>
+            <a v-if="selectedProjectId" :href="exportFormatURL('opml', selectedProjectId)" class="interop-card" download>
+              <strong>OPML</strong>
+              <small>.opml</small>
+            </a>
+            <div v-if="selectedProjectId" class="interop-card interop-mermaid-card">
+              <div class="interop-mermaid-head">
+                <strong>Mermaid</strong>
+                <select v-model="mermaidStyle" :aria-label="t('Mermaid 图表类型')">
+                  <option value="mindmap">{{ t('导图') }} (mindmap)</option>
+                  <option value="flowchart">{{ t('流程图') }} (flowchart)</option>
+                </select>
+              </div>
+              <a :href="exportFormatURL('mermaid', selectedProjectId, mermaidStyle)" class="button quiet" download>
+                <Icon name="export" :size="14" />{{ t('下载 .mmd') }}
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="interop-section">
+          <h3>{{ t('画布图像（跟随当前主题）') }}</h3>
+          <div class="interop-visual-actions">
+            <button type="button" class="button quiet" :disabled="!!exportingVisual || !selectedProjectId"
+              @click="exportVisual('svg')">
+              <Icon name="export" :size="15" />{{ t(exportingVisual === 'svg' ? '正在导出 SVG…' : '导出 SVG 矢量图') }}
+            </button>
+            <button type="button" class="button quiet" :disabled="!!exportingVisual || !selectedProjectId"
+              @click="exportVisual('png')">
+              <Icon name="image" :size="15" />{{ t(exportingVisual === 'png' ? '正在导出 PNG…' : '导出高清 PNG 图片') }}
+            </button>
+          </div>
+        </div>
+
+        <p v-if="exportStatus" class="interop-status" role="status">{{ exportStatus }}</p>
+        <p v-if="exportError" class="interop-error" role="alert">{{ exportError }}</p>
+      </div>
+
+      <form v-else class="interop-body" role="tabpanel" :aria-label="t('导入')" @submit.prevent="submitImport">
+        <div class="interop-row-2">
+          <label class="interop-field">
+            <span>{{ t('源文件格式') }}</span>
+            <select v-model="importFormat" :aria-label="t('导入格式')" :disabled="importing">
+              <option v-for="fmt in interopFormats" :key="fmt.id" :value="fmt.id">{{ fmt.label }} ({{ fmt.ext }})</option>
+            </select>
+          </label>
+          <label class="interop-field">
+            <span>{{ t('导入位置') }}</span>
+            <select v-model="importTarget" :aria-label="t('导入位置')" :disabled="importing">
+              <option value="new">{{ t('创建为新项目') }}</option>
+              <option v-if="projects.length" value="existing">{{ t('导入到已有项目') }}</option>
+            </select>
+          </label>
+        </div>
+
+        <label v-if="importTarget === 'new'" class="interop-field">
+          <span>{{ t('新项目名称（可选）') }}</span>
+          <input v-model="importProjectName" type="text" maxlength="60" :disabled="importing"
+            :placeholder="t('留空则自动使用文档标题')">
+        </label>
+        <label v-else class="interop-field">
+          <span>{{ t('目标项目') }}</span>
+          <select v-model.number="importProjectId" :aria-label="t('导入目标项目')" :disabled="importing">
+            <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+        </label>
+
+        <div class="interop-file-row">
+          <button type="button" class="button quiet" :disabled="importing" @click="fileInput?.click()">
+            {{ t('选择文件…') }}
+          </button>
+          <span class="interop-file-name">{{ importFile ? importFile.name : t('支持 .md / .xmind / .opml / .mmd') }}</span>
+          <input ref="fileInput" type="file" hidden accept=".md,.markdown,.xmind,.opml,.xml,.mmd,.mermaid"
+            :aria-label="t('导入文件')" @change="onPickFile">
+        </div>
+
+        <label v-if="importFormat !== 'xmind'" class="interop-field">
+          <span>{{ t('或直接粘贴文本内容') }}</span>
+          <textarea v-model="importText" rows="5" :disabled="importing"
+            :aria-label="t('导入文本内容')" :placeholder="t('在此粘贴 Markdown / OPML / Mermaid 内容…')"></textarea>
+        </label>
+
+        <p v-if="importNotice" class="interop-status" role="status">{{ importNotice }}</p>
+        <p v-if="importError" class="interop-error" role="alert">{{ importError }}</p>
+
+        <footer class="interop-footer">
+          <button type="button" class="button ghost" :disabled="importing" @click="emit('close')">{{ t('关闭') }}</button>
+          <button type="submit" class="button primary" :disabled="!canSubmitImport">
+            {{ t(importing ? '正在导入…' : '开始导入') }}
+          </button>
+        </footer>
+      </form>
+    </div>
+  </div>
+</template>
+
+<style>
+.interop-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--ui-scrim);
+}
+.interop-dialog {
+  width: min(540px, 100%);
+  max-height: min(86vh, 620px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-panel);
+  background: var(--ui-paper);
+  box-shadow: var(--ui-shadow-dialog);
+  overflow: hidden;
+}
+.interop-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--ui-line-subtle);
+}
+.interop-header h2 { margin: 0; font-size: 15px; font-weight: 650; flex: 1; }
+.interop-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-control);
+  gap: 2px;
+}
+.interop-tabs button {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.interop-tabs button[aria-selected="true"] {
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+.interop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  overflow-y: auto;
+}
+.interop-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.interop-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--ui-muted);
+}
+.interop-field select,
+.interop-field input,
+.interop-field textarea {
+  padding: 7px 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-family: inherit;
+}
+.interop-field textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; resize: vertical; }
+.interop-section { display: flex; flex-direction: column; gap: 8px; }
+.interop-section h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--ui-muted); }
+.interop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.interop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink);
+  text-decoration: none;
+  font-size: 13px;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.interop-card:hover { background: var(--ui-hover); border-color: var(--ui-brand); }
+.interop-card small { color: var(--ui-muted); font-size: 11px; }
+.interop-mermaid-card {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.interop-mermaid-head { display: flex; align-items: center; gap: 8px; }
+.interop-mermaid-head select {
+  padding: 4px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font-size: 12px;
+}
+.interop-visual-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.interop-file-row { display: flex; align-items: center; gap: 10px; }
+.interop-file-name { font-size: 12px; color: var(--ui-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.interop-status { margin: 0; font-size: 12.5px; color: var(--ui-done); }
+.interop-error { margin: 0; font-size: 12.5px; color: var(--ui-danger); }
+.interop-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+</style>

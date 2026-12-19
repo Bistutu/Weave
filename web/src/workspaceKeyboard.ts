@@ -19,6 +19,7 @@ export interface WorkspaceKeyHost {
   hasSnapshot: () => boolean
   settingsOpen: () => boolean
   paletteOpen?: () => boolean
+  interopOpen?: () => boolean
   navOpen: () => boolean
   optionsOpen: () => boolean
   projectMenuOpen: () => boolean
@@ -35,6 +36,7 @@ export interface WorkspaceKeyHost {
   openHelp: () => void
   closeSettings: () => void
   closePalette?: () => void
+  closeInterop?: () => void
   closeProjectMenu: () => void
   closeNavigation: () => void
   closeOptions: (focus?: boolean) => void
@@ -90,9 +92,10 @@ export function handleWorkspaceKey(event: KeyboardEvent, host: WorkspaceKeyHost)
     return
   }
   if (host.modalOpen() || host.openDialog()) {
-    if (event.key === 'Escape' && (host.paletteOpen?.() || host.settingsOpen() || host.mind()?.helpOpen) && !host.openDialog()) {
+    if (event.key === 'Escape' && (host.paletteOpen?.() || host.interopOpen?.() || host.settingsOpen() || host.mind()?.helpOpen) && !host.openDialog()) {
       event.preventDefault()
       if (host.paletteOpen?.()) host.closePalette?.()
+      else if (host.interopOpen?.()) host.closeInterop?.()
       else host.settingsOpen() ? host.closeSettings() : host.mind()?.closeHelp()
     }
     return

@@ -23,6 +23,23 @@ export async function runCopyBranch(graph: Outline, roots: readonly Task[], form
   }
 }
 
+export async function runCloneBranch(
+  graph: Outline,
+  roots: readonly Task[],
+  pastePlan: (text: string, projectId: number, parentId?: number) => Promise<void>,
+  onNotice: (text: string) => void,
+  onError: (text: string) => void,
+) {
+  try {
+    const { buildBranchClonePlan } = await import('./branchClone.ts')
+    const cloned = buildBranchClonePlan(graph, roots, t)
+    await pastePlan(cloned.planJson, cloned.projectId, cloned.parentId)
+    onNotice(t('已克隆 {count} 项任务', { count: cloned.count }))
+  } catch (e) {
+    onError(message(e))
+  }
+}
+
 export function runBeginResize(
   event: PointerEvent,
   el: HTMLElement,

@@ -32,6 +32,9 @@ export interface CommandPaletteContext {
   toggleMindAlign: () => void
   openSettings: () => void
   createSnapshot: () => void
+  openInterop?: (tab?: 'export' | 'import') => void
+  cloneBranch?: () => void
+  hasSelectedTask?: boolean
 }
 
 export const recentCommandsKey = 'weave.commandPalette.recent'
@@ -97,7 +100,8 @@ export const groupLabels: Record<CommandGroup, string> = {
 export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandItem[] {
   const { t } = ctx
   const items: CommandItem[] = [
-    { id: 'view:mind', group: 'views', label: t('任务导图'), icon: 'mind', keywords: 'mind map outline 导图', run: () => ctx.switchView('mind') },
+    { id: 'view:mind', group: 'views', label: t('任务导图'), icon: 'mind', keywords: 'mind map 导图', run: () => ctx.switchView('mind') },
+    { id: 'view:outline', group: 'views', label: t('大纲'), icon: 'outline', keywords: 'outline tree list 大纲 树形', run: () => ctx.switchView('outline') },
     { id: 'view:map', group: 'views', label: t('依赖图'), shortcut: 'G', icon: 'map', keywords: 'dependency dagre graph 依赖', run: () => ctx.switchView('map') },
     { id: 'view:leaves', group: 'views', label: t('末端任务'), shortcut: 'L', icon: 'branch', keywords: 'leaves terminal 末端', run: () => ctx.switchView('leaves') },
     { id: 'view:board', group: 'views', label: t('看板'), icon: 'board', keywords: 'kanban board 看板', run: () => ctx.switchView('board') },
@@ -127,6 +131,38 @@ export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandIte
     { id: 'action:settings', group: 'actions', label: t('打开设置'), shortcut: '⌘,', icon: 'settings', keywords: 'settings preferences 设置', run: ctx.openSettings },
     { id: 'action:snapshot', group: 'actions', label: t('创建本地安全快照'), icon: 'export', keywords: 'backup snapshot local 备份 快照', run: ctx.createSnapshot },
   ]
+  if (ctx.hasSelectedTask && ctx.cloneBranch) {
+    items.push({
+      id: 'action:clone-branch',
+      group: 'actions',
+      label: t('克隆所选分支'),
+      shortcut: '⌘D',
+      icon: 'copy',
+      keywords: 'clone duplicate branch copy 克隆 复制 分支',
+      run: ctx.cloneBranch,
+    })
+  }
+  if (ctx.openInterop) {
+    const openInterop = ctx.openInterop
+    items.push(
+      {
+        id: 'action:interop-export',
+        group: 'actions',
+        label: t('导出 Markdown / XMind / SVG / PNG…'),
+        icon: 'export',
+        keywords: 'export markdown xmind opml mermaid svg png 导出 矢量',
+        run: () => openInterop('export'),
+      },
+      {
+        id: 'action:interop-import',
+        group: 'actions',
+        label: t('导入 Markdown / XMind / OPML / Mermaid…'),
+        icon: 'plus',
+        keywords: 'import markdown xmind opml mermaid 导入',
+        run: () => openInterop('import'),
+      },
+    )
+  }
 
   const activeProjects = ctx.projects.filter(p => !p.archived)
   const archivedProjects = ctx.projects.filter(p => p.archived)

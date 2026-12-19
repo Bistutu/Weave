@@ -262,6 +262,7 @@ test('discovers MCP tools and follows a weekend plan on the open canvas', async 
     const queryTools = await reader.initialize()
     expect(queryTools.tools.map(tool => tool.name).sort()).toEqual([
       'parallel_get_task', 'parallel_list_projects', 'parallel_list_tasks',
+      'weave_get_task', 'weave_list_projects', 'weave_ready_leaves', 'weave_search_tasks',
     ])
     const shared = await reader.call<{ projects: { id: number }[] }>('parallel_list_projects', {})
     expect(shared.projects.map(project => project.id)).toEqual([projectId])
