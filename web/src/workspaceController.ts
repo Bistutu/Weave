@@ -42,6 +42,7 @@ export interface WorkspaceAppRefs {
   detailsOpen: Ref<boolean>
   settingsOpen: Ref<boolean>
   paletteOpen: Ref<boolean>
+  interopDialog: ShallowRef<{ projectId?: number; tab?: 'export' | 'import' } | undefined>
   editor: ShallowRef<EditorState | undefined>
   projectMenu: ShallowRef<{ project: Project; e: MouseEvent | KeyboardEvent } | undefined>
   toast: ShallowRef<{ text: string; step?: HistoryStep } | null | undefined>
@@ -68,9 +69,11 @@ export interface WorkspaceAppRefs {
     zoomTo: (value: number) => Promise<unknown>
     zoomBy: (step: number) => Promise<unknown>
     finishedTopic: (id: number) => void
+    cloneBranch?: () => void
   } | undefined>
   mind: ComputedRef<WorkspaceAppRefs['canvas']['value']>
   board: Ref<{ focusTask: (id: number) => Promise<boolean> | boolean } | undefined>
+  outline: Ref<{ focusTask: (id: number) => boolean } | undefined>
   inspector: Ref<{ taskId: number; resetTrail: () => void; focusClose: () => void; destinationInDiagram: (branch?: number | null) => Partial<ViewState> | undefined } | undefined>
   writeState: WorkspaceWriteState
   isDisposed: () => boolean
@@ -146,8 +149,15 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   }
   const closeSettings = () => { app.settingsOpen.value = false; restoreDialogFocus() }
   const closePalette = () => { app.paletteOpen.value = false; restoreDialogFocus() }
-  const openPalette = () => {
+  const closeInterop = () => { app.interopDialog.value = undefined; restoreDialogFocus() }
+  const openInterop = (projectId?: number, tab: 'export' | 'import' = 'export') => {
     if (app.settingsOpen.value || app.editor.value || openingEditor.value) return
+    rememberDialogFocus()
+    closePopups()
+    app.interopDialog.value = { projectId, tab }
+  }
+  const openPalette = () => {
+    if (app.settingsOpen.value || app.interopDialog.value || app.editor.value || openingEditor.value) return
     rememberDialogFocus()
     closePopups()
     app.paletteOpen.value = true
@@ -232,6 +242,34 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
       notice(message(e))
     }
   }
+  async function handleTaskReviewed(res: import('./taskRuns.ts').ReviewDecisionResponse) {
+    const unblocked = res.unblockedTaskIds?.length ?? 0
+    const feedback = res.action === 'approve'
+      ? (unblocked > 0 ? `已通过验收，并解锁 ${unblocked} 项后续任务` : '已通过验收')
+      : '已打回修改'
+    await accept(res, undefined, feedback)
+    if (res.action === 'approve' && res.tasks?.[0]) app.mind.value?.finishedTopic(res.tasks[0].id)
+  }
+  function handleInteropImported(res: import('./interopApi.ts').InteropImportResult) {
+    closeInterop()
+    void navigateScope('all', res.project.id)
+    notice(`已导入 ${res.taskCount} 项任务`)
+  }
+  async function cloneSelectedBranch() {
+    if (app.mind.value?.cloneBranch) {
+      app.mind.value.cloneBranch()
+      return
+    }
+    const current = app.selected.value
+    if (!current || app.changing.value) return
+    try {
+      const { buildBranchClonePlan } = await import('./branchClone.ts')
+      const cloned = buildBranchClonePlan(app.graph.value, [current])
+      await pastePlan(cloned.planJson, cloned.projectId, cloned.parentId)
+    } catch (e) {
+      notice(message(e))
+    }
+  }
   async function createLocalSnapshot() {
     try {
       const { dailyApi } = await import('./dailyViews.ts')
@@ -308,7 +346,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     state: app.state, graph: app.graph, scope: app.scope, visible: app.visible, detailsOpen: app.detailsOpen,
     searchOpen: app.searchOpen, navOpen: app.navOpen, resumed: app.resumed, sidebarDocked: app.sidebarDocked,
     canDockSidebar: app.canDockSidebar, error: app.error, changing: app.changing, index: app.index,
-    projectIndex: app.projectIndex, search: app.search, board: app.board, mind: app.mind, inspector: app.inspector,
+    projectIndex: app.projectIndex, search: app.search, board: app.board, outline: app.outline, mind: app.mind, inspector: app.inspector,
     selected: app.selected, settingsOpen: app.settingsOpen, editor: app.editor, openingEditor,
     rememberDialogFocus, loadTaskEditor, loadTaskWrites, writeState: app.writeState,
     isDisposed: app.isDisposed, leaveCanvas, captureViewFocus, canRestoreFocus,
@@ -321,18 +359,19 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   }
 
   const keyHost = {
-    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || app.paletteOpen.value || app.mind.value?.helpOpen),
+    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || app.paletteOpen.value || app.interopDialog.value || app.mind.value?.helpOpen),
     getUndoAction: (command: HistoryCommand) => app.writeState.undoHistory?.get(command),
     inspectorTaskId: () => app.inspector.value?.taskId, mind: () => app.mind.value,
     hasSnapshot: () => Boolean(app.snapshot.value), settingsOpen: () => app.settingsOpen.value,
     paletteOpen: () => app.paletteOpen.value,
+    interopOpen: () => Boolean(app.interopDialog.value),
     navOpen: () => app.navOpen.value, optionsOpen: () => app.optionsOpen.value,
     projectMenuOpen: () => Boolean(app.projectMenu.value), searchActive: () => searchHasFocus() || app.searchOpen.value,
     showInspector: () => Boolean(app.showInspector.value), inLeaves: () => app.state.view === 'leaves',
     hasBranch: () => Boolean(app.state.branch), hasSelected: () => Boolean(app.selected.value),
     replayTaskChange, openSettings: () => { void run('runOpenSettings') }, openPalette, addTask: () => addTask(),
     showSearch: () => { void run('runShowSearch') }, openHelp: () => { void run('runOpenHelp') },
-    closeSettings, closePalette, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
+    closeSettings, closePalette, closeInterop, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
     closeSearch, closeInspector, toggleTerminalView, returnToMap: () => { void returnToMap() },
     clearSelection: () => selectTask(null),
   }
@@ -340,10 +379,10 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   return {
     app, run,
     parseView,
-    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closePalette, openPalette, closeEditor,
+    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closePalette, openPalette, closeInterop, openInterop, closeEditor,
     closeInspector, dismissOptions, restore, imageDrop, pasteOverview, searchConfirm, focusMindInspector,
     navigateScope, switchView, toggleTerminalView, toggleDependencyGraph, pickMindTask, inspectMindTask, toggleMindDetails,
-    selectTask, editProject, archiveProject, createLocalSnapshot, cycleTheme, toggleMindAlign, jumpToTask, addTask, editTask, returnToMap, acceptImages, saveNewTasks, saveTaskDetails,
+    selectTask, editProject, archiveProject, handleTaskReviewed, handleInteropImported, cloneSelectedBranch, createLocalSnapshot, cycleTheme, toggleMindAlign, jumpToTask, addTask, editTask, returnToMap, acceptImages, saveNewTasks, saveTaskDetails,
     writeTask, writeTopicGroups, changeStatus, changeMarks, pastePlan, replayTaskChange,
     openSettings: () => run('runOpenSettings'),
     toggleOptions: () => run('runToggleOptions', app.optionsOpen, () => focusEl(app.optionsButton.value)),

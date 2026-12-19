@@ -80,7 +80,7 @@ export function createCanvasGestures(host: GestureCamera) {
 
   function begin(event: PointerEvent) {
     const el = host.viewport.value
-    if (event.pointerType !== 'mouse' || event.button !== 0 ||
+    if (event.pointerType !== 'mouse' || event.button !== 0 || event.shiftKey ||
         (event.target as HTMLElement).closest('button,form,[data-mind-key],.mind-resize') || !el) return
     const { scrollLeft: left, scrollTop: top } = el
     dragged = false

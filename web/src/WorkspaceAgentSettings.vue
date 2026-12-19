@@ -1,34 +1,90 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue'
 import Icon from './Icon.vue'
-import { formatAgentConfig, formatAgentPrompt } from './agentConnection'
-import type { AgentAccess, AgentConfigFormat, AgentSetup } from './agentConnection'
+import { agentClientTabs, formatAgentConfig, formatAgentPrompt, selectedAgentProjects } from './agentConnection'
+import type { AgentAccess, AgentClientConfigResponse, AgentClientName, AgentConfigFormat, AgentSetup } from './agentConnection'
 import { message, send } from './api'
 import { shortcutLabel } from './shortcuts'
 
 const props = defineProps<{ t: (text: string, vars?: Record<string, string | number>) => string }>()
-type CopyKind = 'prompt' | 'config'
+type CopyKind = 'prompt' | 'config' | 'client'
 
 const connection = shallowRef<AgentSetup>()
 const format = ref<AgentConfigFormat>('codex')
 const projectId = ref<number | ''>('')
+const extraProjectIds = ref<number[]>([])
 const allowWrite = ref(false)
+const allowImages = ref(false)
+const remember = ref(false)
 const retry = ref(0)
 const failure = ref('')
 const saving = ref(false)
 const accessError = ref('')
 const notice = ref('')
 const copying = ref(false)
-const detail = ref<CopyKind>()
+const detail = ref<'prompt' | 'config'>()
 const detailId = useId()
 const detailToggle = ref<HTMLButtonElement>()
 const detailField = ref<HTMLTextAreaElement>()
+const activeClient = ref<AgentClientName>('claude')
+const clientConfig = shallowRef<AgentClientConfigResponse>()
+const clientLoading = ref(false)
+const clientError = ref('')
+const clientNotice = ref('')
 const config = computed(() => connection.value ? formatAgentConfig(connection.value, format.value) : '')
 const prompt = computed(() => connection.value ? formatAgentPrompt(connection.value, props.t) : '')
+
+const validProjectIds = computed(() => new Set((connection.value?.projects ?? []).map(p => p.id)))
+const authorizedProjectIds = computed(() => selectedAgentProjects(projectId.value, extraProjectIds.value, validProjectIds.value))
+const authorizedProjectNames = computed(() => {
+  const byId = new Map((connection.value?.projects ?? []).map(p => [p.id, p.name]))
+  return authorizedProjectIds.value.map(id => byId.get(id)).filter((name): name is string => Boolean(name))
+})
 
 function selectProject(event: Event) {
   const id = Number((event.target as HTMLSelectElement).value)
   projectId.value = connection.value?.projects.find(project => project.id === id)?.id ?? ''
+  if (typeof projectId.value === 'number') {
+    extraProjectIds.value = extraProjectIds.value.filter(pid => pid !== projectId.value)
+  }
+}
+
+function toggleExtraProject(id: number, checked: boolean) {
+  if (checked) {
+    if (projectId.value === '') {
+      projectId.value = id
+      return
+    }
+    if (!extraProjectIds.value.includes(id)) extraProjectIds.value = [...extraProjectIds.value, id]
+  } else {
+    extraProjectIds.value = extraProjectIds.value.filter(pid => pid !== id)
+  }
+}
+
+function applyAccessState(prev: AgentSetup, access: AgentAccess) {
+  connection.value = {
+    ...prev,
+    enabled: access.enabled,
+    projectId: access.projectId,
+    projectIds: access.projectIds,
+    allowWrite: access.allowWrite,
+    allowImages: access.allowImages,
+    remember: access.remember,
+    token: access.token,
+  }
+  if (access.enabled) {
+    const ids = access.projectIds?.length ? access.projectIds : (access.projectId ? [access.projectId] : [])
+    projectId.value = ids[0] ?? ''
+    extraProjectIds.value = ids.slice(1)
+    allowWrite.value = Boolean(access.allowWrite)
+    allowImages.value = Boolean(access.allowImages)
+    remember.value = Boolean(access.remember)
+  } else {
+    allowWrite.value = false
+    allowImages.value = false
+    remember.value = false
+    clientConfig.value = undefined
+  }
 }
 
 watch(retry, async (_, __, onCleanup) => {
@@ -45,10 +101,15 @@ watch(retry, async (_, __, onCleanup) => {
     if (!active) return
     connection.value = data
     if (data.enabled) {
-      projectId.value = data.projectId ?? ''
+      const ids = data.projectIds?.length ? data.projectIds : (data.projectId ? [data.projectId] : [])
+      projectId.value = ids[0] ?? ''
+      extraProjectIds.value = ids.slice(1)
       allowWrite.value = Boolean(data.allowWrite)
+      allowImages.value = Boolean(data.allowImages)
+      remember.value = Boolean(data.remember)
     } else if (!data.projects.some(project => project.id === projectId.value)) {
       projectId.value = ''
+      extraProjectIds.value = []
     }
   } catch (error) {
     if (active) failure.value = message(error)
@@ -62,6 +123,27 @@ watch([config, () => connection.value?.enabled], ([, enabled]) => {
   if (!enabled || detail.value === 'prompt') detail.value = undefined
 })
 
+watch([() => connection.value?.enabled, () => connection.value?.token, activeClient], async ([enabled, , client], _, onCleanup) => {
+  clientNotice.value = ''
+  clientError.value = ''
+  if (!enabled) {
+    clientConfig.value = undefined
+    return
+  }
+  let active = true
+  const controller = new AbortController()
+  onCleanup(() => { active = false; controller.abort() })
+  clientLoading.value = true
+  try {
+    const data = await send<AgentClientConfigResponse>(`agent/v1/client-config?client=${client}`, 'GET', undefined, controller.signal)
+    if (active) clientConfig.value = data
+  } catch (error) {
+    if (active) clientError.value = message(error)
+  } finally {
+    if (active) clientLoading.value = false
+  }
+}, { immediate: true })
+
 async function setAccess(event: Event) {
   const toggle = event.target as HTMLInputElement
   const enabled = toggle.checked
@@ -71,15 +153,56 @@ async function setAccess(event: Event) {
   saving.value = true
   accessError.value = ''
   try {
-    const input = enabled ? { enabled, projectId: projectId.value, allowWrite: allowWrite.value } : { enabled }
+    const ids = authorizedProjectIds.value
+    const input = enabled
+      ? {
+          enabled,
+          projectId: ids[0],
+          projectIds: ids,
+          allowWrite: allowWrite.value,
+          allowImages: allowImages.value,
+          remember: remember.value,
+        }
+      : { enabled }
     const access = await send<AgentAccess>('agent/v1/access', 'PUT', input)
-    connection.value = {
-      ...previous, enabled: access.enabled, projectId: access.projectId, allowWrite: access.allowWrite, token: access.token,
-    }
-    if (!access.enabled) allowWrite.value = false
+    applyAccessState(previous, access)
   } catch (error) {
     accessError.value = message(error)
     retry.value++
+  } finally {
+    saving.value = false
+  }
+}
+
+async function rotateToken() {
+  const previous = connection.value
+  if (!previous?.enabled || saving.value) return
+  saving.value = true
+  accessError.value = ''
+  notice.value = ''
+  try {
+    const access = await send<AgentAccess>('agent/v1/access/rotate', 'POST')
+    applyAccessState(previous, access)
+    await nextTick()
+    notice.value = props.t('已轮换访问令牌')
+  } catch (error) {
+    accessError.value = message(error)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function revokeAccess() {
+  const previous = connection.value
+  if (!previous?.enabled || saving.value) return
+  saving.value = true
+  accessError.value = ''
+  notice.value = ''
+  try {
+    const access = await send<AgentAccess>('agent/v1/access/revoke', 'POST')
+    applyAccessState(previous, access)
+  } catch (error) {
+    accessError.value = message(error)
   } finally {
     saving.value = false
   }
@@ -102,23 +225,32 @@ async function copy(kind: CopyKind) {
   const source = connection.value
   if (!source?.enabled || saving.value || copying.value) return
   copying.value = true
-  notice.value = ''
-  const label = props.t(kind === 'prompt' ? '接入提示词' : '配置')
-  const text = kind === 'prompt' ? prompt.value : config.value
+  if (kind === 'client') clientNotice.value = ''
+  else notice.value = ''
+  const label = props.t(kind === 'prompt' ? '接入提示词' : kind === 'client' ? '客户端配置' : '配置')
+  const text = kind === 'prompt' ? prompt.value : kind === 'client' ? (clientConfig.value?.snippet ?? '') : config.value
   try {
     await navigator.clipboard.writeText(text)
     if (connection.value !== source) return
-    if (detail.value === 'prompt') detail.value = undefined
-    notice.value = props.t('已复制{label}', { label })
+    if (kind === 'client') {
+      clientNotice.value = props.t('已复制{label}', { label })
+    } else {
+      if (detail.value === 'prompt') detail.value = undefined
+      notice.value = props.t('已复制{label}', { label })
+    }
   } catch {
     if (connection.value !== source) return
-    detail.value = kind
-    await nextTick()
-    const field = detailField.value
-    if (connection.value !== source || !field) return
-    field.focus()
-    field.select()
-    notice.value = props.t('已选中{label}，按 {shortcut} 复制', { label, shortcut: shortcutLabel('CmdOrCtrl', 'C') })
+    if (kind === 'client') {
+      clientNotice.value = props.t('请手动选中下方配置并复制')
+    } else {
+      detail.value = kind
+      await nextTick()
+      const field = detailField.value
+      if (connection.value !== source || !field) return
+      field.focus()
+      field.select()
+      notice.value = props.t('已选中{label}，按 {shortcut} 复制', { label, shortcut: shortcutLabel('CmdOrCtrl', 'C') })
+    }
   } finally {
     copying.value = false
   }
@@ -135,16 +267,44 @@ async function copy(kind: CopyKind) {
         <option v-for="project in connection.projects" :key="project.id" :value="project.id">{{ project.name }}</option>
       </select>
     </label>
+    <div v-if="connection.projects.length > 1 && !connection.enabled" class="agent-allowlist" role="group" :aria-label="t('多项目白名单')">
+      <span class="agent-allowlist-label">{{ t('附加授权项目') }}</span>
+      <div class="agent-allowlist-chips">
+        <label v-for="project in connection.projects" :key="project.id" class="agent-project-check"
+          :class="{ checked: authorizedProjectIds.includes(project.id), disabled: connection.enabled || saving || project.id === projectId }">
+          <input type="checkbox" :checked="authorizedProjectIds.includes(project.id)"
+            :disabled="connection.enabled || saving || project.id === projectId"
+            @change="toggleExtraProject(project.id, ($event.target as HTMLInputElement).checked)">
+          <span>{{ project.name }}</span>
+        </label>
+      </div>
+    </div>
     <label class="settings-field">
       <span>{{ t('允许创建和修改') }}</span>
       <input :checked="allowWrite" type="checkbox" role="switch"
-        :disabled="connection.enabled || saving || projectId === ''" @change="allowWrite = ($event.target as HTMLInputElement).checked">
+        :disabled="connection.enabled || saving || authorizedProjectIds.length === 0"
+        @change="allowWrite = ($event.target as HTMLInputElement).checked">
     </label>
+    <template v-if="!connection.enabled">
+      <label class="settings-field">
+        <span>{{ t('允许读取与附加图片') }}</span>
+        <input :checked="allowImages" type="checkbox" role="switch"
+          :disabled="saving || authorizedProjectIds.length === 0"
+          @change="allowImages = ($event.target as HTMLInputElement).checked">
+      </label>
+      <label class="settings-field">
+        <span>{{ t('记住本机 MCP 授权') }}</span>
+        <input :checked="remember" type="checkbox" role="switch"
+          :disabled="saving || authorizedProjectIds.length === 0"
+          @change="remember = ($event.target as HTMLInputElement).checked">
+      </label>
+    </template>
     <label class="settings-field">
       <span>{{ t('启用 MCP') }}</span>
       <input type="checkbox" role="switch" :checked="connection.enabled"
-        :disabled="saving || (!connection.enabled && projectId === '')" @change="setAccess">
+        :disabled="saving || (!connection.enabled && authorizedProjectIds.length === 0)" @change="setAccess">
     </label>
+    <p v-if="!connection.enabled" class="settings-note agent-security-note">{{ t('令牌仅保存在本机 0600 独立凭证文件中，绝不写入 workspace.db 或备份文件。') }}</p>
     <p v-if="!connection.projects.length" class="settings-note">{{ t('先在工作区创建一个项目。') }}</p>
     <p v-if="accessError" class="settings-data-error" role="alert">{{ accessError }}</p>
   </template>
@@ -156,7 +316,6 @@ async function copy(kind: CopyKind) {
         <option value="json">MCP · JSON</option>
       </select>
     </label>
-    <p class="settings-note">{{ t('关闭 MCP 后可修改项目与权限，退出后凭证将失效。') }}</p>
     <div class="agent-config-actions">
       <button type="button" class="button primary" :aria-disabled="copying || undefined"
         @click="copy('prompt')">{{ t('复制接入提示词') }}</button>
@@ -181,6 +340,34 @@ async function copy(kind: CopyKind) {
           :value="detail === 'prompt' ? prompt : config" readonly spellcheck="false"></textarea>
       </div>
     </Transition>
+    <div v-if="authorizedProjectNames.length > 1" class="agent-active-scope">
+      <span>{{ t('当前已授权 {count} 个项目：', { count: authorizedProjectNames.length }) }}{{ authorizedProjectNames.join(' · ') }}</span>
+    </div>
+    <p class="settings-note agent-security-note">
+      {{ t(connection.remember ? '关闭 MCP 或点击撤销后将立即删除本机持久化凭证。' : '关闭 MCP 后可修改项目与权限，退出后凭证将失效。') }}
+      {{ t('令牌仅保存在本机 0600 独立凭证文件中，绝不写入 workspace.db 或备份文件。') }}
+    </p>
+    <div class="agent-token-controls">
+      <button type="button" class="settings-data-button" :disabled="saving" @click="rotateToken">{{ t('轮换令牌') }}</button>
+      <button type="button" class="settings-data-button agent-revoke-btn" :disabled="saving" @click="revokeAccess">{{ t('撤销授权') }}</button>
+    </div>
+    <div class="agent-client-box" data-testid="agent-client-configs">
+      <div class="agent-client-header">
+        <div class="agent-client-tabs" role="tablist" :aria-label="t('客户端配置')">
+          <button v-for="tab in agentClientTabs" :key="tab.id" type="button" role="tab"
+            :aria-selected="activeClient === tab.id" @click="activeClient = tab.id">{{ tab.label }}</button>
+        </div>
+        <button type="button" class="settings-data-button" :disabled="clientLoading || !clientConfig?.snippet || copying"
+          @click="copy('client')">{{ t('复制客户端配置') }}</button>
+      </div>
+      <div v-if="clientConfig" class="agent-client-meta">
+        <code>{{ clientConfig.filename }}</code>
+        <span v-if="clientNotice" class="agent-config-status" role="status">{{ clientNotice }}</span>
+      </div>
+      <pre v-if="clientConfig?.snippet" class="agent-client-snippet" data-testid="agent-client-snippet"><code>{{ clientConfig.snippet }}</code></pre>
+      <p v-else-if="clientLoading" class="settings-note">{{ t('正在生成客户端配置…') }}</p>
+      <p v-else-if="clientError" class="settings-data-error" role="alert">{{ clientError }}</p>
+    </div>
   </template>
   <div v-else-if="failure" class="settings-note">
     <p class="settings-data-error" role="alert">{{ failure }}</p>
@@ -191,6 +378,28 @@ async function copy(kind: CopyKind) {
 
 <style scoped>
 .agent-intro { margin: 0 0 12px; font-size: 13px; line-height: 1.6; color: var(--ui-muted); }
+.agent-allowlist { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
+.agent-allowlist-label { font-size: 12px; color: var(--ui-muted); }
+.agent-allowlist-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-project-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.agent-project-check.checked { border-color: var(--ui-brand); background: var(--ui-brand-wash); color: var(--ui-brand); }
+.agent-project-check.disabled { opacity: .65; cursor: default; }
+.agent-project-check input { margin: 0; accent-color: var(--ui-brand); }
+.agent-security-note { margin: 2px 0 8px; font-size: 11.5px; }
+.agent-active-scope { margin: 8px 0 6px; font-size: 12px; color: var(--ui-muted); }
+.agent-token-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
+.agent-revoke-btn { color: var(--ui-danger); }
 .agent-config-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-block-end: 8px; }
 .agent-config-help { margin: 0; }
 .agent-config {
@@ -222,4 +431,59 @@ async function copy(kind: CopyKind) {
 .agent-details-enter-from, .agent-details-leave-to { opacity: 0; transform: translateY(5px); }
 .agent-config-actions button[aria-disabled="true"], .agent-details button[aria-disabled="true"] { opacity: .55; cursor: default; }
 .agent-retry { margin-block-start: 10px; }
+.agent-client-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-line-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agent-client-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.agent-client-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-control);
+  gap: 2px;
+}
+.agent-client-tabs button {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.agent-client-tabs button[aria-selected="true"] {
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+.agent-client-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+.agent-client-snippet {
+  margin: 0;
+  padding: 9px 10px;
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-control);
+  color: var(--ui-ink);
+  font: 11px/1.5 ui-monospace, monospace;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 </style>

@@ -6,7 +6,7 @@ import { workspaceViews } from './workspaceViews'
 import type { MainWorkspaceView } from './workspaceViews'
 import { launchWorkspace, recallWorkspace, rememberWorkspace } from './workspaceSession'
 import { useWorkspacePreferences } from './useWorkspacePreferences'
-import { useWorkspaceSync, workspaceChannel } from './useWorkspaceSync'
+import { connectWorkspaceEvents, useWorkspaceSync, workspaceChannel } from './useWorkspaceSync'
 import { useMotionPreference, useMediaQuery } from './useMotionPreference'
 import { useThemePreference } from './useThemePreference'
 import { t } from './locale'
@@ -29,8 +29,10 @@ const WorkspaceNotice = defineAsyncComponent(() => import('./WorkspaceNotice.vue
 const TaskBoard = defineAsyncComponent(() => import('./TaskBoard.vue'))
 const TaskInspector = defineAsyncComponent(() => import('./TaskInspector.vue'))
 const DailyFocusView = defineAsyncComponent(() => import('./DailyFocusView.vue'))
+const OutlineView = defineAsyncComponent(() => import('./OutlineView.vue'))
 const viewEntries = [
   { view: 'mind' as const, icon: 'mind' as const, key: '' },
+  { view: 'outline' as const, icon: 'outline' as const, key: '' },
   { view: 'map' as const, icon: 'map' as const, key: 'G' },
   { view: 'leaves' as const, icon: 'branch' as const, key: 'L' },
   { view: 'board' as const, icon: 'board' as const, key: '' },
@@ -96,6 +98,7 @@ const search = ref<HTMLInputElement>()
 const searchHasFocus = () => document.activeElement === search.value
 const canvas = ref<InstanceType<typeof MindMap>>()
 const board = ref<InstanceType<typeof TaskBoard>>()
+const outline = ref<InstanceType<typeof OutlineView>>()
 let boardFocus: ((view: NonNullable<typeof board.value>) => void) | undefined
 watch(board, view => { if (view) { boardFocus?.(view); boardFocus = undefined } })
 const inspector = ref<InstanceType<typeof TaskInspector>>()
@@ -103,6 +106,7 @@ const detailsOpen = ref(false)
 const imagesRevision = ref(0)
 const settingsOpen = ref(false)
 const paletteOpen = ref(false)
+const interopDialog = shallowRef<{ projectId?: number; tab?: 'export' | 'import' }>()
 const archivedExpanded = ref(false)
 const editor = shallowRef<EditorState>()
 const projectMenu = shallowRef<{ project: Project; e: MouseEvent | KeyboardEvent }>()
@@ -110,7 +114,7 @@ const ctrl = shallowRef<WorkspaceController>()
 let loadingCtrl: Promise<WorkspaceController | undefined> | undefined
 let disposed = false
 let channel: BroadcastChannel | undefined
-let agentEvents: EventSource | undefined
+let agentEvents: { close(): void } | undefined
 
 const projects = computed(() => snapshot.value?.projects ?? [])
 const activeProjects = computed(() => projects.value.filter(p => !p.archived))
@@ -224,8 +228,8 @@ const focusMindBranch = (branch: number | null) => navigate({ branch })
 const appRefs = {
   state, preferences, motion, systemReduced, snapshot, projects, allTasks, projectIndex, project, index, counts,
   graph, scope, visible, selected, filtering, resumed, error, changing, navOpen, canDockSidebar, sidebarDocked,
-  sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, paletteOpen, editor, projectMenu, toast, showInspector,
-  workspaceActions, optionsButton, searchButton, navButton, emptyAdd, search, canvas, mind, board, inspector,
+  sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, paletteOpen, interopDialog, editor, projectMenu, toast, showInspector,
+  workspaceActions, optionsButton, searchButton, navButton, emptyAdd, search, canvas, mind, board, outline, inspector,
   writeState, isDisposed: () => disposed, getRouteRevision: () => routeRevision, bumpRouteRevision: () => { routeRevision++ },
   getReviewFrom: () => reviewFrom, setReviewFrom: (v: string | undefined) => { reviewFrom = v },
   reviewOrigin, rememberLeavingView, previousView, navigate, updatePreferences, refresh, adoptSnapshot,
@@ -270,9 +274,12 @@ onMounted(() => {
     ['parallel:command', (e: Event) => act('desktopCommand', e)], ['focus', () => snapshot.value && refresh()],
   ] as const) window.addEventListener(n, fn as EventListener, opt)
   if (typeof BroadcastChannel !== 'undefined') (channel = new BroadcastChannel(workspaceChannel)).onmessage = ({ data }) => { void receiveNotice(data) }
-  ;(agentEvents = new EventSource(workspaceResourceURL('/api/agent/v1/revisions?changes=1'))).onmessage = ({ data }) => {
-    try { void receiveNotice(JSON.parse(data)) } catch { void refresh() }
-  }
+  agentEvents = connectWorkspaceEvents({
+    resolveURL: workspaceResourceURL,
+    getRevision: () => snapshot.value?.revision,
+    onNotice: data => { void receiveNotice(data) },
+    onFallback: () => { void refresh() },
+  })
   void refresh().then(() => nextTick(() => { if (snapshot.value) performance.mark('parallel-workspace-ready') }))
 })
 onBeforeUnmount(() => {
@@ -295,7 +302,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       <div v-if="sidebarOverlay" class="nav-scrim" aria-hidden="true" @click="act('closeNavigation')"></div>
     </Transition>
     <Transition name="sidebar-panel" @before-leave="hideLeavingPanel">
-      <aside v-if="sidebarOverlay || sidebarDocked" class="sidebar" id="workspace-navigation" :aria-label="t('工作区导航')" :inert="settingsOpen || paletteOpen || undefined">
+      <aside v-if="sidebarOverlay || sidebarDocked" class="sidebar" id="workspace-navigation" :aria-label="t('工作区导航')" :inert="settingsOpen || paletteOpen || !!interopDialog || undefined">
       <div class="brand">
         <img src="/brand.svg" alt="" width="39" height="39">
         <strong>Weave</strong>
@@ -374,7 +381,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
       </aside>
     </Transition>
 
-    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || paletteOpen || undefined">
+    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || paletteOpen || !!interopDialog || undefined">
       <header class="workspace-overlay">
         <div ref="workspaceOverlay" class="workspace-context">
           <button v-if="!sidebarDocked && !sidebarOverlay" ref="navButton" class="document-trigger" type="button"
@@ -490,6 +497,14 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             :revision="snapshot?.revision"
             @select="id => act('selectTask', id)" @locate="id => act('run', 'runLocateInDiagram', id)"
             @status="(tk, st) => act('changeStatus', tk, st)" @switch-mode="m => act('switchView', m)" />
+          <OutlineView v-else-if="state.view === 'outline' && !emptyView" ref="outline"
+            :graph :index :projects="projectIndex" :visible-tasks="filtering ? visible : undefined"
+            :selected="state.task" :busy="changing"
+            :create="(b, p) => actAsync('saveNewTasks', b, p)"
+            :write-task="(tk, m) => actAsync('writeTask', tk, m)"
+            @select="id => act('pickMindTask', id)" @details="id => act('inspectMindTask', id)"
+            @locate="id => act('run', 'runLocateInDiagram', id)"
+            @status="(tk, st) => act('changeStatus', tk, st)" />
           <TaskBoard v-else-if="!emptyView" ref="board" :key="project?.id ?? 0" :tasks="visible" :all-tasks="allTasks" :projects="projectIndex" :project-id="project?.id" :index :selected="state.task" :busy="changing"
             :card-font-size="preferences.cardFontSize" :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
             @select="id => act('selectTask', id)" @move="(tk, st) => act('changeStatus', tk, st)" @add="st => act('addTask', st)" />
@@ -499,18 +514,19 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
           <Transition name="inspector-panel" @before-leave="hideLeavingPanel">
             <TaskInspector v-if="showInspector" ref="inspector" :anchor="showInspector" :projects="projectIndex" :index="index" :busy="changing"
               :apply="(c, w) => actAsync('acceptImages', c, w)" :images-revision="imagesRevision"
-              :locate-in-map="state.view === 'board' || state.view === 'leaves' || isDailyView"
+              :locate-in-map="state.view === 'board' || state.view === 'outline' || state.view === 'leaves' || isDailyView"
               :save-details="(tk, d) => actAsync('saveTaskDetails', tk, d)" :all-tasks="allTasks"
               :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
               @close="act('closeInspector')" @locate="id => act('run', 'runLocateInDiagram', id)"
               @edit="tk => act('editTask', tk)" @status="(tk, st) => act('changeStatus', tk, st)"
-              @marks="(tk, mk) => act('changeMarks', tk, mk)" @ready="act('focusMindInspector')" />
+              @marks="(tk, mk) => act('changeMarks', tk, mk)" @reviewed="res => act('handleTaskReviewed', res)"
+              @ready="act('focusMindInspector')" />
           </Transition>
         </div>
       </div>
       <WorkspaceNotice v-if="toast !== undefined" :feedback="toast" :changing @dismiss="toast = null" @replay="c => act('replayTaskChange', c)" />
     </main>
 
-    <WorkspaceDialogs v-if="(settingsOpen || editor || projectMenu || paletteOpen) && ctrl" :ctrl />
+    <WorkspaceDialogs v-if="(settingsOpen || editor || projectMenu || paletteOpen || interopDialog) && ctrl" :ctrl />
   </div>
 </template>

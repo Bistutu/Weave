@@ -7,6 +7,7 @@ const CommandPalette = defineAsyncComponent(() => import('./CommandPalette.vue')
 const TaskEditor = defineAsyncComponent(() => import('./TaskEditor.vue'))
 const ProjectEditor = defineAsyncComponent(() => import('./ProjectEditor.vue'))
 const ProjectMenu = defineAsyncComponent(() => import('./ProjectMenu.vue'))
+const WorkspaceInteropDialog = defineAsyncComponent(() => import('./WorkspaceInteropDialog.vue'))
 
 const { ctrl } = defineProps<{ ctrl: WorkspaceController }>()
 const a = ctrl.app
@@ -19,6 +20,7 @@ const a = ctrl.app
   <CommandPalette v-else-if="a.paletteOpen.value" :projects="a.projects.value" :tasks="a.allTasks.value"
     :project-counts="a.counts.value.projects" :current-view="a.state.view"
     :theme="a.preferences.value.theme" :mind-align="a.preferences.value.mindAlign"
+    :has-selected-task="Boolean(a.selected.value)"
     @close="ctrl.closePalette"
     @switch-view="view => ctrl.switchView(view)"
     @jump-to-project="id => ctrl.navigateScope('all', id)"
@@ -28,7 +30,16 @@ const a = ctrl.app
     @cycle-theme="ctrl.cycleTheme()"
     @toggle-mind-align="ctrl.toggleMindAlign()"
     @open-settings="ctrl.openSettings()"
-    @create-snapshot="ctrl.createLocalSnapshot()" />
+    @create-snapshot="ctrl.createLocalSnapshot()"
+    @open-interop="tab => ctrl.openInterop(undefined, tab)"
+    @clone-branch="ctrl.cloneSelectedBranch()" />
+  <WorkspaceInteropDialog v-else-if="a.interopDialog.value"
+    :projects="a.projects.value" :tasks="a.allTasks.value" :index="a.index.value"
+    :initial-project-id="a.interopDialog.value.projectId ?? a.project.value?.id"
+    :initial-tab="a.interopDialog.value.tab"
+    :card-font-size="a.preferences.value.cardFontSize" :refresh="a.refresh"
+    @close="ctrl.closeInterop"
+    @imported="res => ctrl.handleInteropImported(res)" />
   <TaskEditor v-else-if="a.editor.value?.type === 'task'" :task="a.editor.value.task"
     :destination="a.editor.value.destination" :draft-slot="a.editor.value.draft"
     :default-status="a.editor.value.status" :projects="a.projects.value" :tasks="a.allTasks.value"
@@ -42,5 +53,6 @@ const a = ctrl.app
   <ProjectMenu v-if="a.projectMenu.value" :menu="a.projectMenu.value" :projects="a.projects.value"
     @close="a.projectMenu.value = undefined" @edit="ctrl.editProject"
     @add="ctrl.addProjectTask" @move="(id, down) => ctrl.moveProject(id, undefined, down)"
+    @interop="project => ctrl.openInterop(project.id, 'export')"
     @archive="ctrl.archiveProject" />
 </template>

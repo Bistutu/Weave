@@ -23,6 +23,37 @@ export interface TaskLink {
   label?: string
 }
 
+export interface ActiveRunSummary {
+  id: number
+  agentName: string
+  status: string
+  branch?: string
+  leaseExpiresAt?: string
+}
+
+export interface DependencyEdge {
+  prerequisiteId: number
+  kind: string
+}
+
+export interface TaskRun {
+  id: number
+  taskId: number
+  agentName: string
+  sessionId?: string
+  status: string
+  branch?: string
+  commitSha?: string
+  diffSummary?: string
+  testSummary?: string
+  artifactLinks?: TaskLink[]
+  reviewNote?: string
+  leaseExpiresAt?: string
+  heartbeatAt?: string
+  startedAt: string
+  finishedAt?: string
+}
+
 export interface SavedView {
   id: number
   name: string
@@ -72,6 +103,8 @@ export interface Task extends TaskFields {
   createdAt?: string
   updatedAt?: string
   completedAt?: string
+  activeRun?: ActiveRunSummary
+  dependencyEdges?: DependencyEdge[]
 }
 
 export interface TaskImage {

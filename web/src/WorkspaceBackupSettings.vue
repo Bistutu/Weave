@@ -1,13 +1,60 @@
 <script setup lang="ts">
-import { watch } from 'vue'
-import { workspaceResourceURL } from './api'
+import { ref, shallowRef, watch } from 'vue'
+import { api, message, workspaceResourceURL } from './api'
 import { formatSnapshotBytes } from './dailyViews'
-import { useWorkspaceBackup } from './useWorkspaceBackup'
+import { detectInteropFormat, exportFormatURL, importInteropFile } from './interopApi'
+import type { InteropFormat } from './interopApi'
+import type { Project } from './model'
+import { announceWorkspaceImport, useWorkspaceBackup } from './useWorkspaceBackup'
 
-const props = defineProps<{ active: boolean; t: (text: string) => string }>()
+const props = defineProps<{ active: boolean; t: (text: string, vars?: Record<string, string | number>) => string }>()
 const { input, selectedFile, pending, notice, error, retry, snapshots, snapshotsLoading, chooseFile, transferBackup, recoverImport, loadSnapshots, createSnapshot } =
   useWorkspaceBackup()
-watch(() => props.active, active => { if (active) { void recoverImport(); void loadSnapshots() } }, { immediate: true })
+
+const projects = shallowRef<Project[]>([])
+const exportProjectId = ref<number>(0)
+const interopInput = ref<HTMLInputElement>()
+const interopBusy = ref(false)
+const interopNotice = ref('')
+const interopError = ref('')
+
+async function loadProjects() {
+  try {
+    const snap = await api.snapshot()
+    projects.value = snap.projects
+    if (!exportProjectId.value || !snap.projects.some(p => p.id === exportProjectId.value)) {
+      exportProjectId.value = snap.projects.find(p => !p.archived)?.id ?? snap.projects[0]?.id ?? 0
+    }
+  } catch { /* ignore */ }
+}
+
+async function onImportInterop(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file || interopBusy.value) return
+  const format: InteropFormat = detectInteropFormat(file.name) ?? 'markdown'
+  interopBusy.value = true
+  interopNotice.value = ''
+  interopError.value = ''
+  try {
+    const res = await importInteropFile(format, file)
+    announceWorkspaceImport(res.revision)
+    interopNotice.value = props.t('已导入 {count} 项任务到「{project}」', { count: res.taskCount, project: res.project.name })
+    await loadProjects()
+  } catch (e) {
+    interopError.value = message(e)
+  } finally {
+    interopBusy.value = false
+    if (interopInput.value) interopInput.value.value = ''
+  }
+}
+
+watch(() => props.active, active => {
+  if (active) {
+    void recoverImport()
+    void loadSnapshots()
+    void loadProjects()
+  }
+}, { immediate: true })
 </script>
 
 <template>
@@ -46,6 +93,34 @@ watch(() => props.active, active => { if (active) { void recoverImport(); void l
           <small>{{ formatSnapshotBytes(snap.sizeBytes) }} · {{ snap.createdAt.slice(0, 16).replace('T', ' ') }}</small>
         </div>
       </div>
+
+      <div class="settings-interop">
+        <div class="settings-field settings-data-row">
+          <div><h3>{{ t('开放格式导入') }}</h3><p>{{ t('支持 Markdown / XMind / OPML / Mermaid 文档。') }}</p></div>
+          <button type="button" class="settings-data-button" :disabled="interopBusy" @click="interopInput?.click()">
+            {{ t(interopBusy ? '正在导入…' : '导入文档…') }}
+          </button>
+          <input ref="interopInput" type="file" accept=".md,.markdown,.xmind,.opml,.xml,.mmd,.mermaid"
+            :aria-label="t('开放格式文件')" hidden @change="onImportInterop">
+        </div>
+        <div v-if="projects.length" class="settings-interop-export">
+          <label class="settings-interop-select">
+            <span>{{ t('按项目导出开放格式') }}</span>
+            <select v-model.number="exportProjectId" :aria-label="t('选择导出项目')">
+              <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </select>
+          </label>
+          <div v-if="exportProjectId" class="settings-interop-links">
+            <a :href="exportFormatURL('markdown', exportProjectId)" class="settings-data-button settings-data-link" download>Markdown</a>
+            <a :href="exportFormatURL('xmind', exportProjectId)" class="settings-data-button settings-data-link" download>XMind</a>
+            <a :href="exportFormatURL('opml', exportProjectId)" class="settings-data-button settings-data-link" download>OPML</a>
+            <a :href="exportFormatURL('mermaid', exportProjectId, 'mindmap')" class="settings-data-button settings-data-link" download>Mermaid</a>
+          </div>
+        </div>
+        <p v-if="interopNotice" class="settings-note" role="status">{{ interopNotice }}</p>
+        <p v-if="interopError" class="settings-note settings-data-error" role="alert">{{ interopError }}</p>
+      </div>
+
       <p v-if="pending || notice" class="settings-note" role="status">
         {{ pending === 'save' ? t('正在生成备份…') : pending === 'import' ? t('正在导入…') : pending === 'snapshot' ? t('正在创建快照…') : notice }}
       </p>
@@ -85,5 +160,39 @@ watch(() => props.active, active => { if (active) { void recoverImport(); void l
   flex: none;
   color: var(--ui-muted);
   font-variant-numeric: tabular-nums;
+}
+.settings-interop {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-line-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-interop-export {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-interop-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ui-muted);
+}
+.settings-interop-select select {
+  padding: 4px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-control);
+  color: var(--ui-ink);
+  font-size: 12.5px;
+}
+.settings-interop-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 </style>

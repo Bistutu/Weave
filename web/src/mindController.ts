@@ -85,6 +85,7 @@ export interface MindState {
   promoteState: ShallowRef<DragPromoteState | undefined>
   hoveredTopic: Ref<string | undefined>
   openedForDrag: ShallowRef<Set<string> | undefined>
+  marquee: ShallowRef<{ left: number; top: number; width: number; height: number } | undefined>
   groupForTask: (key: string) => ReturnType<typeof import('./completedGroups.ts').groupCompletedNodes>['byTask'] extends Map<string, infer G> ? G | undefined : never
   choose: (key: string, focus?: boolean, keepSelection?: boolean, anchored?: boolean) => void
   revealCompleted: (key: string) => void
@@ -104,6 +105,7 @@ const cardSelector = (key: string) => '[data-mind-key="' + key + '"]'
 export function createMindController(s: MindState) {
   let inlineEditor: ReturnType<typeof createInlineEditor> | undefined
   let dragCtrl: ReturnType<typeof import('./canvasDrop.ts')['createMindDragController']> | undefined
+  let marqueeSuppressClick = false
   const loadFold = () => import('./foldViewport.ts')
   const loadMove = () => import('./topicMove.ts')
   const loadDraft = () => import('./inlineDraftRecord.ts')
@@ -281,6 +283,7 @@ export function createMindController(s: MindState) {
   }
 
   async function blank(event: MouseEvent) {
+    if (marqueeSuppressClick) { marqueeSuppressClick = false; return }
     if (s.camera.wasDrag() || (event.target as HTMLElement).closest('[data-mind-key],button,form')) return
     if (!s.inline.value) s.invalidateInlineOpening()
     else if (!await commitInline()) return
@@ -356,6 +359,77 @@ export function createMindController(s: MindState) {
     void loadMindAct().then(m => m.runCopyBranch(s.base.value, roots, format, text => { s.notice.value = text }, e => { s.error.value = e }))
   }
 
+  function cloneBranch() {
+    const roots = moveRoots()
+    if (!roots.length || s.reviewing.value || locked() || s.inline.value) return
+    s.closeMenu()
+    void loadMindAct().then(m => m.runCloneBranch(s.base.value, roots, s.props.pastePlan, text => { s.notice.value = text }, e => { s.error.value = e }))
+  }
+
+  let marqueeMod: typeof import('./canvasMarquee.ts') | undefined
+  function beginMarquee(event: PointerEvent) {
+    const el = s.camera.viewport.value
+    if (!el || s.reviewing.value || s.inline.value || event.button !== 0 || !event.shiftKey) return
+    if ((event.target as HTMLElement).closest('button,form,[data-mind-key],.mind-resize')) return
+    event.preventDefault()
+    const modReady = marqueeMod ? Promise.resolve(marqueeMod) : import('./canvasMarquee.ts').then(m => marqueeMod = m)
+    const start = { x: event.clientX, y: event.clientY }
+    let moved = false
+    let lastClient = start
+    const applyHits = (mod: typeof import('./canvasMarquee.ts'), current: Point) => {
+      const rect = mod.normalizeMarqueeRect(start, current)
+      const vpRect = el.getBoundingClientRect()
+      const box = mod.clientRectToSceneBox(
+        rect,
+        { x: vpRect.left, y: vpRect.top },
+        { left: el.scrollLeft, top: el.scrollTop },
+        s.camera.origin.value,
+        s.camera.zoom.value,
+      )
+      const hits = mod.findNodesInMarquee(s.scene.value, box)
+      if (hits.length) {
+        s.selectedKeys.value = new Set(hits)
+        s.active.value = hits[0]
+      } else {
+        s.selectedKeys.value = undefined
+      }
+    }
+    const update = (clientX: number, clientY: number) => {
+      lastClient = { x: clientX, y: clientY }
+      const x = Math.min(start.x, clientX), y = Math.min(start.y, clientY)
+      const width = Math.abs(clientX - start.x), height = Math.abs(clientY - start.y)
+      if (!moved && width + height <= 4) return
+      moved = true
+      const vpRect = el.getBoundingClientRect()
+      s.marquee.value = {
+        left: x - vpRect.left + el.scrollLeft,
+        top: y - vpRect.top + el.scrollTop,
+        width,
+        height,
+      }
+      if (marqueeMod) applyHits(marqueeMod, lastClient)
+    }
+    const onMove = (e: PointerEvent) => { if (e.pointerId === event.pointerId) update(e.clientX, e.clientY) }
+    const onEnd = (e: PointerEvent) => {
+      if (e.pointerId !== event.pointerId) return
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onEnd)
+      window.removeEventListener('pointercancel', onEnd)
+      s.marquee.value = undefined
+      if (moved) {
+        marqueeSuppressClick = true
+        void modReady.then(mod => {
+          applyHits(mod, lastClient)
+          const first = s.selectedKeys.value && [...s.selectedKeys.value][0]
+          if (first) s.choose(first, true, true)
+        })
+      }
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onEnd)
+    window.addEventListener('pointercancel', onEnd)
+  }
+
   function pasteBranch(event: Event) {
     if (event.defaultPrevented || s.inline.value || s.openingInline.value || s.reviewing.value || s.busy.value || s.props.changing ||
         !s.camera.viewport.value?.contains(document.activeElement)) return
@@ -379,7 +453,7 @@ export function createMindController(s: MindState) {
     openingInline: () => s.openingInline.value, invalidateInlineOpening: s.invalidateInlineOpening,
     busy: () => s.busy.value, help: () => s.help.value,
     terminals: () => s.props.terminals, outlineProjections: () => s.props.outlineProjections,
-    choose: s.choose, toggleSelected, toggleOverview, copyBranch, showCompleted: (n: MindNode) => { void showCompleted(n) },
+    choose: s.choose, toggleSelected, toggleOverview, copyBranch, cloneBranch, showCompleted: (n: MindNode) => { void showCompleted(n) },
     openActions: (k: string, el: Element) => { void openActions(k, el) }, closeMenu: s.closeMenu, focusViewport: s.focusViewport,
     start: (a: 'before' | 'after' | 'child', k: string) => { void start(a, k) },
     rename: (task: Task) => { void rename(task) }, arrange, toggle: (k: string) => { void toggle(k) },
@@ -401,7 +475,7 @@ export function createMindController(s: MindState) {
     showCompleted, foldCompleted, toggle, start, rename, resumeInline, commitInline,
     selectNode, move, arrange, focusBranch, setStatus, toggleDone, markTask,
     beginResize, resizeCard, blank, startDrag, stopDrag, refreshDrop, handleBranchDrag, leaveCanvasDrag,
-    openMove, deletedTopic, cancelDeletion, menuEmit, menuMarks, showDetails, inspectCard, copyBranch, pasteBranch,
+    openMove, deletedTopic, cancelDeletion, menuEmit, menuMarks, showDetails, inspectCard, copyBranch, cloneBranch, beginMarquee, pasteBranch,
     leaveScope: () => { inlineEditor?.leave() },
     dispose: () => { inlineEditor?.dispose(); dragCtrl?.dispose() },
     beforeLeave: () => { stopDrag(); if (!s.inline.value) s.invalidateInlineOpening(); return commitInline() },

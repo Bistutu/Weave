@@ -251,6 +251,11 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
               <span>{{ location }}</span>
             </span>
             <span class="board-meta-right">
+              <span v-if="task.activeRun" class="agent-run-dot" data-testid="agent-run-dot"
+                :data-run-status="task.activeRun.status"
+                :title="t('Agent 运行中：{name}', { name: task.activeRun.agentName })">
+                <i aria-hidden="true"></i><span>{{ task.activeRun.agentName }}</span>
+              </span>
               <span v-if="task.priority" class="board-priority" :data-priority="task.priority">{{ t(priorityLabels[task.priority]) }}</span>
               <span v-if="task.owner" class="node-owner">{{ task.owner }}</span>
             </span>

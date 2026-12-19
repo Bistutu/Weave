@@ -15,6 +15,7 @@ const props = defineProps<{
   currentView: WorkspaceView
   theme: Theme
   mindAlign: MindAlign
+  hasSelectedTask?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -28,6 +29,8 @@ const emit = defineEmits<{
   toggleMindAlign: []
   openSettings: []
   createSnapshot: []
+  openInterop: [tab: 'export' | 'import']
+  cloneBranch: []
 }>()
 
 const query = ref('')
@@ -53,6 +56,9 @@ const allItems = computed(() => buildCommandPaletteItems({
   toggleMindAlign: () => emit('toggleMindAlign'),
   openSettings: () => emit('openSettings'),
   createSnapshot: () => emit('createSnapshot'),
+  openInterop: (tab = 'export') => emit('openInterop', tab),
+  cloneBranch: () => emit('cloneBranch'),
+  hasSelectedTask: props.hasSelectedTask,
 }))
 
 const sections = computed(() => filterCommandSections(allItems.value, query.value, recentIds.value, t))

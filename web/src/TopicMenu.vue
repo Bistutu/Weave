@@ -61,6 +61,7 @@ const emit = defineEmits<{
   status: [task: Task, status: Status]; marks: []; foldCompleted: []; add: [action: 'after' | 'child']
   rename: []; focusBranch: []; editProject: [id: number]
   copy: [format: PlanFormat]
+  clone: []
   delete: [task: Task]
 }>()
 
@@ -157,6 +158,9 @@ function chooseWithArrow(e: KeyboardEvent) {
           </button>
           <div class="menu-rule"></div>
           <button type="button" @click="emit('move')"><span>{{ t('移动到…') }}</span></button>
+          <button type="button" @click="emit('clone')">
+            <Icon name="copy" :size="15" /><span>{{ t('克隆分支') }}</span><kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'D')">{{ shortcutLabel('CmdOrCtrl', 'D') }}</kbd>
+          </button>
           <button type="button" @click="emit('copy', 'markdown')"><span>{{ t('复制 Markdown') }}</span><kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'C')">{{ shortcutLabel('CmdOrCtrl', 'C') }}</kbd></button>
           <div class="menu-rule"></div>
           <button type="button" class="danger-text" @click="emit('delete', task)">

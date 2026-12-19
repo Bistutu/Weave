@@ -989,3 +989,37 @@
   transition: none;
 }
 [data-motion="reduced"] .image-tile:hover { transform: none; }
+
+.agent-run-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 88px;
+  padding: 1px 5px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-control);
+  color: var(--ui-muted);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+.agent-run-dot i {
+  flex: none;
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: var(--ui-doing);
+}
+.agent-run-dot[data-run-status="review"] i { background: var(--ui-review); }
+.agent-run-dot span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mind-marquee {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  border: 1px solid var(--ui-brand);
+  border-radius: var(--ui-radius-xs);
+  background: color-mix(in srgb, var(--ui-brand) 12%, transparent);
+}
