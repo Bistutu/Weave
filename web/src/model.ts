@@ -16,6 +16,22 @@ export const priorityLabels: Record<PriorityLevel, string> = {
   urgent: '紧急', high: '高', medium: '中', low: '低',
 }
 export type ProjectColor = 'violet' | 'blue' | 'amber' | 'green' | 'rose' | 'slate'
+export type RecurrenceRule = '' | 'daily' | 'weekdays' | 'weekly' | 'monthly'
+
+export interface TaskLink {
+  url: string
+  label?: string
+}
+
+export interface SavedView {
+  id: number
+  name: string
+  query: string
+  projectId?: number
+  position: number
+  createdAt?: string
+  updatedAt?: string
+}
 
 export interface Project {
   id: number
@@ -23,6 +39,7 @@ export interface Project {
   color: ProjectColor
   version: number
   position?: number
+  archived?: boolean
 }
 
 export interface TaskFields {
@@ -33,6 +50,11 @@ export interface TaskFields {
   markers?: string[]
   notes?: string
   link?: string
+  links?: TaskLink[]
+  dueAt?: string
+  deferUntil?: string
+  recurrenceRule?: RecurrenceRule
+  tags?: string[]
   dependsOn: number[]
 }
 
@@ -47,6 +69,9 @@ export interface Task extends TaskFields {
   imageCount?: number
   coverImageId?: number
   hasLink?: boolean
+  createdAt?: string
+  updatedAt?: string
+  completedAt?: string
 }
 
 export interface TaskImage {
@@ -67,12 +92,14 @@ export interface Snapshot {
   revision: number
   projects: Project[]
   tasks: Task[]
+  savedViews?: SavedView[]
 }
 
 export interface Change {
   revision: number
   projects?: Project[]
   tasks?: Task[]
+  spawnedTask?: Task
   removedProject?: number
   removedTask?: number
   removedTasks?: number[]
@@ -152,6 +179,7 @@ export function taskQuery(query: string): (task: Task) => boolean {
   return task => task.title.toLowerCase().includes(query) || task.owner.toLowerCase().includes(query) ||
     Boolean(task.noteSnippet?.toLowerCase().includes(query) || task.notes?.toLowerCase().includes(query)) ||
     Boolean(task.markers?.some(m => m.toLowerCase().includes(query))) ||
+    Boolean(task.tags?.some(tag => tag.toLowerCase().includes(query))) ||
     Boolean(task.priority && (priorityLabels[task.priority].includes(query) || task.priority.includes(query)))
 }
 

@@ -75,19 +75,37 @@ export async function runShowCompleted(ctx: MindFoldHost, node: MindNode) {
   ctx.choose(current.first, true, false, true)
 }
 
+export interface FoldAnchor {
+  root: string
+  key: string
+  frame: CameraFrame
+  origin: Point
+  point: Point
+  height: number
+}
+
+export function computeFoldDestination(
+  held: FoldAnchor,
+  node: Pick<Box, 'x' | 'y' | 'height'>,
+  zoom: number,
+  origin: Point,
+): Point {
+  return {
+    x: Math.max(0, held.frame.left + (node.x - held.point.x) * zoom + origin.x - held.origin.x),
+    y: Math.max(0, held.frame.top + (node.y - held.point.y) * zoom + origin.y - held.origin.y),
+  }
+}
+
 export function createFoldViewport(scene: ComputedRef<MindScene>, frame: Ref<CameraFrame>, zoom: Ref<number>,
   origin: ComputedRef<Point>, content: ComputedRef<Pick<Box, 'width' | 'height'>>) {
-  const anchor = shallowRef<{ root: string; key: string; frame: CameraFrame; origin: Point; point: Point }>()
+  const anchor = shallowRef<FoldAnchor>()
   const retained = shallowRef<Point>()
   const destination = computed(() => {
     const held = anchor.value
     if (!held || scene.value.root.topic.key !== held.root) return
     const node = scene.value.nodes.get(held.key)
     if (!node) return
-    return {
-      x: held.frame.left + (node.x - held.point.x) * zoom.value + origin.value.x - held.origin.x,
-      y: held.frame.top + (node.y - held.point.y) * zoom.value + origin.value.y - held.origin.y,
-    }
+    return computeFoldDestination(held, node, zoom.value, origin.value)
   })
 
   function requiredRoom(point: Point) {
@@ -125,8 +143,8 @@ export function createFoldViewport(scene: ComputedRef<MindScene>, frame: Ref<Cam
   return {
     extent,
     holding: () => Boolean(anchor.value),
-    hold(key: string, point: Point, heldOrigin = origin.value) {
-      anchor.value = { root: scene.value.root.topic.key, key, frame: frame.value, origin: heldOrigin, point }
+    hold(key: string, point: Point, heldOrigin = origin.value, height = 0) {
+      anchor.value = { root: scene.value.root.topic.key, key, frame: frame.value, origin: heldOrigin, point, height }
     },
     commit(el?: HTMLElement) {
       const held = anchor.value

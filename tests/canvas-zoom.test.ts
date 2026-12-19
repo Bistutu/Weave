@@ -18,7 +18,7 @@ test('normalizes pixel, line and page wheel deltas and preserves fine movement',
   assert.equal(wheelZoomDelta(1, 2, 720), -1.8)
   assert.equal(wheelZoomDelta(-.8, 0, 720), .002)
   assert.equal(clampCanvasZoom(1.005), 1.005)
-  assert.equal(clampCanvasZoom(.1), .35)
+  assert.equal(clampCanvasZoom(.1), .25)
   assert.equal(clampCanvasZoom(9), 1.6)
 })
 

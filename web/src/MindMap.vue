@@ -18,7 +18,7 @@ import type { TerminalGrid } from './terminalGrid'
 import { shortcutLabel } from './shortcuts'
 import { inheritsCompletion, taskState, toggledCompletion } from './completion'
 import { completedCollectKey, groupCompletedNodes } from './completedGroups'
-import type { CardSize, MotionStyle } from './preferences'
+import type { CardSize, MindAlign, MotionStyle } from './preferences'
 import { hasCardPreview } from './cardWidths'
 import type { CanvasPosition, CanvasPositions } from './canvasPositions'
 import type { CanvasFolds } from './useCanvasFolds'
@@ -36,9 +36,11 @@ const props = defineProps<{
   projects: Project[]; tasks: Task[]; graph: Outline; layout: FlowLayout; results?: Task[]; projectId?: number; branch: number | null
   terminals?: typeof import('./terminalTopics')
   outlineProjections?: typeof import('./outlineProjections')
+  dagreLayout?: typeof import('./dagreLayout')['dagreDependencyLayout']
   loadOutlineProjections: () => Promise<void>
   selected: number | null; index: TaskIndex; background: 'plain' | 'dots'; motion: MotionStyle; theme: 'light' | 'dark'; changing: boolean
   cardSize: CardSize; cardWidth: number | null; cardHeight: number | null; cardFontSize: number; showOwner: boolean; showLevels: boolean
+  mindAlign?: MindAlign
   hideProjectHeading?: boolean
   positions: CanvasPositions; folds: CanvasFolds; resumePosition: boolean
   toolbar?: HTMLElement; tools?: HTMLElement; inspecting: boolean
@@ -108,14 +110,21 @@ const foldsInView = computed<ReadonlySet<string>>(previous =>
 const scopedCompletion = computed<ReadonlySet<number> | undefined>(previous =>
   props.layout === 'mind' && base.value.root !== workspaceKey
     ? outlineCompletion(base.value, props.index.completed, previous) : undefined)
+const flextreeFn = shallowRef<typeof import('./flextree')['layoutFlexTree']>()
+watch(() => props.mindAlign, align => {
+  if (align === 'compact' && !flextreeFn.value) {
+    void import('./flextree').then(m => { flextreeFn.value = m.layoutFlexTree }, () => undefined)
+  }
+}, { immediate: true })
 const ungrouped = computed(() => reviewing.value
   ? props.terminals!.layoutTerminals(base.value, grid.value!, props.results && new Set(props.results.map(task => task.id)), props.index, props.cardFontSize)
   : layoutOutline(display.value, foldsInView.value, {
     spacing: spacing.value, layout: props.layout, cardSize: props.cardSize,
+    mindAlign: props.mindAlign, flextree: flextreeFn.value,
     index: scopedCompletion.value ? undefined : props.index, completed: scopedCompletion.value,
     cardWidth: props.cardWidth, cardHeight: props.cardHeight, cardFontSize: props.cardFontSize,
     hideProjectHeading: Boolean(props.hideProjectHeading && !props.results),
-    dependencies: props.outlineProjections?.dependencyLayout,
+    dependencies: props.dagreLayout ?? props.outlineProjections?.dependencyLayout,
   }))
 const completionGroups = computed(() => reviewing.value || display.value.filtered ? undefined : groupCompletedNodes(ungrouped.value))
 const scene = computed(() => completionGroups.value
@@ -132,8 +141,14 @@ const camera = useMindCamera(scene, active, inlineKey, () => props.motion, () =>
   navigate: invalidateInlineOpening,
   zoom: () => showZoom(),
   hover: () => dragged.value ? undefined : hoveredTopic.value,
+  index: () => props.index,
+  cardFontSize: () => props.cardFontSize,
 })
 const { viewport, canvas, visible, viewportX, viewportWidth, bounds, dragging, zoom, origin, extent, frame, poses, ghosts, faded, pulseStart, flowing, tracedNodes } = camera
+const lodMode = computed(() => zoom.value < .55 && !inline.value)
+watch(() => props.mindAlign, () => {
+  if (scene.value.nodes.has(active.value)) camera.holdPosition(active.value)
+})
 const visibleKeys = computed(() => new Set(visible.value.map(node => node.topic.key)))
 watch(() => Boolean(solo.value || props.folds.columns.value), enabled => {
   if (!enabled) return
@@ -141,6 +156,7 @@ watch(() => Boolean(solo.value || props.folds.columns.value), enabled => {
   void camera.prepareFold()
 }, { immediate: true })
 const cardSlots = computed<CanvasCards>(previous => {
+  if (lodMode.value) return { scene: scene.value, slots: [], treeOrder: '' }
   const locked = poses.value || inlineKey.value || dragged.value || resizing.value || busy.value || props.changing || menuOpen.value
   return reuseCanvasCards(scene.value, visible.value, previous, locked ? undefined : reusableCard, inlineKey.value)
 })
@@ -159,8 +175,9 @@ watch(() => [props.layout, base.value.root, Boolean(props.results)] as const, ([
 function firstResultNode() {
   for (const n of scene.value.nodes.values()) if (n.width && n.topic.task && !n.topic.context) return n
 }
-watch(() => props.results, results => {
-  const n = results?.length && !props.selected && frame.value.width ? firstResultNode() : undefined, b = bounds.value
+watch([() => props.results, () => Boolean(props.outlineProjections)], ([results, hasProjections]) => {
+  if (!results?.length || !hasProjections) return
+  const n = !props.selected && frame.value.width ? firstResultNode() : undefined, b = bounds.value
   if (n && (n.x < b.x || n.x + n.width > b.x + b.width || n.y < b.y || n.y + n.height > b.y + b.height))
     requestAnimationFrame(() => { if (props.results === results && !props.selected && scene.value.nodes.has(n.topic.key)) void camera.reveal(n.topic.key) })
 }, { flush: 'post' })
@@ -302,6 +319,18 @@ const statusLocked = (task: Task) => busy.value || props.changing || inheritsCom
 const statusTitle = (task: Task, label: string) => inheritsCompletion(task, props.index) ? t('随上级任务完成') : label
 const checkLabel = (task: Task) => t('标为{status}', { status: t(statusLabels[toggledCompletion(task.status)]) })
 const foldLabel = (node: MindNode) => t(node.children.length ? '折叠' : '展开') + ' ' + topicTitle(node.topic)
+function onExtentClick(event: MouseEvent) {
+  if (lodMode.value && !camera.wasDrag()) {
+    const hit = camera.lodHitTest(event.clientX, event.clientY)
+    if (hit) {
+      event.stopPropagation()
+      choose(hit.topic.key, false)
+      void camera.setZoom(.8).then(() => camera.reveal(hit.topic.key, cardSelector(hit.topic.key), true))
+      return
+    }
+  }
+  act('blank', event)
+}
 const connectCanvas = (el: Element | ComponentPublicInstance | null) => { canvas.value = el instanceof HTMLCanvasElement ? el : undefined }
 const stateFor = (node: MindNode) => node.topic.task ? taskState(node.topic.task, props.index) : undefined
 const isTerminal = (node: MindNode) => Boolean(node.topic.task && !base.value.topics.get(node.topic.key)?.children.length)
@@ -352,15 +381,15 @@ defineExpose({
     <div class="mind-stage" :data-background="background">
       <div ref="viewport" class="mind-scroll" :class="{ dragging }" data-testid="mind-scroll"
         :data-layout="layout" :data-moving="!!poses" :data-pulsing="pulseStart !== undefined"
-        :data-flowing="flowing || undefined"
+        :data-flowing="flowing || undefined" :data-lod="lodMode || undefined"
         :aria-busy="!!openingInline || undefined"
         :data-drag-preview="dragPoint ? (promoteState?.ready ? 'root' : drop ? 'target' : 'free') : undefined"
         tabindex="0" role="tree" :aria-multiselectable="!reviewing" :aria-label="t(diagramViewLabels[layout].tree)"
         :aria-owns="cardSlots.treeOrder"
         @keydown="acceptKey" @beforepaste="ctrl?.pasteBranch($event)" @paste="ctrl ? ctrl.pasteBranch($event) : act('pasteBranch', $event)"
-        @click.self="act('blank', $event)"
+        @click.self="onExtentClick"
         @dragover="act('handleBranchDrag', $event)" @dragleave="act('leaveCanvasDrag', $event)" @drop="act('handleBranchDrag', $event)">
-        <div class="mind-extent" role="presentation" :style="{ width: extent.width+'px', height: extent.height+'px' }" @click="act('blank', $event)">
+        <div class="mind-extent" role="presentation" :style="{ width: extent.width+'px', height: extent.height+'px' }" @click="onExtentClick">
           <canvas :ref="connectCanvas" class="mind-ink" aria-hidden="true"></canvas>
           <div class="mind-plane" role="presentation" :style="{ left: origin.x+'px', top: origin.y+'px',
             width: scene.width+'px', height: scene.height+'px', transform: 'scale('+zoom+')' }">

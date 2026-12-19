@@ -57,6 +57,14 @@ function setMotion(event: Event) {
         <option v-for="size in cardFontSizes" :key="size" :value="size">{{ size }} px</option>
       </select>
     </div>
+    <div class="settings-field">
+      <label for="mind-align">{{ t('导图对齐') }}</label>
+      <select id="mind-align" :value="preferences.mindAlign"
+        @change="emit('change', { mindAlign: ($event.target as HTMLSelectElement).value === 'compact' ? 'compact' : 'top' })">
+        <option value="top">{{ t('顶对齐') }}</option>
+        <option value="compact">{{ t('紧凑居中') }}</option>
+      </select>
+    </div>
     <label class="settings-field">
       <span>{{ t('显示负责人') }}</span>
       <input type="checkbox" role="switch" :checked="preferences.showOwner"

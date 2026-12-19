@@ -1,0 +1,582 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import Icon from './Icon.vue'
+import { message } from './api'
+import { inheritsCompletion, taskState, toggledCompletion } from './completion'
+import { dailyApi, formatShortDate, isDateOverdue, savedViewPresets } from './dailyViews'
+import type { FilterViewReply, ReviewViewReply, TodayViewReply } from './dailyViews'
+import { priorityLabels, statusLabels } from './model'
+import type { Project, SavedView, Status, Task, TaskIndex } from './model'
+import { t } from './locale'
+
+const props = defineProps<{
+  mode: 'today' | 'review'
+  projectId?: number
+  projects: ReadonlyMap<number, Project>
+  index: TaskIndex
+  selected: number | null
+  busy: boolean
+  revision?: number
+}>()
+
+const emit = defineEmits<{
+  select: [id: number]
+  locate: [id: number]
+  status: [task: Task, status: Status]
+  switchMode: [mode: 'today' | 'review']
+}>()
+
+const reviewDays = ref(7)
+const loading = ref(false)
+const error = ref('')
+const todayData = shallowRef<TodayViewReply>()
+const reviewData = shallowRef<ReviewViewReply>()
+const savedViews = shallowRef<SavedView[]>([])
+const activeSavedId = ref<number | null>(null)
+const customFilterData = shallowRef<FilterViewReply>()
+const creatingView = ref(false)
+const newViewName = ref('')
+const newViewQuery = ref('')
+const savingView = ref(false)
+let loadAbort: AbortController | undefined
+
+async function loadViewsList() {
+  try {
+    savedViews.value = await dailyApi.listSavedViews()
+  } catch { /* Keep primary daily views usable */ }
+}
+
+async function loadData() {
+  loadAbort?.abort()
+  const ctrl = loadAbort = new AbortController()
+  loading.value = true
+  error.value = ''
+  try {
+    if (activeSavedId.value !== null) {
+      const sv = savedViews.value.find(v => v.id === activeSavedId.value)
+      if (sv) {
+        const res = await dailyApi.filter(sv.query, sv.projectId ?? props.projectId, ctrl.signal)
+        if (loadAbort === ctrl) customFilterData.value = res
+        return
+      }
+      activeSavedId.value = null
+    }
+    if (props.mode === 'today') {
+      const res = await dailyApi.today(props.projectId, ctrl.signal)
+      if (loadAbort === ctrl) todayData.value = res
+    } else {
+      const res = await dailyApi.review(reviewDays.value, props.projectId, ctrl.signal)
+      if (loadAbort === ctrl) reviewData.value = res
+    }
+  } catch (e) {
+    if (!ctrl.signal.aborted) error.value = message(e)
+  } finally {
+    if (loadAbort === ctrl) loading.value = false
+  }
+}
+
+watch([() => props.mode, () => props.projectId, () => props.revision, reviewDays, activeSavedId], () => {
+  void loadData()
+}, { immediate: true })
+
+watch(() => props.revision, () => { void loadViewsList() }, { immediate: true })
+
+onBeforeUnmount(() => { loadAbort?.abort() })
+
+const activeSavedView = computed(() => savedViews.value.find(v => v.id === activeSavedId.value))
+
+const todaySections = computed(() => {
+  const d = todayData.value
+  if (!d) return []
+  return [
+    { key: 'overdue', label: t('已逾期'), tone: 'blocked', tasks: d.overdue ?? [] },
+    { key: 'dueToday', label: t('今日到期'), tone: 'waiting', tasks: d.dueToday ?? [] },
+    { key: 'doing', label: t('进行中'), tone: 'doing', tasks: d.doing ?? [] },
+    { key: 'review', label: t('待验收'), tone: 'review', tasks: d.review ?? [] },
+    { key: 'readyLeaves', label: t('可立即开始的末端任务'), tone: 'todo', tasks: d.readyLeaves ?? [] },
+  ].filter(s => s.tasks.length > 0)
+})
+
+const reviewSections = computed(() => {
+  const d = reviewData.value
+  if (!d) return []
+  return [
+    { key: 'completedRecently', label: t('近期已完成'), tone: 'done', tasks: d.completedRecently ?? [] },
+    { key: 'blocked', label: t('受阻任务'), tone: 'blocked', tasks: d.blocked ?? [] },
+    { key: 'waiting', label: t('等待中'), tone: 'waiting', tasks: d.waiting ?? [] },
+    { key: 'overdue', label: t('已逾期'), tone: 'blocked', tasks: d.overdue ?? [] },
+  ].filter(s => s.tasks.length > 0)
+})
+
+function openSavedView(id: number) {
+  activeSavedId.value = activeSavedId.value === id ? null : id
+}
+
+async function submitSavedView() {
+  const name = newViewName.value.trim()
+  const query = newViewQuery.value.trim()
+  if (!name || !query || savingView.value) return
+  savingView.value = true
+  error.value = ''
+  try {
+    const res = await dailyApi.createSavedView({ name, query, projectId: props.projectId })
+    savedViews.value = [...savedViews.value, res.view]
+    newViewName.value = ''
+    newViewQuery.value = ''
+    creatingView.value = false
+    activeSavedId.value = res.view.id
+  } catch (e) {
+    error.value = message(e)
+  } finally {
+    savingView.value = false
+  }
+}
+
+async function removeSavedView(id: number) {
+  if (savingView.value) return
+  savingView.value = true
+  error.value = ''
+  try {
+    await dailyApi.deleteSavedView(id)
+    savedViews.value = savedViews.value.filter(v => v.id !== id)
+    if (activeSavedId.value === id) activeSavedId.value = null
+  } catch (e) {
+    error.value = message(e)
+  } finally {
+    savingView.value = false
+  }
+}
+
+function toggleTaskDone(task: Task) {
+  if (props.busy || inheritsCompletion(task, props.index)) return
+  emit('status', task, toggledCompletion(task.status))
+}
+
+function stateOf(task: Task) {
+  const indexed = props.index.tasks.get(task.id) ?? task
+  return taskState(indexed, props.index)
+}
+</script>
+
+<template>
+  <section class="daily-shell" :aria-label="t(mode === 'today' ? '今日焦点' : '本周回顾')" data-testid="daily-focus-view">
+    <header class="daily-header">
+      <div class="daily-tabs" role="tablist" :aria-label="t('每日执行视图')">
+        <button type="button" role="tab" class="daily-tab"
+          :aria-selected="activeSavedId === null && mode === 'today'"
+          @click="activeSavedId = null; emit('switchMode', 'today')">
+          <Icon name="ready" :size="15" /><span>{{ t('今日焦点') }}</span>
+        </button>
+        <button type="button" role="tab" class="daily-tab"
+          :aria-selected="activeSavedId === null && mode === 'review'"
+          @click="activeSavedId = null; emit('switchMode', 'review')">
+          <Icon name="overview" :size="15" /><span>{{ t('本周回顾') }}</span>
+        </button>
+      </div>
+      <div class="daily-header-actions">
+        <select v-if="activeSavedId === null && mode === 'review'" v-model.number="reviewDays"
+          class="daily-days-select" :aria-label="t('回顾周期')">
+          <option :value="7">{{ t('近 7 天') }}</option>
+          <option :value="14">{{ t('近 14 天') }}</option>
+          <option :value="30">{{ t('近 30 天') }}</option>
+        </select>
+        <button type="button" class="button quiet daily-new-view" :aria-expanded="creatingView"
+          @click="creatingView = !creatingView">
+          <Icon name="plus" :size="14" />{{ t('新建筛选视图') }}
+        </button>
+      </div>
+    </header>
+
+    <div v-if="savedViews.length || creatingView" class="daily-saved-bar">
+      <div v-if="savedViews.length" class="daily-saved-pills" role="group" :aria-label="t('已保存的筛选视图')">
+        <div v-for="sv in savedViews" :key="sv.id" class="daily-saved-pill" :class="{ active: activeSavedId === sv.id }">
+          <button type="button" class="daily-saved-trigger" :aria-pressed="activeSavedId === sv.id"
+            :title="sv.query" @click="openSavedView(sv.id)">
+            <span>{{ sv.name }}</span>
+          </button>
+          <button type="button" class="daily-saved-delete" :aria-label="t('删除视图') + ' ' + sv.name"
+            :title="t('删除视图')" @click.stop="removeSavedView(sv.id)">
+            <Icon name="close" :size="11" />
+          </button>
+        </div>
+      </div>
+
+      <form v-if="creatingView" class="daily-create-view" @submit.prevent="submitSavedView">
+        <div class="daily-create-fields">
+          <input v-model="newViewName" type="text" maxlength="60" :aria-label="t('视图名称')"
+            :placeholder="t('视图名称，如：高优待办')" required>
+          <input v-model="newViewQuery" type="text" maxlength="300" :aria-label="t('筛选表达式')"
+            :placeholder="t('DSL 表达式，如：ready:true priority>=high')" required>
+          <button type="submit" class="button primary" :disabled="savingView || !newViewName.trim() || !newViewQuery.trim()">
+            {{ t('保存视图') }}
+          </button>
+        </div>
+        <div class="daily-presets">
+          <span>{{ t('快捷示例：') }}</span>
+          <button v-for="preset in savedViewPresets" :key="preset.query" type="button" class="daily-preset-chip"
+            @click="newViewName = newViewName || t(preset.label); newViewQuery = preset.query">
+            {{ t(preset.label) }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <div v-if="error" class="workspace-error" role="alert">
+      <Icon name="blocked" :size="16" /><span>{{ error }}</span>
+      <button type="button" class="text-button" @click="loadData">{{ t('重试') }}</button>
+    </div>
+
+    <div class="daily-scroll">
+      <template v-if="activeSavedView && customFilterData">
+        <div class="daily-filter-banner">
+          <div>
+            <h2>{{ activeSavedView.name }}</h2>
+            <code>{{ activeSavedView.query }}</code>
+          </div>
+          <span class="daily-stat-count">{{ t('{count} 项', { count: customFilterData.total }) }}</span>
+        </div>
+        <div v-if="customFilterData.tasks.length" class="daily-list">
+          <div v-for="task in customFilterData.tasks" :key="task.id" class="daily-row"
+            :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="stateOf(task)"
+            @click="emit('select', task.id)">
+            <button type="button" class="daily-check" :aria-label="t('切换完成状态') + ' ' + task.title"
+              :disabled="busy || inheritsCompletion(task, index)" @click.stop="toggleTaskDone(task)">
+              <Icon :name="stateOf(task)" :size="15" />
+            </button>
+            <div class="daily-row-main">
+              <span class="daily-row-title">{{ task.title }}</span>
+              <span class="daily-row-meta">
+                <span v-if="projects.get(task.projectId)" class="inline-project">
+                  <i :data-color="projects.get(task.projectId)!.color"></i>{{ projects.get(task.projectId)!.name }}
+                </span>
+                <span v-if="task.dueAt" class="daily-due" :class="{ overdue: isDateOverdue(task.dueAt) && task.status !== 'done' }">
+                  {{ formatShortDate(task.dueAt) }}
+                </span>
+                <span v-if="task.priority" class="board-priority" :data-priority="task.priority">{{ t(priorityLabels[task.priority]) }}</span>
+                <span v-for="tag in (task.tags ?? []).slice(0, 3)" :key="tag" class="daily-tag">#{{ tag }}</span>
+              </span>
+            </div>
+            <button type="button" class="icon-button daily-locate" :aria-label="t('在导图中定位')"
+              :title="t('在导图中定位')" @click.stop="emit('locate', task.id)">
+              <Icon name="focus" :size="14" />
+            </button>
+          </div>
+        </div>
+        <p v-else class="daily-empty">{{ t('没有符合该筛选表达式的任务') }}</p>
+      </template>
+
+      <template v-else-if="mode === 'today' && todayData">
+        <div class="daily-stats">
+          <div class="daily-stat" data-tone="blocked"><span>{{ t('已逾期') }}</span><strong>{{ todayData.counts.overdue }}</strong></div>
+          <div class="daily-stat" data-tone="waiting"><span>{{ t('今日到期') }}</span><strong>{{ todayData.counts.dueToday }}</strong></div>
+          <div class="daily-stat" data-tone="doing"><span>{{ t('进行中') }}</span><strong>{{ todayData.counts.doing }}</strong></div>
+          <div class="daily-stat" data-tone="review"><span>{{ t('待验收') }}</span><strong>{{ todayData.counts.review }}</strong></div>
+          <div class="daily-stat" data-tone="todo"><span>{{ t('可执行末端') }}</span><strong>{{ todayData.counts.readyLeaves }}</strong></div>
+        </div>
+        <template v-if="todaySections.length">
+          <section v-for="sec in todaySections" :key="sec.key" class="daily-section">
+            <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.tasks.length }}</small></h3>
+            <div class="daily-list">
+              <div v-for="task in sec.tasks" :key="task.id" class="daily-row"
+                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="stateOf(task)"
+                @click="emit('select', task.id)">
+                <button type="button" class="daily-check" :aria-label="t('切换完成状态') + ' ' + task.title"
+                  :disabled="busy || inheritsCompletion(task, index)" @click.stop="toggleTaskDone(task)">
+                  <Icon :name="stateOf(task)" :size="15" />
+                </button>
+                <div class="daily-row-main">
+                  <span class="daily-row-title">{{ task.title }}</span>
+                  <span class="daily-row-meta">
+                    <span v-if="projects.get(task.projectId)" class="inline-project">
+                      <i :data-color="projects.get(task.projectId)!.color"></i>{{ projects.get(task.projectId)!.name }}
+                    </span>
+                    <span v-if="task.dueAt" class="daily-due" :class="{ overdue: isDateOverdue(task.dueAt) && task.status !== 'done' }">
+                      {{ formatShortDate(task.dueAt) }}
+                    </span>
+                    <span v-if="task.priority" class="board-priority" :data-priority="task.priority">{{ t(priorityLabels[task.priority]) }}</span>
+                    <span v-for="tag in (task.tags ?? []).slice(0, 3)" :key="tag" class="daily-tag">#{{ tag }}</span>
+                    <span v-if="task.owner" class="node-owner">{{ task.owner }}</span>
+                  </span>
+                </div>
+                <button type="button" class="icon-button daily-locate" :aria-label="t('在导图中定位')"
+                  :title="t('在导图中定位')" @click.stop="emit('locate', task.id)">
+                  <Icon name="focus" :size="14" />
+                </button>
+              </div>
+            </div>
+          </section>
+        </template>
+        <p v-else class="daily-empty">{{ t('今日暂无待聚焦任务，一切井然有序。') }}</p>
+      </template>
+
+      <template v-else-if="mode === 'review' && reviewData">
+        <div class="daily-stats">
+          <div class="daily-stat" data-tone="done"><span>{{ t('近期完成') }}</span><strong>{{ reviewData.counts.completedRecently }}</strong></div>
+          <div class="daily-stat" data-tone="todo"><span>{{ t('活跃任务') }}</span><strong>{{ reviewData.counts.activeTasks }}</strong></div>
+          <div class="daily-stat" data-tone="blocked"><span>{{ t('受阻') }}</span><strong>{{ reviewData.counts.blocked }}</strong></div>
+          <div class="daily-stat" data-tone="waiting"><span>{{ t('等待中') }}</span><strong>{{ reviewData.counts.waiting }}</strong></div>
+          <div class="daily-stat" data-tone="blocked"><span>{{ t('已逾期') }}</span><strong>{{ reviewData.counts.overdue }}</strong></div>
+        </div>
+        <template v-if="reviewSections.length">
+          <section v-for="sec in reviewSections" :key="sec.key" class="daily-section">
+            <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.tasks.length }}</small></h3>
+            <div class="daily-list">
+              <div v-for="task in sec.tasks" :key="task.id" class="daily-row"
+                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="stateOf(task)"
+                @click="emit('select', task.id)">
+                <button type="button" class="daily-check" :aria-label="t('切换完成状态') + ' ' + task.title"
+                  :disabled="busy || inheritsCompletion(task, index)" @click.stop="toggleTaskDone(task)">
+                  <Icon :name="stateOf(task)" :size="15" />
+                </button>
+                <div class="daily-row-main">
+                  <span class="daily-row-title">{{ task.title }}</span>
+                  <span class="daily-row-meta">
+                    <span class="task-state" :data-state="stateOf(task)">{{ t(statusLabels[stateOf(task)]) }}</span>
+                    <span v-if="projects.get(task.projectId)" class="inline-project">
+                      <i :data-color="projects.get(task.projectId)!.color"></i>{{ projects.get(task.projectId)!.name }}
+                    </span>
+                    <span v-if="task.completedAt" class="daily-due">{{ formatShortDate(task.completedAt) }}</span>
+                    <span v-else-if="task.dueAt" class="daily-due" :class="{ overdue: isDateOverdue(task.dueAt) && task.status !== 'done' }">
+                      {{ formatShortDate(task.dueAt) }}
+                    </span>
+                  </span>
+                </div>
+                <button type="button" class="icon-button daily-locate" :aria-label="t('在导图中定位')"
+                  :title="t('在导图中定位')" @click.stop="emit('locate', task.id)">
+                  <Icon name="focus" :size="14" />
+                </button>
+              </div>
+            </div>
+          </section>
+        </template>
+        <p v-else class="daily-empty">{{ t('所选回顾周期内暂无记录。') }}</p>
+      </template>
+
+      <p v-else-if="loading" class="daily-empty">{{ t('正在加载…') }}</p>
+    </div>
+  </section>
+</template>
+
+<style>
+.daily-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 58px 24px 20px;
+  max-width: 920px;
+  width: 100%;
+  margin: 0 auto;
+  gap: 14px;
+}
+.daily-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ui-line-subtle);
+}
+.daily-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-control);
+}
+.daily-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 13px;
+  font-weight: 560;
+  cursor: pointer;
+}
+.daily-tab[aria-selected="true"] {
+  background: var(--ui-paper);
+  color: var(--ui-brand);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ui-ink) 8%, transparent);
+}
+.daily-header-actions { display: flex; align-items: center; gap: 8px; }
+.daily-days-select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font-size: 12px;
+}
+.daily-new-view { min-height: 30px; padding: 0 10px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.daily-saved-bar { display: grid; gap: 10px; }
+.daily-saved-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.daily-saved-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-surface-subtle);
+  overflow: hidden;
+}
+.daily-saved-pill.active {
+  background: var(--ui-selection);
+  border-color: color-mix(in srgb, var(--ui-brand) 40%, transparent);
+  color: var(--ui-brand);
+}
+.daily-saved-trigger {
+  min-height: 28px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+}
+.daily-saved-delete {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+.daily-saved-delete:hover { color: var(--ui-danger); background: var(--ui-danger-tint); }
+.daily-create-view {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-subtle);
+}
+.daily-create-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.daily-create-fields input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font-size: 12.5px;
+}
+.daily-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ui-muted); }
+.daily-preset-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-paper);
+  color: var(--ui-ink-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.daily-preset-chip:hover { background: var(--ui-hover); color: var(--ui-brand); }
+.daily-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding-bottom: 24px; scrollbar-width: thin; }
+.daily-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; }
+.daily-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line-subtle);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-subtle);
+}
+.daily-stat span { font-size: 11.5px; color: var(--ui-muted); }
+.daily-stat strong { font-size: 20px; font-weight: 680; font-variant-numeric: tabular-nums; color: var(--ui-ink); }
+.daily-stat[data-tone="blocked"] strong { color: var(--ui-blocked); }
+.daily-stat[data-tone="doing"] strong { color: var(--ui-doing); }
+.daily-stat[data-tone="waiting"] strong { color: var(--ui-waiting); }
+.daily-stat[data-tone="review"] strong { color: var(--ui-review); }
+.daily-stat[data-tone="done"] strong { color: var(--ui-done); }
+.daily-filter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-subtle);
+}
+.daily-filter-banner h2 { font-size: 15px; font-weight: 640; margin: 0 0 2px; }
+.daily-filter-banner code { font-size: 11.5px; color: var(--ui-muted); }
+.daily-stat-count { font-size: 12px; color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+.daily-section { display: grid; gap: 8px; }
+.daily-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 640;
+  color: var(--ui-muted);
+  margin: 0;
+}
+.daily-section h3[data-tone="blocked"] { color: var(--ui-blocked); }
+.daily-section h3[data-tone="doing"] { color: var(--ui-doing); }
+.daily-section h3[data-tone="waiting"] { color: var(--ui-waiting); }
+.daily-section h3[data-tone="review"] { color: var(--ui-review); }
+.daily-section h3[data-tone="done"] { color: var(--ui-done); }
+.daily-section h3 small { font-variant-numeric: tabular-nums; opacity: .75; }
+.daily-list { display: grid; gap: 6px; }
+.daily-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--ui-line-subtle);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-paper);
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.daily-row:hover { background: var(--ui-hover); border-color: var(--ui-line); }
+.daily-row.selected { background: var(--ui-selection); border-color: color-mix(in srgb, var(--ui-brand) 45%, transparent); }
+.daily-check {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--state-color, var(--ui-muted));
+  cursor: pointer;
+}
+.daily-check:hover:not(:disabled) { background: var(--ui-control); }
+.daily-row-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.daily-row-title { font-size: 13.5px; font-weight: 560; color: var(--ui-ink); overflow-wrap: anywhere; }
+.daily-row[data-state="done"] .daily-row-title { color: var(--ui-done-title); }
+.daily-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ui-muted); }
+.daily-due {
+  padding: 1px 6px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-control);
+  font-variant-numeric: tabular-nums;
+}
+.daily-due.overdue { background: var(--ui-tint-blocked); color: var(--ui-blocked); font-weight: 600; }
+.daily-tag {
+  padding: 1px 6px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-brand-wash);
+  color: var(--ui-brand);
+  font-size: 11px;
+}
+.daily-locate { flex: none; width: 28px; height: 28px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
+.daily-locate:hover { background: var(--ui-paper); color: var(--ui-brand); }
+.daily-empty { text-align: center; padding: 36px 12px; color: var(--ui-muted); font-size: 13px; }
+@media (max-width: 640px) {
+  .daily-shell { padding: 54px 14px 16px; }
+}
+</style>

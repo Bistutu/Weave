@@ -3,6 +3,8 @@ import { message, send, workspaceResourceURL } from './api.ts'
 import { tText as t } from './localeText.ts'
 import { createBackupImporter } from './backupImport.ts'
 import type { BackupImport } from './backupImport.ts'
+import { dailyApi } from './dailyViews.ts'
+import type { LocalSnapshotInfo } from './dailyViews.ts'
 import { workspaceChannel } from './useWorkspaceSync.ts'
 
 export function announceWorkspaceImport(revision: number) {
@@ -24,10 +26,12 @@ function downloadBackup(url: string) {
 export function createWorkspaceBackup(storage?: Parameters<typeof createBackupImporter>[0], download = downloadBackup) {
   const input = ref<HTMLInputElement>()
   const selectedFile = shallowRef<File>()
-  const pending = ref<'save' | 'import'>()
+  const pending = ref<'save' | 'import' | 'snapshot'>()
   const notice = ref('')
   const error = ref('')
   const retry = ref(false)
+  const snapshots = shallowRef<LocalSnapshotInfo[]>([])
+  const snapshotsLoading = ref(false)
   let transfer: AbortController | undefined
   let recovery: AbortController | undefined
   let disposed = false
@@ -101,12 +105,39 @@ export function createWorkspaceBackup(storage?: Parameters<typeof createBackupIm
     }
   }
 
+  async function loadSnapshots() {
+    if (disposed || snapshotsLoading.value) return
+    snapshotsLoading.value = true
+    try {
+      const list = await dailyApi.listSnapshots()
+      if (!disposed) snapshots.value = list
+    } catch { /* Keep backup actions available even if listing fails. */ }
+    finally { snapshotsLoading.value = false }
+  }
+
+  async function createSnapshot() {
+    if (disposed || pending.value) return
+    pending.value = 'snapshot'
+    notice.value = ''
+    error.value = ''
+    try {
+      const reply = await dailyApi.createSnapshot()
+      if (disposed) return
+      notice.value = t('已创建本地快照 {name}。', { name: reply.snapshot.name })
+      await loadSnapshots()
+    } catch (e) {
+      if (!disposed) error.value = message(e)
+    } finally {
+      pending.value = undefined
+    }
+  }
+
   function dispose() {
     disposed = true
     transfer?.abort()
     recovery?.abort()
   }
-  return { input, selectedFile, pending, notice, error, retry, chooseFile, transferBackup, recoverImport, dispose }
+  return { input, selectedFile, pending, notice, error, retry, snapshots, snapshotsLoading, chooseFile, transferBackup, recoverImport, loadSnapshots, createSnapshot, dispose }
 }
 
 export function useWorkspaceBackup() {

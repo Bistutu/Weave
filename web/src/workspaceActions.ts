@@ -7,7 +7,7 @@ import { parseView } from './model.ts'
 import type { Change, Filter, Project, Status, Task, TaskIndex, TopicMoveGroup, ViewState } from './model.ts'
 import { projectKey, topicKey } from './outline.ts'
 import type { Outline } from './outline.ts'
-import type { MainWorkspaceView } from './workspaceViews.ts'
+import type { MainWorkspaceView, WorkspaceView } from './workspaceViews.ts'
 import type { HistoryCommand, HistoryStep, TaskMarks, TaskUndo, TaskWrite } from './taskUndo.ts'
 import type { CommitTask, createTaskHistoryReplay, TaskWriteModule } from './taskHistoryReplay.ts'
 import type { TaskDestination } from './taskCreation.ts'
@@ -73,7 +73,7 @@ export interface AppActionHost {
   reviewOrigin: () => ViewState | undefined
   rememberLeavingView: (next: ViewState['view']) => void
   previousView: (view: MainWorkspaceView) => ViewState | undefined
-  switchView: (view: MainWorkspaceView | 'leaves', terminalBranch?: number) => Promise<void>
+  switchView: (view: WorkspaceView, terminalBranch?: number) => Promise<void>
   reviewingRelatedTask: (id: number) => boolean
   navigate: (fields: Partial<ViewState>, replace?: boolean) => void
   navigateScope: (filter: Filter, projectId: number | null, follow?: () => boolean) => Promise<void>
@@ -219,11 +219,16 @@ export async function runPastePlan(ctx: AppActionHost, text: string, projectId: 
 }
 
 export async function runLocateInDiagram(ctx: AppActionHost, id: number) {
-  if (ctx.state.view === 'board') {
+  if (ctx.state.view === 'board' || ctx.state.view === 'today' || ctx.state.view === 'review') {
     const destination = ctx.inspector.value?.destinationInDiagram(ctx.previousView('mind')?.branch)
-    if (!destination) return
-    ctx.searchOpen.value = false
-    ctx.navigate(destination)
+    if (destination) {
+      ctx.searchOpen.value = false
+      ctx.navigate(destination)
+    } else {
+      const task = ctx.index.value.tasks.get(id)
+      ctx.searchOpen.value = false
+      ctx.navigate({ view: 'mind', project: task?.projectId ?? ctx.state.project, branch: null, task: id })
+    }
   } else if (ctx.state.view === 'leaves') await ctx.switchView('mind')
   else if (!await ctx.leaveCanvas()) return
   if (ctx.state.view !== 'leaves') {
@@ -291,7 +296,7 @@ export async function runReplayTaskChange(
   await cached.fn(history, command)
 }
 
-export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView | 'leaves', terminalBranch?: number) {
+export async function runSwitchView(ctx: AppActionHost, view: WorkspaceView, terminalBranch?: number) {
   if (ctx.state.view === view) { ctx.closePopups(); return }
   if (!await ctx.leaveCanvas()) return
   if (view === 'leaves' && !ctx.hasTerminals()) {
@@ -307,6 +312,9 @@ export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView 
     const branch = terminalBranch ?? ctx.state.branch
     const project = terminalBranch ? ctx.index.value.tasks.get(terminalBranch)?.projectId ?? ctx.state.project : ctx.state.project
     ctx.navigate({ view, branch, project })
+  } else if (view === 'today' || view === 'review') {
+    ctx.searchOpen.value = false
+    ctx.navigate({ view, branch: null, task: null })
   } else if (view === 'board' || from === 'board') {
     const destination = ctx.previousView(view)
     ctx.searchOpen.value = false
@@ -346,12 +354,12 @@ export async function runAcceptImages(
 }
 
 export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
-  if (ctx.state.view === 'board') {
+  if (ctx.state.view === 'board' || ctx.state.view === 'today' || ctx.state.view === 'review') {
     const task = ctx.state.task
     ctx.selectTask(null)
     const canRestore = ctx.captureViewFocus()
     void nextTick(async () => {
-      if (!canRestore() || (task && await ctx.board.value?.focusTask(task))) return
+      if (!canRestore() || (task && ctx.state.view === 'board' && await ctx.board.value?.focusTask(task))) return
       if (canRestore()) focusNav()
     })
   } else {

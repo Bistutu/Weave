@@ -1,0 +1,218 @@
+import type { Project, Task } from './model.ts'
+import type { MindAlign, Theme } from './preferences.ts'
+import type { WorkspaceView } from './workspaceViews.ts'
+
+export type CommandGroup = 'recent' | 'views' | 'actions' | 'projects' | 'tasks'
+
+export interface CommandItem {
+  id: string
+  group: CommandGroup
+  label: string
+  hint?: string
+  shortcut?: string
+  icon: string
+  keywords?: string
+  run: () => void
+}
+
+export interface CommandPaletteContext {
+  projects: readonly Project[]
+  tasks: readonly Task[]
+  projectCounts: ReadonlyMap<number, number>
+  currentView: WorkspaceView
+  theme: Theme
+  mindAlign: MindAlign
+  t: (text: string, vars?: Record<string, string | number>) => string
+  switchView: (view: WorkspaceView) => void
+  jumpToProject: (projectId: number) => void
+  jumpToTask: (taskId: number) => void
+  createTask: () => void
+  createProject: () => void
+  cycleTheme: () => void
+  toggleMindAlign: () => void
+  openSettings: () => void
+  createSnapshot: () => void
+}
+
+export const recentCommandsKey = 'weave.commandPalette.recent'
+const maxStoredRecent = 5
+const maxShownRecent = 3
+const maxTaskResults = 12
+
+type SimpleStorage = Pick<Storage, 'getItem' | 'setItem'>
+
+export function readRecentCommands(storage: SimpleStorage): string[] {
+  try {
+    const raw = JSON.parse(storage.getItem(recentCommandsKey) ?? '[]')
+    if (!Array.isArray(raw)) return []
+    return raw.filter((item): item is string => typeof item === 'string' && item.length > 0).slice(0, maxStoredRecent)
+  } catch {
+    return []
+  }
+}
+
+export function recordRecentCommand(storage: SimpleStorage, id: string): string[] {
+  const next = [id, ...readRecentCommands(storage).filter(item => item !== id)].slice(0, maxStoredRecent)
+  try { storage.setItem(recentCommandsKey, JSON.stringify(next)) } catch { /* ignore quota */ }
+  return next
+}
+
+/**
+ * Lightweight fuzzy scorer supporting substring matches, word boundaries, and ordered subsequences
+ * across both Latin and CJK strings. Returns 0 when unmatched.
+ */
+export function fuzzyScore(query: string, target: string): number {
+  const q = query.trim().toLowerCase()
+  if (!q) return 1
+  const text = target.toLowerCase()
+  const direct = text.indexOf(q)
+  if (direct >= 0) {
+    const boundary = direct === 0 || /[\s·/_-]/.test(text[direct - 1]) ? 30 : 0
+    return 100 + boundary - Math.min(direct, 50) + (q.length / Math.max(1, text.length)) * 20
+  }
+  let qi = 0
+  let score = 0
+  let consecutive = 0
+  for (let ti = 0; ti < text.length && qi < q.length; ti++) {
+    if (text[ti] === q[qi]) {
+      qi++
+      consecutive++
+      const boundary = ti === 0 || /[\s·/_-]/.test(text[ti - 1]) ? 8 : 0
+      score += 5 + consecutive * 3 + boundary
+    } else {
+      consecutive = 0
+    }
+  }
+  return qi === q.length ? score : 0
+}
+
+export const groupLabels: Record<CommandGroup, string> = {
+  recent: '最近使用',
+  views: '视图切换',
+  actions: '快捷操作',
+  projects: '项目',
+  tasks: '任务',
+}
+
+export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandItem[] {
+  const { t } = ctx
+  const items: CommandItem[] = [
+    { id: 'view:mind', group: 'views', label: t('任务导图'), icon: 'mind', keywords: 'mind map outline 导图', run: () => ctx.switchView('mind') },
+    { id: 'view:map', group: 'views', label: t('依赖图'), shortcut: 'G', icon: 'map', keywords: 'dependency dagre graph 依赖', run: () => ctx.switchView('map') },
+    { id: 'view:leaves', group: 'views', label: t('末端任务'), shortcut: 'L', icon: 'branch', keywords: 'leaves terminal 末端', run: () => ctx.switchView('leaves') },
+    { id: 'view:board', group: 'views', label: t('看板'), icon: 'board', keywords: 'kanban board 看板', run: () => ctx.switchView('board') },
+    { id: 'view:today', group: 'views', label: t('今日焦点'), icon: 'ready', keywords: 'today focus daily 今日 焦点', run: () => ctx.switchView('today') },
+    { id: 'view:review', group: 'views', label: t('本周回顾'), icon: 'overview', keywords: 'weekly review summary 回顾 周报', run: () => ctx.switchView('review') },
+
+    { id: 'action:new-task', group: 'actions', label: t('新建任务'), shortcut: '⌘N', icon: 'plus', keywords: 'create add task 新建 任务', run: ctx.createTask },
+    { id: 'action:new-project', group: 'actions', label: t('新建项目'), icon: 'project', keywords: 'create add project 新建 项目', run: ctx.createProject },
+    {
+      id: 'action:toggle-theme',
+      group: 'actions',
+      label: t('切换外观主题'),
+      hint: t(ctx.theme === 'dark' ? '暗色' : ctx.theme === 'light' ? '亮色' : '跟随系统'),
+      icon: 'controls',
+      keywords: 'theme light dark appearance 主题 暗色 亮色',
+      run: ctx.cycleTheme,
+    },
+    {
+      id: 'action:toggle-align',
+      group: 'actions',
+      label: t('切换导图紧凑居中布局'),
+      hint: t(ctx.mindAlign === 'compact' ? '紧凑居中' : '顶对齐'),
+      icon: 'mind',
+      keywords: 'flextree compact align top layout 紧凑 居中 顶对齐 布局',
+      run: ctx.toggleMindAlign,
+    },
+    { id: 'action:settings', group: 'actions', label: t('打开设置'), shortcut: '⌘,', icon: 'settings', keywords: 'settings preferences 设置', run: ctx.openSettings },
+    { id: 'action:snapshot', group: 'actions', label: t('创建本地安全快照'), icon: 'export', keywords: 'backup snapshot local 备份 快照', run: ctx.createSnapshot },
+  ]
+
+  const activeProjects = ctx.projects.filter(p => !p.archived)
+  const archivedProjects = ctx.projects.filter(p => p.archived)
+  for (const project of [...activeProjects, ...archivedProjects]) {
+    const count = ctx.projectCounts.get(project.id) ?? 0
+    items.push({
+      id: `project:${project.id}`,
+      group: 'projects',
+      label: project.name,
+      hint: project.archived ? t('已归档') : t('{count} 项', { count }),
+      icon: 'project',
+      keywords: project.archived ? 'archived 归档' : undefined,
+      run: () => ctx.jumpToProject(project.id),
+    })
+  }
+
+  const projectNames = new Map(ctx.projects.map(p => [p.id, p.name]))
+  for (const task of ctx.tasks) {
+    const pName = projectNames.get(task.projectId) ?? ''
+    items.push({
+      id: `task:${task.id}`,
+      group: 'tasks',
+      label: task.title,
+      hint: pName ? `${pName} · #${task.id}` : `#${task.id}`,
+      icon: task.status,
+      keywords: [task.owner, ...(task.tags ?? []), `#${task.id}`, pName].filter(Boolean).join(' '),
+      run: () => ctx.jumpToTask(task.id),
+    })
+  }
+  return items
+}
+
+export interface CommandSection {
+  group: CommandGroup
+  label: string
+  items: CommandItem[]
+}
+
+export function filterCommandSections(
+  allItems: readonly CommandItem[],
+  query: string,
+  recentIds: readonly string[],
+  t: (text: string) => string,
+): CommandSection[] {
+  const trimmed = query.trim()
+  if (!trimmed) {
+    const byId = new Map(allItems.map(item => [item.id, item]))
+    const recents = recentIds
+      .map(id => byId.get(id))
+      .filter((item): item is CommandItem => Boolean(item))
+      .slice(0, maxShownRecent)
+      .map(item => ({ ...item, group: 'recent' as const }))
+    const sections: CommandSection[] = []
+    if (recents.length) sections.push({ group: 'recent', label: t(groupLabels.recent), items: recents })
+    for (const group of ['views', 'actions', 'projects', 'tasks'] as const) {
+      const grouped = allItems.filter(item => item.group === group)
+      const limited = group === 'tasks' ? grouped.slice(0, 6) : grouped
+      if (limited.length) sections.push({ group, label: t(groupLabels[group]), items: limited })
+    }
+    return sections
+  }
+
+  const byGroup = new Map<CommandGroup, { item: CommandItem; score: number }[]>()
+  for (const item of allItems) {
+    const best = Math.max(
+      fuzzyScore(trimmed, item.label),
+      item.hint ? fuzzyScore(trimmed, item.hint) * .85 : 0,
+      item.keywords ? fuzzyScore(trimmed, item.keywords) * .8 : 0,
+    )
+    if (best <= 0) continue
+    const list = byGroup.get(item.group)
+    if (list) list.push({ item, score: best })
+    else byGroup.set(item.group, [{ item, score: best }])
+  }
+
+  const sections: CommandSection[] = []
+  for (const group of ['views', 'actions', 'projects', 'tasks'] as const) {
+    const scored = byGroup.get(group)
+    if (!scored?.length) continue
+    scored.sort((a, b) => b.score - a.score)
+    const limit = group === 'tasks' ? maxTaskResults : scored.length
+    sections.push({
+      group,
+      label: t(groupLabels[group]),
+      items: scored.slice(0, limit).map(entry => entry.item),
+    })
+  }
+  return sections
+}

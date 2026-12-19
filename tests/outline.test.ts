@@ -702,9 +702,12 @@ test('fits a readable overview and falls back to width on long or deep diagrams'
   assert.deepEqual(fitDiagram({ width: 332, height: 380615 }, viewport), { zoom: 1, overview: false })
   assert.deepEqual(fitDiagram({ width: 1200, height: 4000 }, viewport), { zoom: .94, overview: false })
   assert.deepEqual(fitDiagram({ width: 1646, height: 223 }, viewport), { zoom: .69, overview: true })
-  assert.deepEqual(fitDiagram({ width: 2400, height: 223 }, viewport), { zoom: .55, overview: false })
+  assert.deepEqual(fitDiagram({ width: 2400, height: 223 }, viewport), { zoom: .47, overview: true })
+  assert.deepEqual(fitDiagram({ width: 5000, height: 223 }, viewport), { zoom: .25, overview: false })
   assert.deepEqual(fitDiagram({ width: 1000, height: 1000 }, { width: 562, height: 562 }),
     { zoom: .55, overview: true })
+  assert.deepEqual(fitDiagram({ width: 1000, height: 1000 }, { width: 262, height: 262 }),
+    { zoom: .25, overview: true })
 })
 
 test('computes bottom-up parent progress rollups and hides redundant single-project heading when requested', () => {
@@ -769,7 +772,7 @@ test('ignores a pending fit when the view has opened another project', async () 
   const before = layoutOutline(outline(projects, small, { projectId: 1 }), new Set())
   const after = layoutOutline(outline(projects, small, { projectId: 2 }), new Set())
   const outcomes: unknown[][] = []
-  for (const width of [1000, 240]) {
+  for (const width of [1000, 120]) {
     const scene = shallowRef(before)
     const selected = ref('t3')
     const zoom = ref(1.5)
@@ -799,7 +802,7 @@ test('ignores a pending fit when the view has opened another project', async () 
     await fitting
     outcomes.push(actions)
   }
-  assert.deepEqual(outcomes, [['read'], ['read', .55]])
+  assert.deepEqual(outcomes, [['read'], ['read', .25]])
 })
 
 test('fits a narrow viewport after cards reflow in the same diagram', async () => {
@@ -810,7 +813,7 @@ test('fits a narrow viewport after cards reflow in the same diagram', async () =
   const actions: unknown[] = []
   const body = {}
   const viewport = {
-    clientWidth: 240, clientHeight: 800,
+    clientWidth: 120, clientHeight: 800,
     ownerDocument: { body, activeElement: body },
     querySelector(selector: string) {
       return { focus: (options: FocusOptions) => actions.push([selector, options]) }
@@ -826,7 +829,7 @@ test('fits a narrow viewport after cards reflow in the same diagram', async () =
     readCamera() {},
     scrolled() { assert.fail('the diagram needs a reading-size viewport') },
   }, selected.value)
-  assert.equal(zoom.value, .55)
+  assert.equal(zoom.value, .25)
   assert.deepEqual(actions, ['t3', ['[data-mind-key="t3"]', { preventScroll: true }]])
 })
 

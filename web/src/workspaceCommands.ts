@@ -1,12 +1,12 @@
 import { isComposing, isMac } from './shortcuts.ts'
 
 export const workspaceCommands = {
-  settings: ',', newTask: 'n', search: 'f', fit: '0', zoomActual: '1', zoomIn: '+', zoomOut: '-', undo: 'z', redo: 'y',
+  settings: ',', newTask: 'n', search: 'f', palette: 'k', fit: '0', zoomActual: '1', zoomIn: '+', zoomOut: '-', undo: 'z', redo: 'y',
 } as const
 
 export type WorkspaceCommand = keyof typeof workspaceCommands
 
-const directCommands = new Map<string, WorkspaceCommand>([['k', 'search']])
+const directCommands = new Map<string, WorkspaceCommand>()
 for (const [cmd, key] of Object.entries(workspaceCommands) as [WorkspaceCommand, string][]) {
   if (cmd !== 'zoomIn' && cmd !== 'zoomOut' && cmd !== 'redo') directCommands.set(key, cmd)
 }

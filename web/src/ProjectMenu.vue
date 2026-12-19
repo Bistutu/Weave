@@ -5,7 +5,7 @@ import type { Project } from './model'
 import { shortcutLabel, shortcutName } from './shortcuts'
 import { t } from './locale'
 
-export type ProjectMenuAction = 'edit' | 'add' | 'up' | 'down' | 'remove'
+export type ProjectMenuAction = 'edit' | 'add' | 'up' | 'down' | 'archive' | 'remove'
 
 const props = defineProps<{
   menu: { project: Project; e: MouseEvent | KeyboardEvent }
@@ -16,6 +16,7 @@ const emit = defineEmits<{
   edit: [project: Project, remove?: boolean]
   add: [projectId: number]
   move: [projectId: number, down: boolean]
+  archive: [project: Project]
 }>()
 
 const triggerButton = () => (props.menu.e.target as Element | null)?.closest<HTMLElement>('button')
@@ -32,6 +33,7 @@ function run(action: ProjectMenuAction) {
   emit('close')
   if (action === 'add') emit('add', p.id)
   else if (action === 'up' || action === 'down') emit('move', p.id, action === 'down')
+  else if (action === 'archive') emit('archive', p)
   else emit('edit', p, action === 'remove')
 }
 
@@ -113,6 +115,9 @@ watch(() => props.menu, placeMenu, { flush: 'post' })
       </button>
     </template>
     <div class="menu-rule" role="separator"></div>
+    <button type="button" role="menuitem" @click="run('archive')">
+      <Icon name="export" :size="15" /><span>{{ t(menu.project.archived ? '取消归档' : '归档项目') }}</span>
+    </button>
     <button type="button" role="menuitem" class="danger-text" @click="run('remove')">
       <Icon name="trash" :size="15" /><span>{{ t('删除项目…') }}</span>
     </button>

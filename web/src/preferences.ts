@@ -3,6 +3,7 @@ import type { mainWorkspaceViews } from './workspaceViews.ts'
 
 export type Background = 'plain' | 'dots'
 export type CardSize = 'compact' | 'roomy'
+export type MindAlign = 'top' | 'compact'
 export type MotionStyle = 'expressive' | 'quiet' | 'reduced'
 export type Theme = 'system' | 'light' | 'dark'
 export type Locale = 'zh-CN' | 'en'
@@ -22,6 +23,7 @@ export interface Preferences {
   cardFontSize: CardFontSize
   showOwner: boolean
   showLevels: boolean
+  mindAlign: MindAlign
 }
 
 export const preferencesKey = 'parallel.preferences'
@@ -38,6 +40,7 @@ export const defaultPreferences = {
   cardFontSize: 14,
   showOwner: true,
   showLevels: true,
+  mindAlign: 'top',
 } as const satisfies Preferences
 
 type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>
@@ -64,6 +67,7 @@ export function readPreferences(storage: PreferenceStorage): Preferences {
       cardFontSize: cardFontSizes.find(size => size === value?.cardFontSize) ?? 14,
       showOwner: value?.showOwner !== false,
       showLevels: value?.showLevels !== false,
+      mindAlign: value?.mindAlign === 'compact' ? 'compact' : 'top',
     }
   } catch { return { ...defaultPreferences } }
 }
