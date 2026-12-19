@@ -1879,7 +1879,7 @@ test('opens shortcuts on demand and filters with ancestor context', async ({ app
   await expect(help.getByRole('group', { name: '导图方向键' })).toContainText('下一级')
   await expect(help.locator('kbd[aria-label="Shift + Tab"]')).toBeVisible()
   await page.keyboard.press('Escape')
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f')
   const search = page.getByRole('searchbox', { name: '搜索任务' })
   await search.fill('截图复评与验收')
   await expect(node(page, '实现浏览器翻译入口')).toHaveClass(/context/)
@@ -1952,7 +1952,7 @@ test('returns focus to the canvas so Tab can reach controls', async ({ app, page
   await select(page, '确认翻译交互方案')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('mind-scroll')).toBeFocused()
-  for (const name of ['工作区选项', '新建任务', '打开任务搜索', '看板', '末端任务', '依赖图', '任务导图']) {
+  for (const name of ['工作区选项', '新建任务', '打开任务搜索', '本周回顾', '今日焦点', '看板', '末端任务', '依赖图', '任务导图']) {
     await page.keyboard.press('Shift+Tab')
     await expect(page.getByRole('button', { name, exact: true })).toBeFocused()
   }
