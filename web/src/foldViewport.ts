@@ -24,7 +24,7 @@ export interface MindFoldHost {
     holdPosition: (from: string, key?: string) => void
     reveal: (key: string, selector?: string, center?: boolean, anchored?: boolean) => Promise<unknown>
   }
-  groupForTask: (id: string) => { key: string } | undefined
+  groupForTask: (id: string) => { key: string; members?: readonly { topic: { key: string } }[] } | undefined
   choose: (key: string, focus?: boolean, keep?: boolean, anchored?: boolean) => void
 }
 
@@ -55,7 +55,8 @@ export async function runFoldCompleted(ctx: MindFoldHost, id: string) {
     await ctx.camera.prepareFold()
     const group = ctx.groupForTask(id)
     if (ctx.diagramKey.value !== scope || ctx.active.value !== selected || !group || !ctx.scene.value.nodes.has(id)) return
-    ctx.camera.holdPosition(id, group.key)
+    const anchor = group.members?.[0]?.topic.key ?? id
+    ctx.camera.holdPosition(anchor, group.key)
     const s = new Set(ctx.revealedColumns.value); if (s.delete(group.key)) ctx.revealedColumns.value = s
     if (!ctx.solo.value) ctx.props.folds.setColumn(group.key, true)
     ctx.choose(group.key, true, false, true)
@@ -123,8 +124,9 @@ export function createFoldViewport(scene: ComputedRef<MindScene>, frame: Ref<Cam
 
   return {
     extent,
-    hold(key: string, point: Point) {
-      anchor.value = { root: scene.value.root.topic.key, key, frame: frame.value, origin: origin.value, point }
+    holding: () => Boolean(anchor.value),
+    hold(key: string, point: Point, heldOrigin = origin.value) {
+      anchor.value = { root: scene.value.root.topic.key, key, frame: frame.value, origin: heldOrigin, point }
     },
     commit(el?: HTMLElement) {
       const held = anchor.value

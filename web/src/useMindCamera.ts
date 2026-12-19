@@ -412,9 +412,11 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     const el = viewport.value
     const node = scene.value.nodes.get(key)
     if (!el || !node) return
-    if (anchored && selector) {
-      const target = el.querySelector<HTMLElement>(selector)
-      if (target) { target.focus({ preventScroll: true }); return }
+    if (anchored) {
+      const target = selector ? el.querySelector<HTMLElement>(selector) : null
+      if (target) { target.focus({ preventScroll: true }); return target }
+      if (selector) el.focus({ preventScroll: true })
+      return
     }
     readCamera()
     const before = camera.value, { width: vw, height: vh } = before, scale = zoom.value, box = cardBox(node)
@@ -524,6 +526,13 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     foldViewport.value?.hold(key, coordinates(node))
   }
 
+  watch(scene, (next, previous) => {
+    if (pendingPosition || !viewport.value || !foldViewport.value || foldViewport.value.holding()) return
+    if (previous.root.topic.key !== next.root.topic.key) return
+    if ((next.foldedTasks?.size ?? 0) <= (previous.foldedTasks?.size ?? 0)) return
+    readCamera()
+    foldViewport.value.hold(previous.root.topic.key, previous.root, originFor(previous))
+  })
   watch(scene, (next, previous) => {
     if (pendingPosition) { finishMotion(); return }
     const sameRoot = previous.root.topic.key === next.root.topic.key, el = viewport.value, held = foldViewport.value?.commit(el)

@@ -174,4 +174,65 @@ test.describe('motion and rich preview', () => {
     const richBox = (await midCard.boundingBox())!
     expect(richBox.height).toBeLessThanOrEqual(112)
   })
+
+  test('任务导图: collapsing completed siblings or auto-folding a far completed card keeps viewport rock-steady without jumping to the first completed item', async ({ app, page, request }) => {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    const { projects: [project] } = await requestJSON<{ projects: { id: number }[] }>(request, app, '/api/projects', {
+      name: '稳定收起验证', color: 'blue',
+    })
+    const { tasks: [release] } = await requestJSON<{ tasks: { id: number }[] }>(request, app, '/api/tasks', {
+      projectId: project.id, parentId: 0, status: 'todo', titles: ['0.0.44 版本发布'],
+    })
+    await requestJSON<{ tasks: { id: number }[] }>(request, app, '/api/tasks', {
+      projectId: project.id, parentId: release.id, status: 'done', titles: ['首个已完成'],
+    })
+    const { tasks: todos } = await requestJSON<{ tasks: { id: number }[] }>(request, app, '/api/tasks', {
+      projectId: project.id, parentId: release.id, status: 'todo',
+      titles: Array.from({ length: 18 }, (_, i) => `进行项 ${i + 1}`),
+    })
+    const { tasks: [lateDone] } = await requestJSON<{ tasks: { id: number }[] }>(request, app, '/api/tasks', {
+      projectId: project.id, parentId: release.id, status: 'done', titles: ['底部已完成'],
+    })
+    const { tasks: [farTodo] } = await requestJSON<{ tasks: { id: number }[] }>(request, app, '/api/tasks', {
+      projectId: project.id, parentId: release.id, status: 'todo', titles: ['底部待完成'],
+    })
+
+    await openMind(page, app, `project=${project.id}`)
+    const view = page.getByTestId('mind-scroll')
+    await view.evaluate(el => el.scrollTo(0, el.scrollHeight))
+    await expect(page.locator(`[data-mind-key="t${lateDone.id}"]`)).toBeInViewport()
+
+    const neighbor = page.locator(`[data-mind-key="t${todos[16].id}"]`)
+    const beforeCollectTop = await view.evaluate(el => Math.round(el.scrollTop))
+    const beforeCollectY = Math.round((await neighbor.boundingBox())!.y)
+
+    // 1. Clicking .completed-collect on a far non-first completed item must not jump viewport up to the first completed item.
+    await page.locator(`[data-mind-key="t${lateDone.id}"]`).hover()
+    await page.locator('.completed-collect').click()
+    await expect(page.locator(`[data-mind-key="t${lateDone.id}"]`)).toHaveCount(0)
+    await expect(view).toHaveAttribute('data-moving', 'false')
+    expect(await view.evaluate(el => Math.round(el.scrollTop))).toBe(beforeCollectTop)
+    expect(Math.abs(Math.round((await neighbor.boundingBox())!.y) - beforeCollectY)).toBeLessThanOrEqual(40)
+
+    // 2. Marking a far task done while the completed group is folded off-screen above must neither clamp nor jump to top.
+    const beforeCompleteTop = await view.evaluate(el => Math.round(el.scrollTop))
+    const beforeCompleteY = Math.round((await neighbor.boundingBox())!.y)
+    const scrollSamples: number[] = []
+    await page.evaluate(() => {
+      const el = document.querySelector('.mind-scroll')!
+      ;(window as unknown as { __st: number[] }).__st = [Math.round(el.scrollTop)]
+      const onScroll = () => (window as unknown as { __st: number[] }).__st.push(Math.round(el.scrollTop))
+      el.addEventListener('scroll', onScroll, true)
+      ;(window as unknown as { __stopSt: () => void }).__stopSt = () => el.removeEventListener('scroll', onScroll, true)
+    })
+    await page.locator(`[data-mind-key="t${farTodo.id}"] .mind-check`).click()
+    await expect(page.locator(`[data-mind-key="t${farTodo.id}"]`)).toHaveCount(0)
+    await expect(view).toHaveAttribute('data-moving', 'false')
+    scrollSamples.push(...await page.evaluate(() => {
+      ;(window as unknown as { __stopSt: () => void }).__stopSt()
+      return (window as unknown as { __st: number[] }).__st
+    }))
+    expect(scrollSamples.every(top => top === beforeCompleteTop)).toBe(true)
+    expect(Math.round((await neighbor.boundingBox())!.y)).toBe(beforeCompleteY)
+  })
 })

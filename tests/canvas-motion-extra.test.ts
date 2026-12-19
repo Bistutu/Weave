@@ -43,11 +43,16 @@ test('createFoldViewport resets retained room and syncs when commit has no ancho
   const content = computed(() => ({ width: 500, height: 400 }))
   const viewport = createFoldViewport(scene, frame, zoom, origin, content)
 
+  assert.equal(viewport.holding(), false)
   assert.equal(viewport.commit(), undefined)
   viewport.hold('t1', { x: 10, y: 10 })
+  assert.equal(viewport.holding(), true)
   assert.equal(viewport.commit(), undefined)
-  viewport.hold('t1', { x: 10, y: 10 })
+  assert.equal(viewport.holding(), false)
+  viewport.hold('t1', { x: 10, y: 10 }, { x: 8, y: 12 })
+  assert.equal(viewport.holding(), true)
   viewport.reset()
+  assert.equal(viewport.holding(), false)
   assert.deepEqual(viewport.extent.value, { width: 500, height: 400 })
 })
 
