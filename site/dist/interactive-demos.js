@@ -15,6 +15,8 @@
 
   const STATE_ORDER = ['todo', 'doing', 'waiting', 'review', 'done']
 
+  const IS_MAC = (navigator.platform || navigator.userAgent || '').toLowerCase().includes('mac')
+
   function el(tag, className, text) {
     const node = document.createElement(tag)
     if (className) node.className = className
@@ -24,18 +26,41 @@
 
   // =========================================================================
   // 1. FOUR-VIEW SYNCED WORKSPACE SHOWCASE (used on homepage & docs)
+  //    v0.9.0 Interactive Superpowers:
+  //    - Flextree Compact / Two-Sided / Org-Chart layout toggle
+  //    - Live HITL Agent Review (Approve -> real-time downstream Blocked unlock)
+  //    - ⌘K / Ctrl+K Quick Command Bar
   // =========================================================================
+  const viewsDemoControllers = new WeakMap()
+
+  function createInitialTasks() {
+    return [
+      { id: 'spec', zh: '确认接口与数据结构', en: 'Confirm schema & API', branchZh: '核心开发', branchEn: 'Core Build', owner: 'Me', status: 'done', leaf: false, deps: [], priority: 1 },
+      {
+        id: 'api', zh: '实现本地 SQLite 存储层', en: 'Implement SQLite store', branchZh: '核心开发', branchEn: 'Core Build', owner: 'Codex', status: 'doing', leaf: true, deps: ['spec'], priority: 1,
+        agentRun: { agent: 'Codex', branch: 'feat/wal-pool', commit: '8f2c10a', diff: '+214 -41', tests: '36/36 PASS' },
+      },
+      {
+        id: 'ui', zh: '完善双主题画布动效', en: 'Polish dual-theme canvas', branchZh: '核心开发', branchEn: 'Core Build', owner: 'Claude', status: 'review', leaf: true, deps: ['spec'], priority: 2,
+        agentRun: { agent: 'Claude', branch: 'feat/canvas-lod', commit: 'a4c91e2', diff: '+148 -32', tests: '42/42 PASS' },
+      },
+      { id: 'qa', zh: '运行端到端与截图回归', en: 'Run E2E & visual checks', branchZh: '发布验收', branchEn: 'Release QA', owner: 'Me', status: 'todo', leaf: true, deps: ['api', 'ui'], priority: 2 },
+      { id: 'notes', zh: '整理更新日志与文档', en: 'Write changelog & docs', branchZh: '发布验收', branchEn: 'Release QA', owner: 'Me', status: 'waiting', leaf: true, deps: ['ui'], priority: 3 },
+    ]
+  }
+
   function mountViewsDemo(container) {
     const state = {
       view: container.dataset.initialView || 'map',
-      selectedId: 'api',
-      tasks: [
-        { id: 'spec', zh: '确认接口与数据结构', en: 'Confirm schema & API', branchZh: '核心开发', branchEn: 'Core Build', owner: 'Me', status: 'done', leaf: false, deps: [], priority: 1 },
-        { id: 'api', zh: '实现本地 SQLite 存储层', en: 'Implement SQLite store', branchZh: '核心开发', branchEn: 'Core Build', owner: 'Codex', status: 'doing', leaf: true, deps: ['spec'], priority: 1 },
-        { id: 'ui', zh: '完善双主题画布动效', en: 'Polish dual-theme canvas', branchZh: '核心开发', branchEn: 'Core Build', owner: 'Claude', status: 'review', leaf: true, deps: ['spec'], priority: 2 },
-        { id: 'qa', zh: '运行端到端与截图回归', en: 'Run E2E & visual checks', branchZh: '发布验收', branchEn: 'Release QA', owner: 'Me', status: 'todo', leaf: true, deps: ['api', 'ui'], priority: 2 },
-        { id: 'notes', zh: '整理更新日志与文档', en: 'Write changelog & docs', branchZh: '发布验收', branchEn: 'Release QA', owner: 'Me', status: 'waiting', leaf: true, deps: ['ui'], priority: 3 },
-      ],
+      layout: 'flextree',
+      selectedId: 'ui',
+      tasks: createInitialTasks(),
+      justUnlockedIds: new Set(),
+      notice: null,
+      dirty: false,
+      cmdkOpen: false,
+      cmdkQuery: '',
+      cmdkIndex: 0,
     }
 
     function effectiveStatus(task) {
@@ -56,17 +81,274 @@
       return sel.deps.includes(taskId) || cur.deps.includes(selectedId)
     }
 
+    function downstreamBlockedBy(taskId) {
+      return state.tasks.filter(t => t.deps.includes(taskId) && effectiveStatus(t) === 'blocked')
+    }
+
+    function applyStatusMutation(task, nextStatus, reason) {
+      const blockedBefore = new Set(state.tasks.filter(t => effectiveStatus(t) === 'blocked').map(t => t.id))
+      task.status = nextStatus
+      state.selectedId = task.id
+      state.dirty = true
+      const newlyUnlocked = state.tasks.filter(t => blockedBefore.has(t.id) && effectiveStatus(t) !== 'blocked')
+      state.justUnlockedIds = new Set(newlyUnlocked.map(t => t.id))
+      if (newlyUnlocked.length > 0) {
+        const namesZh = newlyUnlocked.map(t => `「${t.zh}」`).join('、')
+        const namesEn = newlyUnlocked.map(t => `"${t.en}"`).join(', ')
+        state.notice = {
+          tone: 'unlock',
+          zh: reason === 'approve'
+            ? `已通过「${task.zh}」HITL 验收 — 下游受阻任务 ${namesZh} 已实时解锁！`
+            : `已完成「${task.zh}」— 下游受阻任务 ${namesZh} 已实时解锁！`,
+          en: reason === 'approve'
+            ? `Approved "${task.en}" (HITL) — downstream blocked task ${namesEn} unlocked in real time!`
+            : `Completed "${task.en}" — downstream blocked task ${namesEn} unlocked in real time!`,
+        }
+      } else if (reason === 'approve') {
+        state.notice = {
+          tone: 'unlock',
+          zh: `已通过「${task.zh}」HITL 验收并标记为已完成。`,
+          en: `Approved "${task.en}" via HITL review and marked Done.`,
+        }
+      } else if (reason === 'reject') {
+        state.notice = {
+          tone: 'info',
+          zh: `已将「${task.zh}」打回进行中，等待 Agent 修订后重新提交。`,
+          en: `Sent "${task.en}" back to In Progress for Agent revision.`,
+        }
+      } else {
+        state.notice = null
+      }
+      render()
+    }
+
     function cycleTask(task) {
       if (effectiveStatus(task) === 'blocked' && task.status !== 'done') {
-        // Clicking a blocked task selects it so the user sees its unmet prerequisite
         state.selectedId = task.id
+        state.notice = null
         render()
         return
       }
       const next = task.status === 'done' ? 'doing' : task.status === 'doing' ? 'review' : task.status === 'review' ? 'done' : 'doing'
-      task.status = next
-      state.selectedId = task.id
+      applyStatusMutation(task, next, next === 'done' && task.status === 'review' ? 'approve' : 'cycle')
+    }
+
+    function resetDemo() {
+      state.tasks = createInitialTasks()
+      state.selectedId = 'ui'
+      state.layout = 'flextree'
+      state.justUnlockedIds = new Set()
+      state.notice = null
+      state.dirty = false
       render()
+    }
+
+    function getCommands(zh) {
+      const reviewTask = state.tasks.find(t => t.status === 'review')
+      const cmds = [
+        {
+          id: 'view-map',
+          cat: zh ? '视图' : 'View',
+          label: zh ? '切换到任务导图' : 'Switch to Task Map',
+          shortcut: '1',
+          keywords: 'map mind 导图 视图 view',
+          run: () => { state.view = 'map' },
+        },
+        {
+          id: 'view-dep',
+          cat: zh ? '视图' : 'View',
+          label: zh ? '切换到 Sugiyama 依赖图' : 'Switch to Dependency Graph',
+          shortcut: 'G',
+          keywords: 'dep dependency graph sugiyama 依赖 图',
+          run: () => { state.view = 'dep' },
+        },
+        {
+          id: 'view-leaves',
+          cat: zh ? '视图' : 'View',
+          label: zh ? '切换到末端可执行任务' : 'Switch to Terminal Leaves',
+          shortcut: 'L',
+          keywords: 'leaves leaf 末端 叶子 任务',
+          run: () => { state.view = 'leaves' },
+        },
+        {
+          id: 'view-board',
+          cat: zh ? '视图' : 'View',
+          label: zh ? '切换到状态看板' : 'Switch to Kanban Board',
+          shortcut: '4',
+          keywords: 'board kanban 看板 状态',
+          run: () => { state.view = 'board' },
+        },
+        {
+          id: 'layout-flextree',
+          cat: zh ? '布局' : 'Layout',
+          label: zh ? '导图布局：Flextree 紧凑树' : 'Map Layout: Flextree Compact',
+          shortcut: '',
+          keywords: 'flextree compact layout 布局 紧凑',
+          run: () => { state.view = 'map'; state.layout = 'flextree'; state.dirty = true },
+        },
+        {
+          id: 'layout-two-sided',
+          cat: zh ? '布局' : 'Layout',
+          label: zh ? '导图布局：双向导图' : 'Map Layout: Two-Sided',
+          shortcut: '',
+          keywords: 'two-sided balanced layout 双向 布局',
+          run: () => { state.view = 'map'; state.layout = 'two-sided'; state.dirty = true },
+        },
+        {
+          id: 'layout-org',
+          cat: zh ? '布局' : 'Layout',
+          label: zh ? '导图布局：组织架构图' : 'Map Layout: Org-Chart',
+          shortcut: '',
+          keywords: 'org org-chart tree layout 组织 架构 布局',
+          run: () => { state.view = 'map'; state.layout = 'org'; state.dirty = true },
+        },
+      ]
+      if (reviewTask) {
+        cmds.push({
+          id: 'hitl-approve',
+          cat: 'HITL',
+          label: zh ? `通过 AI Agent 验收：「${reviewTask.zh}」` : `Approve AI Agent Review: "${reviewTask.en}"`,
+          shortcut: '↵',
+          keywords: 'approve review hitl agent mcp 审批 验收 通过 解锁',
+          run: () => {
+            applyStatusMutation(reviewTask, 'done', 'approve')
+          },
+        })
+      }
+      cmds.push({
+        id: 'demo-reset',
+        cat: zh ? '演示' : 'Demo',
+        label: zh ? '重置演示数据' : 'Reset Demo State',
+        shortcut: '',
+        keywords: 'reset 重置 恢复',
+        run: () => { resetDemo() },
+      })
+      return cmds
+    }
+
+    function openCmdk() {
+      state.cmdkOpen = true
+      state.cmdkQuery = ''
+      state.cmdkIndex = 0
+      render()
+      const input = container.querySelector('[data-demo-cmdk-input]')
+      if (input) input.focus()
+    }
+
+    function closeCmdk(restoreFocus = true) {
+      if (!state.cmdkOpen) return
+      state.cmdkOpen = false
+      state.cmdkQuery = ''
+      state.cmdkIndex = 0
+      render()
+      if (restoreFocus) {
+        container.querySelector('[data-demo-cmdk-trigger]')?.focus()
+      }
+    }
+
+    function executeCmdkItem(cmd) {
+      state.cmdkOpen = false
+      state.cmdkQuery = ''
+      state.cmdkIndex = 0
+      cmd.run()
+      render()
+    }
+
+    function renderCmdkOverlay(zh) {
+      const backdrop = el('div', 'wv-cmdk-backdrop')
+      backdrop.addEventListener('click', event => {
+        if (event.target === backdrop) closeCmdk(true)
+      })
+
+      const dialog = el('div', 'wv-cmdk-dialog')
+      dialog.setAttribute('role', 'dialog')
+      dialog.setAttribute('aria-modal', 'true')
+      dialog.setAttribute('aria-label', zh ? 'Weave 演示命令面板' : 'Weave demo command palette')
+      dialog.dataset.demoCmdkDialog = 'true'
+
+      const head = el('div', 'wv-cmdk-head')
+      const input = document.createElement('input')
+      input.type = 'search'
+      input.className = 'wv-cmdk-input'
+      input.dataset.demoCmdkInput = 'true'
+      input.placeholder = zh ? '输入视图、布局或 HITL 审批指令…' : 'Jump to a view, layout, or HITL action…'
+      input.value = state.cmdkQuery
+      input.setAttribute('aria-label', zh ? '搜索命令' : 'Filter commands')
+      const escHint = el('kbd', 'wv-mini-kbd', 'Esc')
+      head.append(input, escHint)
+
+      const list = el('div', 'wv-cmdk-list')
+      list.setAttribute('role', 'listbox')
+
+      function getFiltered() {
+        const q = state.cmdkQuery.trim().toLowerCase()
+        const all = getCommands(zh)
+        if (!q) return all
+        return all.filter(c => `${c.label} ${c.cat} ${c.keywords}`.toLowerCase().includes(q))
+      }
+
+      function paintList() {
+        list.textContent = ''
+        const items = getFiltered()
+        if (state.cmdkIndex >= items.length) state.cmdkIndex = Math.max(0, items.length - 1)
+        if (items.length === 0) {
+          list.append(el('div', 'wv-cmdk-empty', zh ? '没有匹配的命令' : 'No matching commands'))
+          return
+        }
+        items.forEach((cmd, idx) => {
+          const btn = el('button', 'wv-cmdk-item')
+          btn.type = 'button'
+          btn.setAttribute('role', 'option')
+          btn.setAttribute('aria-selected', String(idx === state.cmdkIndex))
+          btn.dataset.cmdkId = cmd.id
+          const left = el('span', 'wv-cmdk-item-left')
+          left.append(el('span', 'wv-cmdk-cat', cmd.cat), el('span', 'wv-cmdk-label', cmd.label))
+          btn.append(left)
+          if (cmd.shortcut) btn.append(el('kbd', 'wv-mini-kbd', cmd.shortcut))
+          btn.addEventListener('mouseenter', () => {
+            if (state.cmdkIndex !== idx) {
+              state.cmdkIndex = idx
+              paintList()
+            }
+          })
+          btn.addEventListener('click', () => executeCmdkItem(cmd))
+          list.append(btn)
+        })
+      }
+
+      input.addEventListener('input', () => {
+        state.cmdkQuery = input.value
+        state.cmdkIndex = 0
+        paintList()
+      })
+
+      input.addEventListener('keydown', event => {
+        const items = getFiltered()
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          closeCmdk(true)
+        } else if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          if (items.length) {
+            state.cmdkIndex = (state.cmdkIndex + 1) % items.length
+            paintList()
+          }
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          if (items.length) {
+            state.cmdkIndex = (state.cmdkIndex - 1 + items.length) % items.length
+            paintList()
+          }
+        } else if (event.key === 'Enter') {
+          event.preventDefault()
+          if (items[state.cmdkIndex]) executeCmdkItem(items[state.cmdkIndex])
+        }
+      })
+
+      paintList()
+      dialog.append(head, list)
+      backdrop.append(dialog)
+      return backdrop
     }
 
     function render() {
@@ -102,14 +384,68 @@
         tabs.append(btn)
       }
 
+      const tools = el('div', 'wv-demo-tools')
+
+      // Multi-layout toggle when in Task Map view
+      if (state.view === 'map') {
+        const layoutGroup = el('div', 'wv-layout-switch')
+        layoutGroup.setAttribute('role', 'group')
+        layoutGroup.setAttribute('aria-label', zh ? '导图布局' : 'Map layout')
+        layoutGroup.dataset.layoutSwitcher = 'true'
+        const layouts = [
+          { id: 'flextree', label: zh ? 'Flextree 紧凑' : 'Flextree' },
+          { id: 'two-sided', label: zh ? '双向导图' : 'Two-Sided' },
+          { id: 'org', label: zh ? '组织架构图' : 'Org-Chart' },
+        ]
+        for (const item of layouts) {
+          const b = el('button', 'wv-layout-btn', item.label)
+          b.type = 'button'
+          b.dataset.layoutMode = item.id
+          b.setAttribute('aria-pressed', String(state.layout === item.id))
+          b.addEventListener('click', () => {
+            state.layout = item.id
+            state.dirty = true
+            render()
+          })
+          layoutGroup.append(b)
+        }
+        tools.append(layoutGroup)
+      }
+
+      // ⌘K Quick Command trigger
+      const cmdkBtn = el('button', 'wv-cmdk-btn')
+      cmdkBtn.type = 'button'
+      cmdkBtn.dataset.demoCmdkTrigger = 'true'
+      cmdkBtn.setAttribute('aria-haspopup', 'dialog')
+      cmdkBtn.setAttribute('aria-expanded', String(state.cmdkOpen))
+      cmdkBtn.append(
+        el('span', '', zh ? '命令面板' : 'Jump'),
+        el('kbd', 'wv-mini-kbd', IS_MAC ? '⌘K' : 'Ctrl K'),
+      )
+      cmdkBtn.addEventListener('click', () => openCmdk())
+      tools.append(cmdkBtn)
+
       const doneCount = state.tasks.filter(t => t.status === 'done').length
       const blockedCount = state.tasks.filter(t => effectiveStatus(t) === 'blocked').length
+      const reviewTasks = state.tasks.filter(t => t.status === 'review')
       const badge = el('div', 'wv-demo-meta')
-      badge.append(
-        el('span', 'wv-meta-pill', zh ? `${doneCount}/${state.tasks.length} 已完成` : `${doneCount}/${state.tasks.length} done`),
-        el('span', 'wv-meta-pill wv-meta-blocked', zh ? `${blockedCount} 受阻` : `${blockedCount} blocked`)
-      )
-      bar.append(tabs, badge)
+      badge.append(el('span', 'wv-meta-pill', zh ? `${doneCount}/${state.tasks.length} 已完成` : `${doneCount}/${state.tasks.length} done`))
+      const blockedPill = el('span', 'wv-meta-pill wv-meta-blocked', zh ? `${blockedCount} 受阻` : `${blockedCount} blocked`)
+      blockedPill.dataset.blockedCount = String(blockedCount)
+      badge.append(blockedPill)
+      if (reviewTasks.length > 0) {
+        const revPill = el('button', 'wv-meta-pill wv-meta-review', zh ? `${reviewTasks.length} 待验收` : `${reviewTasks.length} In Review`)
+        revPill.type = 'button'
+        revPill.dataset.reviewPill = 'true'
+        revPill.addEventListener('click', () => {
+          state.selectedId = reviewTasks[0].id
+          render()
+        })
+        badge.append(revPill)
+      }
+      tools.append(badge)
+
+      bar.append(tabs, tools)
       container.append(bar)
 
       // Stage
@@ -118,13 +454,14 @@
 
       if (state.view === 'map') {
         const map = el('div', 'wv-mini-map')
+        map.dataset.layout = state.layout
         const root = el('div', 'wv-map-root')
-        root.append(el('strong', '', zh ? 'Weave v1.0 发布' : 'Weave v1.0 Release'), el('span', '', `${doneCount}/${state.tasks.length}`))
+        root.append(el('strong', '', zh ? 'Weave v0.9 发布' : 'Weave v0.9 Release'), el('span', '', `${doneCount}/${state.tasks.length}`))
 
-        const branchesWrap = el('div', 'wv-map-branches')
         const branchNames = zh ? ['核心开发', '发布验收'] : ['Core Build', 'Release QA']
-        branchNames.forEach((bName, bIdx) => {
-          const lane = el('div', 'wv-map-lane')
+        const makeLane = (bName, bIdx, extraClass = '') => {
+          const lane = el('div', extraClass ? `wv-map-lane ${extraClass}` : 'wv-map-lane')
+          lane.dataset.lane = String(bIdx + 1)
           const head = el('div', 'wv-map-branch', bName)
           head.dataset.lane = String(bIdx + 1)
           const cards = el('div', 'wv-map-cards')
@@ -133,9 +470,22 @@
             cards.append(renderTaskCard(task, zh, true))
           }
           lane.append(head, cards)
-          branchesWrap.append(lane)
-        })
-        map.append(root, branchesWrap)
+          return lane
+        }
+
+        if (state.layout === 'two-sided') {
+          map.append(
+            makeLane(branchNames[0], 0, 'wv-lane-left'),
+            root,
+            makeLane(branchNames[1], 1, 'wv-lane-right'),
+          )
+        } else {
+          const branchesWrap = el('div', 'wv-map-branches')
+          branchNames.forEach((bName, bIdx) => {
+            branchesWrap.append(makeLane(bName, bIdx))
+          })
+          map.append(root, branchesWrap)
+        }
         stage.append(map)
       } else if (state.view === 'dep') {
         const depWrap = el('div', 'wv-dep-grid')
@@ -195,49 +545,125 @@
 
       container.append(stage)
 
-      // Footer interactive prompt
-      const selTask = state.tasks.find(t => t.id === state.selectedId) || state.tasks[1]
+      // Live HITL Agent Review bar whenever the selected task is in 'review'
+      const selTask = state.tasks.find(t => t.id === state.selectedId) || state.tasks[2]
       const selEff = effectiveStatus(selTask)
+      if (selTask.status === 'review') {
+        const hitl = el('div', 'wv-hitl-panel')
+        hitl.dataset.hitlPanel = selTask.id
+        const run = selTask.agentRun || { agent: selTask.owner, branch: 'feat/task-update', commit: 'c1e90ab', diff: '+64 -12', tests: '18/18 PASS' }
+        const info = el('div', 'wv-hitl-info')
+        const headLine = el('div', 'wv-hitl-head')
+        headLine.append(
+          el('span', 'wv-hitl-badge', 'MCP v2 · HITL'),
+          el('strong', 'wv-hitl-title', zh ? `${run.agent} 已提交「${selTask.zh}」待验收` : `${run.agent} submitted "${selTask.en}" for review`),
+        )
+        const chips = el('div', 'wv-hitl-chips')
+        chips.append(
+          el('span', 'wv-hitl-chip', run.branch),
+          el('span', 'wv-hitl-chip', run.commit),
+          el('span', 'wv-hitl-chip', run.diff),
+          el('span', 'wv-hitl-chip wv-hitl-pass', run.tests),
+        )
+        const blockedDown = downstreamBlockedBy(selTask.id)
+        const impact = el('div', 'wv-hitl-impact')
+        if (blockedDown.length > 0) {
+          const singleUnblock = blockedDown.filter(t => t.deps.every(d => d === selTask.id || state.tasks.find(x => x.id === d)?.status === 'done'))
+          const targetList = singleUnblock.length > 0 ? singleUnblock : blockedDown
+          const names = targetList.map(t => (zh ? `「${t.zh}」` : `"${t.en}"`)).join(zh ? '、' : ', ')
+          impact.textContent = singleUnblock.length > 0
+            ? (zh ? `点击「通过验收」将实时解锁下游受阻任务：${names}` : `Click Approve to immediately unlock downstream blocked task: ${names}`)
+            : (zh ? `关联下游受阻任务：${names}` : `Unblocks prerequisite for downstream task: ${names}`)
+        } else {
+          impact.textContent = zh ? '确认无误后点击「通过验收」完成交付，或「打回修改」退回 Agent。' : 'Approve to mark complete, or Reject to return to the Agent.'
+        }
+        info.append(headLine, chips, impact)
+
+        const actions = el('div', 'wv-hitl-actions')
+        const approveBtn = el('button', 'wv-hitl-approve', zh ? '通过验收' : 'Approve')
+        approveBtn.type = 'button'
+        approveBtn.dataset.hitlApprove = selTask.id
+        approveBtn.addEventListener('click', () => applyStatusMutation(selTask, 'done', 'approve'))
+
+        const rejectBtn = el('button', 'wv-hitl-reject', zh ? '打回修改' : 'Reject')
+        rejectBtn.type = 'button'
+        rejectBtn.dataset.hitlReject = selTask.id
+        rejectBtn.addEventListener('click', () => applyStatusMutation(selTask, 'doing', 'reject'))
+
+        actions.append(approveBtn, rejectBtn)
+        hitl.append(info, actions)
+        container.append(hitl)
+      }
+
+      // Footer interactive prompt
       const foot = el('div', 'wv-demo-foot')
       let tipText
-      if (selEff === 'blocked') {
+      if (state.notice) {
+        tipText = zh ? state.notice.zh : state.notice.en
+      } else if (selEff === 'blocked') {
         const unmet = selTask.deps
           .map(id => state.tasks.find(t => t.id === id))
           .filter(t => t && t.status !== 'done')
           .map(t => (zh ? t.zh : t.en))
-          .join('、')
+          .join(zh ? '、' : ', ')
         tipText = zh
-          ? `「${selTask.zh}」因前置任务（${unmet}）未完成而自动受阻；把前置标记完成后会自动解锁。`
-          : `"${selTask.en}" is auto-blocked by unfinished prerequisites (${unmet}). Complete them to unlock.`
+          ? `「${selTask.zh}」因前置任务（${unmet}）未完成而自动受阻；把前置标记完成或通过验收后会自动解锁。`
+          : `"${selTask.en}" is auto-blocked by unfinished prerequisites (${unmet}). Approve or complete them to unlock.`
       } else {
         tipText = zh
-          ? `点击卡片推进状态或切换视图——桌面端同步提供大纲、今日焦点与本周回顾，七大视图共享一份 WAL SQLite 状态。`
-          : `Click any card to advance its status or switch views above — desktop also syncs Outline, Today Focus, and Weekly Review.`
+          ? `试试切换上方 Flextree / 双向 / 组织图布局、审批 AI Agent 任务，或按 ${IS_MAC ? '⌘K' : 'Ctrl+K'} 快速跳转视图。`
+          : `Try switching Flextree / Two-Sided / Org-Chart layouts, approving the Agent review, or pressing ${IS_MAC ? '⌘K' : 'Ctrl+K'} to jump views.`
       }
-      const toggleBtn = el('button', 'wv-demo-action', selTask.status === 'done'
-        ? (zh ? `重开「${selTask.zh}」` : `Reopen "${selTask.en}"`)
-        : (zh ? `完成「${selTask.zh}」` : `Mark "${selTask.en}" done`))
-      toggleBtn.type = 'button'
-      toggleBtn.addEventListener('click', () => {
-        selTask.status = selTask.status === 'done' ? 'doing' : 'done'
-        render()
-      })
-      foot.append(el('span', 'wv-foot-tip', tipText), toggleBtn)
+
+      const footTip = el('span', state.notice?.tone === 'unlock' ? 'wv-foot-tip wv-foot-unlock' : 'wv-foot-tip', tipText)
+      footTip.setAttribute('role', 'status')
+
+      const footActions = el('div', 'wv-foot-actions')
+      if (state.dirty) {
+        const resetBtn = el('button', 'wv-demo-action', zh ? '重置演示' : 'Reset')
+        resetBtn.type = 'button'
+        resetBtn.dataset.demoReset = 'true'
+        resetBtn.addEventListener('click', () => resetDemo())
+        footActions.append(resetBtn)
+      }
+      if (selTask.status !== 'review') {
+        const toggleBtn = el('button', 'wv-demo-action', selTask.status === 'done'
+          ? (zh ? `重开「${selTask.zh}」` : `Reopen "${selTask.en}"`)
+          : (zh ? `完成「${selTask.zh}」` : `Mark "${selTask.en}" done`))
+        toggleBtn.type = 'button'
+        toggleBtn.addEventListener('click', () => {
+          applyStatusMutation(selTask, selTask.status === 'done' ? 'doing' : 'done', 'toggle')
+        })
+        footActions.append(toggleBtn)
+      }
+      foot.append(footTip, footActions)
       container.append(foot)
+
+      if (state.cmdkOpen) {
+        container.append(renderCmdkOverlay(zh))
+      }
     }
 
     function renderTaskCard(task, zh, showLeafBar) {
       const eff = effectiveStatus(task)
       const btn = el('button', 'wv-task-card')
       btn.type = 'button'
+      btn.dataset.taskId = task.id
       btn.dataset.state = eff
       btn.dataset.selected = String(state.selectedId === task.id)
       if (showLeafBar && task.leaf) btn.dataset.leaf = 'true'
+      if (state.justUnlockedIds.has(task.id)) btn.dataset.justUnlocked = 'true'
 
       const top = el('span', 'wv-card-top')
-      const st = el('span', 'wv-card-status', STATUS_META[eff][zh ? 'zh' : 'en'])
+      const stWrap = el('span', 'wv-card-status-wrap')
+      stWrap.append(el('span', 'wv-card-status', STATUS_META[eff][zh ? 'zh' : 'en']))
+      if (state.justUnlockedIds.has(task.id)) {
+        const unlockedTag = el('span', 'wv-unlocked-badge', zh ? '已解锁' : 'Unlocked')
+        unlockedTag.dataset.unlockedBadge = task.id
+        stWrap.append(unlockedTag)
+      }
       const meta = el('span', 'wv-card-owner', `P${task.priority} · ${task.owner}`)
-      top.append(st, meta)
+      top.append(stWrap, meta)
 
       const title = el('strong', 'wv-card-title', zh ? task.zh : task.en)
       btn.append(top, title)
@@ -245,9 +671,27 @@
       return btn
     }
 
+    viewsDemoControllers.set(container, { openCmdk, closeCmdk, isCmdkOpen: () => state.cmdkOpen })
     render()
     return render
   }
+
+  // Single document-level ⌘K / Ctrl+K handler targeting the visible views-sync demo
+  document.addEventListener('keydown', event => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+    if (event.key.toLowerCase() !== 'k') return
+    const activeEl = document.activeElement
+    const insideOtherInput = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)
+      && !activeEl.hasAttribute('data-demo-cmdk-input')
+    if (insideOtherInput) return
+    const host = [...document.querySelectorAll('[data-weave-demo="views-sync"]')].find(node => node.offsetParent !== null)
+    if (!host) return
+    const ctrl = viewsDemoControllers.get(host)
+    if (!ctrl) return
+    event.preventDefault()
+    if (ctrl.isCmdkOpen()) ctrl.closeCmdk(true)
+    else ctrl.openCmdk()
+  })
 
   // =========================================================================
   // 2. SIX-STATUS & CARD ANATOMY INSPECTOR (docs)

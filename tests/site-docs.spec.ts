@@ -78,9 +78,39 @@ test('official site supports EN/ZH toggle, Light/Dark theme, live canvas + 4-vie
   })
   expect(brokenImages).toEqual([])
 
-  // Interactive 4-View Sync Showcase on homepage
+  // Interactive 4-View Sync Showcase + v0.9.0 layouts, HITL review & ⌘K palette on homepage
   const viewsDemo = page.locator('#views [data-weave-demo="views-sync"]')
   await expect(viewsDemo).toBeVisible()
+  await expect(viewsDemo.locator('.wv-mini-map')).toHaveAttribute('data-layout', 'flextree')
+  await viewsDemo.locator('[data-layout-mode="two-sided"]').click()
+  await expect(viewsDemo.locator('.wv-mini-map')).toHaveAttribute('data-layout', 'two-sided')
+  await viewsDemo.locator('[data-layout-mode="org"]').click()
+  await expect(viewsDemo.locator('.wv-mini-map')).toHaveAttribute('data-layout', 'org')
+  await viewsDemo.locator('[data-layout-mode="flextree"]').click()
+  await expect(viewsDemo.locator('.wv-mini-map')).toHaveAttribute('data-layout', 'flextree')
+
+  // Live HITL Agent Review: Approve unlocks downstream blocked task in real time
+  await expect(viewsDemo.locator('[data-hitl-panel="ui"]')).toBeVisible()
+  await expect(viewsDemo.locator('[data-task-id="notes"]')).toHaveAttribute('data-state', 'blocked')
+  await expect(viewsDemo.locator('[data-blocked-count]')).toHaveAttribute('data-blocked-count', '2')
+  await viewsDemo.locator('[data-hitl-approve="ui"]').click()
+  await expect(viewsDemo.locator('[data-task-id="ui"]')).toHaveAttribute('data-state', 'done')
+  await expect(viewsDemo.locator('[data-task-id="notes"]')).toHaveAttribute('data-state', 'waiting')
+  await expect(viewsDemo.locator('[data-task-id="notes"]')).toHaveAttribute('data-just-unlocked', 'true')
+  await expect(viewsDemo.locator('[data-blocked-count]')).toHaveAttribute('data-blocked-count', '1')
+  await viewsDemo.locator('[data-demo-reset]').click()
+  await expect(viewsDemo.locator('[data-task-id="notes"]')).toHaveAttribute('data-state', 'blocked')
+
+  // Quick ⌘K command bar inside the demo jumps between views
+  await viewsDemo.locator('[data-demo-cmdk-trigger]').click()
+  const cmdkDialog = viewsDemo.locator('[data-demo-cmdk-dialog]')
+  await expect(cmdkDialog).toBeVisible()
+  const cmdkInput = cmdkDialog.locator('[data-demo-cmdk-input]')
+  await cmdkInput.fill('看板')
+  await cmdkInput.press('Enter')
+  await expect(cmdkDialog).toBeHidden()
+  await expect(viewsDemo.locator('.wv-mini-board')).toBeVisible()
+
   await viewsDemo.locator('[data-view-tab="dep"]').click()
   await expect(viewsDemo.locator('.wv-dep-grid')).toBeVisible()
   await viewsDemo.locator('[data-view-tab="leaves"]').click()
@@ -143,7 +173,13 @@ test('8-chapter bilingual docs portal supports interactive HTML diagrams, keyboa
 
   // Verify interactive HTML visuals render cleanly inside docs chapters
   await page.locator('[data-guide-id="views"]').click()
-  await expect(page.locator('[data-weave-demo="views-sync"]')).toBeVisible()
+  const docsViewsDemo = page.locator('[data-weave-demo="views-sync"]')
+  await expect(docsViewsDemo).toBeVisible()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+  await expect(docsViewsDemo.locator('[data-demo-cmdk-dialog]')).toBeVisible()
+  await docsViewsDemo.locator('[data-demo-cmdk-input]').fill('org')
+  await docsViewsDemo.locator('[data-demo-cmdk-input]').press('Enter')
+  await expect(docsViewsDemo.locator('.wv-mini-map')).toHaveAttribute('data-layout', 'org')
   await expect(page.locator('[data-weave-demo="status-anatomy"] .wv-task-card')).toHaveCount(6)
 
   await page.locator('[data-guide-id="canvas"]').click()
@@ -201,4 +237,72 @@ test('8-chapter bilingual docs portal supports interactive HTML diagrams, keyboa
   await expect(page.locator('[data-docs-article] h1')).toHaveText('AI Agents & MCP')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await artifact(info, 'docs-mobile-390.png', await page.screenshot({ fullPage: true, animations: 'disabled' }), 'image/png')
+})
+
+test('hydrates live GitHub Releases with OS detection, SHA256SUMS link, EN/ZH sync, and graceful fallback', async ({ siteOrigin, page }) => {
+  const mockRelease = {
+    tag_name: 'v0.9.0',
+    html_url: 'https://github.com/Bistutu/Weave/releases/tag/v0.9.0',
+    published_at: '2026-12-19T12:00:00Z',
+    assets: [
+      { name: 'weave-0.9.0-42-macos-universal-app.zip', size: 19240000, browser_download_url: 'https://github.com/Bistutu/Weave/releases/download/v0.9.0/weave-0.9.0-42-macos-universal-app.zip' },
+      { name: 'weave-0.9.0-42-windows-amd64-preview.zip', size: 11800000, browser_download_url: 'https://github.com/Bistutu/Weave/releases/download/v0.9.0/weave-0.9.0-42-windows-amd64-preview.zip' },
+      { name: 'weave-0.9.0-42-windows-arm64-preview.zip', size: 11200000, browser_download_url: 'https://github.com/Bistutu/Weave/releases/download/v0.9.0/weave-0.9.0-42-windows-arm64-preview.zip' },
+      { name: 'weave_0.9.0-42_amd64.deb', size: 10900000, browser_download_url: 'https://github.com/Bistutu/Weave/releases/download/v0.9.0/weave_0.9.0-42_amd64.deb' },
+      { name: 'weave_0.9.0-42_arm64.deb', size: 10500000, browser_download_url: 'https://github.com/Bistutu/Weave/releases/download/v0.9.0/weave_0.9.0-42_arm64.deb' },
+      { name: 'SHA256SUMS.txt', size: 512, browser_download_url: 'https://github.com/Bistutu/Weave/releases/download/v0.9.0/SHA256SUMS.txt' },
+    ],
+  }
+
+  await page.route('https://api.github.com/repos/Bistutu/Weave/releases/latest', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockRelease) }),
+  )
+
+  // 1. macOS visitor sees macOS Universal recommended first + live v0.9.0 badge + SHA256SUMS.txt
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(siteOrigin + '/index.html?liveReleases=1&os=macos#download')
+  const downloads = page.locator('#download .platforms')
+  await expect(downloads).toHaveAttribute('data-live-status', 'ready')
+  await expect(downloads.locator('[data-live-release-tag]')).toHaveText('v0.9.0')
+  await expect(downloads.locator('article.platform').first()).toHaveAttribute('data-platform-os', 'macos')
+  await expect(downloads.locator('article.platform').first()).toHaveAttribute('data-recommended', 'true')
+  await expect(downloads.locator('[data-release-asset="weave-0.9.0-42-macos-universal-app.zip"]')).toHaveClass(/\bprimary\b/)
+  await expect(downloads.locator('[data-release-checksums]')).toHaveAttribute(
+    'href',
+    'https://github.com/Bistutu/Weave/releases/download/v0.9.0/SHA256SUMS.txt',
+  )
+
+  // Live EN toggle re-renders hydrated release cards without losing live assets
+  await page.locator('[data-lang-toggle]').click()
+  await expect(downloads.locator('[data-release-asset="weave-0.9.0-42-macos-universal-app.zip"]')).toHaveText('Download for macOS')
+  await expect(downloads.locator('[data-release-checksums]')).toContainText('SHA256SUMS.txt')
+
+  // 2. Windows ARM64 visitor sees Windows promoted first with ARM64 as primary
+  await page.goto(siteOrigin + '/index.html?liveReleases=1&os=windows&arch=arm64&lang=zh#download')
+  await expect(downloads).toHaveAttribute('data-live-status', 'ready')
+  await expect(downloads.locator('article.platform').first()).toHaveAttribute('data-platform-os', 'windows')
+  await expect(downloads.locator('[data-release-asset="weave-0.9.0-42-windows-arm64-preview.zip"]')).toHaveClass(/\bprimary\b/)
+
+  // 3. Linux x64 visitor sees Linux promoted first with amd64 .deb as primary
+  await page.goto(siteOrigin + '/index.html?liveReleases=1&os=linux&arch=amd64&lang=zh#download')
+  await expect(downloads).toHaveAttribute('data-live-status', 'ready')
+  await expect(downloads.locator('article.platform').first()).toHaveAttribute('data-platform-os', 'linux')
+  await expect(downloads.locator('[data-release-asset="weave_0.9.0-42_amd64.deb"]')).toHaveClass(/\bprimary\b/)
+
+  // 4. Empty or unavailable release assets gracefully fall back to direct GitHub Releases link instead of dead placeholder text
+  await page.unroute('https://api.github.com/repos/Bistutu/Weave/releases/latest')
+  await page.route('https://api.github.com/repos/Bistutu/Weave/releases/latest', route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tag_name: 'v0.9.0', assets: [] }) }),
+  )
+  await page.goto(siteOrigin + '/index.html?liveReleases=1&lang=zh#download')
+  await expect(downloads).toHaveAttribute('data-live-status', 'fallback')
+  await expect(downloads.locator('[data-release-fallback-link]')).toHaveAttribute(
+    'href',
+    'https://github.com/Bistutu/Weave/releases/latest',
+  )
+  await expect(downloads).not.toContainText('安装包暂未上架。')
+
+  // Zero horizontal overflow on 390px mobile
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })

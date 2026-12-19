@@ -40,7 +40,7 @@
       'product.agentLink': '内置本机 MCP v2 与 HITL 审批驾驶舱，查看 AI Agent 接入指南 →',
       'views.eyebrow': '实时交互演示',
       'views.title': '同一份本地数据，七大同步视角',
-      'views.subtitle': '点击下方卡片推进状态，切换任务导图、Sugiyama 依赖图、末端任务与看板（桌面端同步提供大纲、今日焦点与本周回顾）——感受前置依赖自动解锁的顺滑联动。',
+      'views.subtitle': '切换 Flextree / 双向 / 组织图布局，一键审批 AI Agent 待验收任务解锁下游受阻卡片，或按 ⌘K 极速跳转视图——零安装体验 v0.9.0 核心联动。',
       'views.guideLink': '阅读七大视图与多布局完整指南 →',
       'highlights.eyebrow': '设计原则',
       'highlights.title': '克制、流畅、数据完全属于你',
@@ -74,6 +74,30 @@
       'download.title': '下载 Weave',
       'download.note': '原生支持 macOS（Universal）、Windows（x64 / ARM64）与 Linux Debian 12，完全本地优先、零遥测。',
       'download.empty': '安装包暂未上架。',
+      'download.loading': '正在获取 GitHub 最新发行版…',
+      'download.recommended': '为你推荐',
+      'download.latestLabel': '最新发行版',
+      'download.releaseNotes': '发行说明 ↗',
+      'download.allAssets': '在 GitHub 查看全部安装包 ↗',
+      'download.checksums': 'SHA256SUMS.txt 校验和',
+      'download.macTitle': 'macOS',
+      'download.macDesc': 'macOS 14+ · Apple Silicon 与 Intel 通用',
+      'download.macAction': '下载 Mac 版',
+      'download.macGuideSummary': '安装说明',
+      'download.macGuide': '适用于 Apple Silicon 和 Intel Mac。解压后将 Weave.app 拖入「应用程序」并双击打开；包内附带 Weave Demo.app 示例工作区。',
+      'download.winTitle': 'Windows',
+      'download.winDesc': 'Windows 10/11 · 绿色便携版',
+      'download.winGuideSummary': '选择架构与安装',
+      'download.winGuidePrefix': '在「设置 → 系统 → 关于」查看系统类型。解压整个文件夹后双击 Weave.exe；若提示缺少运行时，请安装 ',
+      'download.winGuideSuffix': '。',
+      'download.linuxTitle': 'Linux',
+      'download.linuxDesc': 'Debian 12+ / Ubuntu 24.04+ · .deb 安装包',
+      'download.linuxGuideSummary': '安装 Debian 版',
+      'download.linuxGuideNote': '在下载目录执行对应命令，安装完成后可从系统应用菜单打开 Weave。',
+      'download.fallbackTitle': '从 GitHub Releases 获取最新桌面端',
+      'download.fallbackDesc': '提供 macOS Universal、Windows（x64 / ARM64）与 Linux Debian 12（amd64 / arm64）安装包及 SHA256SUMS.txt 校验文件。',
+      'download.fallbackCta': '前往 GitHub Releases 下载最新版 ↗',
+      'download.fallbackDocs': '查看安装文档',
       'footer.docs': '文档',
       themeLight: '浅色',
       themeDark: '深色',
@@ -128,7 +152,7 @@
       'product.agentLink': 'Orchestrate AI Agents safely with local MCP v2 & HITL review — read the guide →',
       'views.eyebrow': 'INTERACTIVE SHOWCASE',
       'views.title': 'One local workspace, seven synced views',
-      'views.subtitle': 'Click any card below to advance its status across Task Map, Sugiyama Dependencies, Terminal Leaves, and Kanban Board (desktop also syncs Outline, Today Focus, and Weekly Review).',
+      'views.subtitle': 'Switch between Flextree, Two-Sided, and Org-Chart layouts, approve a live HITL AI Agent review to unblock downstream tasks, or press ⌘K to jump views right in your browser.',
       'views.guideLink': 'Read the complete Views & Layouts guide →',
       'highlights.eyebrow': 'BUILT FOR CALM FOCUS',
       'highlights.title': 'Restrained craft, instant speed, local ownership',
@@ -162,6 +186,30 @@
       'download.title': 'Download Weave',
       'download.note': 'Native desktop builds for macOS (Universal), Windows (x64 / ARM64), and Linux Debian 12. Local-first with zero telemetry.',
       'download.empty': 'No staged installers yet — grab prebuilt releases on GitHub.',
+      'download.loading': 'Fetching latest GitHub release…',
+      'download.recommended': 'Recommended',
+      'download.latestLabel': 'Latest Release',
+      'download.releaseNotes': 'Release notes ↗',
+      'download.allAssets': 'View all assets on GitHub ↗',
+      'download.checksums': 'SHA256SUMS.txt checksums',
+      'download.macTitle': 'macOS',
+      'download.macDesc': 'macOS 14+ · Universal (Apple Silicon & Intel)',
+      'download.macAction': 'Download for macOS',
+      'download.macGuideSummary': 'Install instructions',
+      'download.macGuide': 'Works on both Apple Silicon and Intel Macs. Unzip, drag Weave.app to Applications, and open. Includes Weave Demo.app for trying sample data.',
+      'download.winTitle': 'Windows',
+      'download.winDesc': 'Windows 10/11 · Portable ZIP',
+      'download.winGuideSummary': 'Choose architecture & install',
+      'download.winGuidePrefix': 'Check Settings → System → About for x64 vs ARM64. Extract the full folder and run Weave.exe. Install ',
+      'download.winGuideSuffix': ' if prompted for a runtime.',
+      'download.linuxTitle': 'Linux',
+      'download.linuxDesc': 'Debian 12+ / Ubuntu 24.04+ · .deb package',
+      'download.linuxGuideSummary': 'Install on Debian / Ubuntu',
+      'download.linuxGuideNote': 'Run the command for your architecture in your Downloads folder, then launch Weave from your application menu.',
+      'download.fallbackTitle': 'Download the latest desktop builds on GitHub Releases',
+      'download.fallbackDesc': 'Official builds for macOS Universal, Windows (x64 / ARM64), and Linux Debian 12 (amd64 / arm64) with SHA256SUMS.txt.',
+      'download.fallbackCta': 'Download Latest on GitHub Releases ↗',
+      'download.fallbackDocs': 'Installation guide',
       'footer.docs': 'Docs',
       themeLight: 'Light',
       themeDark: 'Dark',
@@ -180,7 +228,13 @@
 
   let currentLang = document.documentElement.dataset.lang === 'en' ? 'en' : 'zh'
 
+  const searchParams = (() => {
+    try { return new URLSearchParams(location.search) } catch { return new URLSearchParams() }
+  })()
+
   function detectOS() {
+    const override = (searchParams.get('os') || '').toLowerCase()
+    if (override === 'macos' || override === 'windows' || override === 'linux') return override
     const raw = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '').toLowerCase()
     if (raw.includes('mac')) return 'macos'
     if (raw.includes('win')) return 'windows'
@@ -188,6 +242,343 @@
     return 'default'
   }
   const detectedOS = detectOS()
+
+  function detectArchSync() {
+    const override = (searchParams.get('arch') || '').toLowerCase()
+    if (override === 'arm64' || override === 'amd64') return override
+    const raw = (navigator.userAgent || '').toLowerCase()
+    if (raw.includes('arm64') || raw.includes('aarch64')) return 'arm64'
+    return 'amd64'
+  }
+  let detectedArch = detectArchSync()
+
+  const platformsEl = document.querySelector('#download .platforms')
+  const RELEASE_REPO = platformsEl?.dataset.releaseRepo || 'Bistutu/Weave'
+  const RELEASES_LATEST_URL = `https://github.com/${RELEASE_REPO}/releases/latest`
+  const RELEASE_CACHE_KEY = 'weave.site.release.v1'
+  const RELEASE_CACHE_TTL_MS = 15 * 60 * 1000
+
+  function shouldHydrateLiveReleases() {
+    if (!platformsEl || platformsEl.hasAttribute('data-release')) return false
+    if (window.__WEAVE_RELEASE_API__ || searchParams.get('liveReleases') === '1') return true
+    if (location.protocol !== 'http:' && location.protocol !== 'https:') return false
+    const host = location.hostname
+    if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') return false
+    return true
+  }
+
+  const liveReleasesEnabled = shouldHydrateLiveReleases()
+  const liveReleaseState = { status: 'idle', release: null }
+
+  function safeHttpsUrl(raw, fallback = RELEASES_LATEST_URL) {
+    if (typeof raw !== 'string') return fallback
+    try {
+      const parsed = new URL(raw)
+      return parsed.protocol === 'https:' ? parsed.href : fallback
+    } catch {
+      return fallback
+    }
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return ''
+    const mb = bytes / (1024 * 1024)
+    return mb >= 10 ? `${mb.toFixed(1)} MB` : `${mb.toFixed(2)} MB`
+  }
+
+  function parseGitHubRelease(payload) {
+    if (!payload || typeof payload !== 'object' || !Array.isArray(payload.assets)) return null
+    const findAsset = pattern => {
+      const hit = payload.assets.find(a => a && typeof a.name === 'string' && pattern.test(a.name))
+      if (!hit) return null
+      return {
+        name: hit.name,
+        url: safeHttpsUrl(hit.browser_download_url, ''),
+        size: Number(hit.size) || 0,
+      }
+    }
+    const macos = findAsset(/macos-universal-app\.zip$/i) || findAsset(/macos-.*\.zip$/i)
+    const windowsAmd64 = findAsset(/windows-amd64.*\.zip$/i)
+    const windowsArm64 = findAsset(/windows-arm64.*\.zip$/i)
+    const linuxAmd64 = findAsset(/amd64\.deb$/i)
+    const linuxArm64 = findAsset(/arm64\.deb$/i)
+    const checksums = findAsset(/^SHA256SUMS\.txt$/i)
+    const hasInstaller = Boolean(
+      (macos && macos.url) ||
+      (windowsAmd64 && windowsAmd64.url) ||
+      (windowsArm64 && windowsArm64.url) ||
+      (linuxAmd64 && linuxAmd64.url) ||
+      (linuxArm64 && linuxArm64.url),
+    )
+    if (!hasInstaller) return null
+    return {
+      tag: typeof payload.tag_name === 'string' ? payload.tag_name.trim() : '',
+      url: safeHttpsUrl(payload.html_url, RELEASES_LATEST_URL),
+      publishedAt: typeof payload.published_at === 'string' ? payload.published_at.slice(0, 10) : '',
+      assets: { macos, windowsAmd64, windowsArm64, linuxAmd64, linuxArm64, checksums },
+    }
+  }
+
+  function makeNode(tag, className, text) {
+    const node = document.createElement(tag)
+    if (className) node.className = className
+    if (text !== undefined) node.textContent = text
+    return node
+  }
+
+  function makeExternalLink(href, className, text, ariaLabel) {
+    const link = makeNode('a', className, text)
+    link.href = safeHttpsUrl(href)
+    link.target = '_blank'
+    link.rel = 'noopener'
+    if (ariaLabel) link.setAttribute('aria-label', ariaLabel)
+    return link
+  }
+
+  function renderFallbackDownloads(dict, isLoading) {
+    platformsEl.textContent = ''
+    platformsEl.dataset.liveStatus = isLoading ? 'loading' : 'fallback'
+    const card = makeNode('div', 'release-fallback-card')
+    card.append(
+      makeNode('p', 'release-build', isLoading ? dict['download.loading'] : dict['download.fallbackTitle']),
+      makeNode('p', 'release-fallback-desc', dict['download.fallbackDesc']),
+    )
+    const actions = makeNode('div', 'release-fallback-actions')
+    const primary = makeExternalLink(RELEASES_LATEST_URL, 'primary', dict['download.fallbackCta'])
+    primary.dataset.releaseFallbackLink = 'true'
+    const docsLink = makeNode('a', 'secondary', dict['download.fallbackDocs'])
+    docsLink.href = './docs.html#guide'
+    actions.append(primary, docsLink)
+    card.append(actions)
+    platformsEl.append(card)
+  }
+
+  function renderLiveDownloads() {
+    if (!liveReleasesEnabled || !platformsEl || platformsEl.hasAttribute('data-release')) return
+    const dict = I18N[currentLang]
+    if (liveReleaseState.status === 'loading' || liveReleaseState.status === 'idle') {
+      renderFallbackDownloads(dict, true)
+      return
+    }
+    const rel = liveReleaseState.release
+    if (liveReleaseState.status !== 'ready' || !rel) {
+      renderFallbackDownloads(dict, false)
+      return
+    }
+
+    platformsEl.textContent = ''
+    platformsEl.dataset.liveStatus = 'ready'
+    if (rel.tag) platformsEl.dataset.liveTag = rel.tag
+
+    const head = makeNode('div', 'release-live-head')
+    const headLeft = makeNode('div', 'release-live-meta')
+    if (rel.tag) {
+      const tagBadge = makeNode('span', 'release-tag-badge', rel.tag)
+      tagBadge.dataset.liveReleaseTag = rel.tag
+      headLeft.append(tagBadge)
+    }
+    const buildSummary = [dict['download.latestLabel'], rel.publishedAt].filter(Boolean).join(' · ')
+    headLeft.append(makeNode('span', 'release-build', buildSummary))
+    const notesLink = makeExternalLink(rel.url, 'release-notes-link', dict['download.releaseNotes'])
+    head.append(headLeft, notesLink)
+    platformsEl.append(head)
+
+    const { macos, windowsAmd64, windowsArm64, linuxAmd64, linuxArm64, checksums } = rel.assets
+    const order = detectedOS === 'windows'
+      ? ['windows', 'macos', 'linux']
+      : detectedOS === 'linux'
+        ? ['linux', 'macos', 'windows']
+        : ['macos', 'windows', 'linux']
+
+    for (const osKey of order) {
+      const recommended = detectedOS === osKey || (detectedOS === 'default' && osKey === 'macos')
+      if (osKey === 'macos' && macos && macos.url) {
+        const art = makeNode('article', 'platform')
+        art.dataset.platformOs = 'macos'
+        art.dataset.recommended = String(recommended)
+        const row = makeNode('div', 'platform-row')
+        const info = makeNode('div')
+        const titleRow = makeNode('div', 'platform-title-row')
+        titleRow.append(makeNode('h3', '', dict['download.macTitle']))
+        if (recommended) titleRow.append(makeNode('span', 'platform-rec-badge', dict['download.recommended']))
+        const sizeLabel = formatBytes(macos.size)
+        info.append(titleRow, makeNode('p', '', sizeLabel ? `${dict['download.macDesc']} · ${sizeLabel}` : dict['download.macDesc']))
+        const btn = makeExternalLink(
+          macos.url,
+          recommended ? 'primary' : 'secondary',
+          dict['download.macAction'],
+          `${dict['download.macAction']} (${macos.name})`,
+        )
+        btn.dataset.releaseAsset = macos.name
+        row.append(info, btn)
+        const details = makeNode('details', 'platform-guide')
+        details.append(makeNode('summary', '', dict['download.macGuideSummary']), makeNode('p', '', dict['download.macGuide']))
+        art.append(row, details)
+        platformsEl.append(art)
+      } else if (osKey === 'windows' && ((windowsAmd64 && windowsAmd64.url) || (windowsArm64 && windowsArm64.url))) {
+        const art = makeNode('article', 'platform')
+        art.dataset.platformOs = 'windows'
+        art.dataset.recommended = String(recommended)
+        const row = makeNode('div', 'platform-row')
+        const info = makeNode('div')
+        const titleRow = makeNode('div', 'platform-title-row')
+        titleRow.append(makeNode('h3', '', dict['download.winTitle']))
+        if (recommended) titleRow.append(makeNode('span', 'platform-rec-badge', dict['download.recommended']))
+        const sizes = [
+          windowsAmd64 ? `x64 ${formatBytes(windowsAmd64.size)}`.trim() : '',
+          windowsArm64 ? `ARM64 ${formatBytes(windowsArm64.size)}`.trim() : '',
+        ].filter(Boolean).join(' · ')
+        info.append(titleRow, makeNode('p', '', sizes ? `${dict['download.winDesc']} · ${sizes}` : dict['download.winDesc']))
+        const actions = makeNode('div', 'platform-actions')
+        if (windowsAmd64 && windowsAmd64.url) {
+          const isPrimary = recommended && detectedArch !== 'arm64'
+          const btn = makeExternalLink(
+            windowsAmd64.url,
+            isPrimary ? 'primary' : 'secondary',
+            'x64',
+            `Download Windows x64 (${windowsAmd64.name})`,
+          )
+          btn.dataset.releaseAsset = windowsAmd64.name
+          actions.append(btn)
+        }
+        if (windowsArm64 && windowsArm64.url) {
+          const isPrimary = recommended && detectedArch === 'arm64'
+          const btn = makeExternalLink(
+            windowsArm64.url,
+            isPrimary ? 'primary' : 'secondary',
+            'ARM64',
+            `Download Windows ARM64 (${windowsArm64.name})`,
+          )
+          btn.dataset.releaseAsset = windowsArm64.name
+          actions.append(btn)
+        }
+        row.append(info, actions)
+        const details = makeNode('details', 'platform-guide')
+        const guideP = makeNode('p')
+        guideP.append(
+          document.createTextNode(dict['download.winGuidePrefix']),
+          makeExternalLink('https://developer.microsoft.com/microsoft-edge/webview2/', '', 'Microsoft WebView2'),
+          document.createTextNode(dict['download.winGuideSuffix']),
+        )
+        details.append(makeNode('summary', '', dict['download.winGuideSummary']), guideP)
+        art.append(row, details)
+        platformsEl.append(art)
+      } else if (osKey === 'linux' && ((linuxAmd64 && linuxAmd64.url) || (linuxArm64 && linuxArm64.url))) {
+        const art = makeNode('article', 'platform')
+        art.dataset.platformOs = 'linux'
+        art.dataset.recommended = String(recommended)
+        const row = makeNode('div', 'platform-row')
+        const info = makeNode('div')
+        const titleRow = makeNode('div', 'platform-title-row')
+        titleRow.append(makeNode('h3', '', dict['download.linuxTitle']))
+        if (recommended) titleRow.append(makeNode('span', 'platform-rec-badge', dict['download.recommended']))
+        const sizes = [
+          linuxAmd64 ? `amd64 ${formatBytes(linuxAmd64.size)}`.trim() : '',
+          linuxArm64 ? `arm64 ${formatBytes(linuxArm64.size)}`.trim() : '',
+        ].filter(Boolean).join(' · ')
+        info.append(titleRow, makeNode('p', '', sizes ? `${dict['download.linuxDesc']} · ${sizes}` : dict['download.linuxDesc']))
+        const actions = makeNode('div', 'platform-actions')
+        if (linuxAmd64 && linuxAmd64.url) {
+          const isPrimary = recommended && detectedArch !== 'arm64'
+          const btn = makeExternalLink(
+            linuxAmd64.url,
+            isPrimary ? 'primary' : 'secondary',
+            'x64 (.deb)',
+            `Download Linux amd64 (${linuxAmd64.name})`,
+          )
+          btn.dataset.releaseAsset = linuxAmd64.name
+          actions.append(btn)
+        }
+        if (linuxArm64 && linuxArm64.url) {
+          const isPrimary = recommended && detectedArch === 'arm64'
+          const btn = makeExternalLink(
+            linuxArm64.url,
+            isPrimary ? 'primary' : 'secondary',
+            'ARM64 (.deb)',
+            `Download Linux arm64 (${linuxArm64.name})`,
+          )
+          btn.dataset.releaseAsset = linuxArm64.name
+          actions.append(btn)
+        }
+        row.append(info, actions)
+        const details = makeNode('details', 'platform-guide')
+        details.append(makeNode('summary', '', dict['download.linuxGuideSummary']))
+        if (linuxAmd64) {
+          const p = makeNode('p')
+          p.append(document.createTextNode('x64 '), makeNode('code', '', `sudo apt install ./${linuxAmd64.name}`))
+          details.append(p)
+        }
+        if (linuxArm64) {
+          const p = makeNode('p')
+          p.append(document.createTextNode('ARM64 '), makeNode('code', '', `sudo apt install ./${linuxArm64.name}`))
+          details.append(p)
+        }
+        details.append(makeNode('p', '', dict['download.linuxGuideNote']))
+        art.append(row, details)
+        platformsEl.append(art)
+      }
+    }
+
+    const foot = makeNode('div', 'release-live-foot')
+    if (checksums && checksums.url) {
+      const sumLink = makeExternalLink(checksums.url, 'download-integrity', dict['download.checksums'])
+      sumLink.dataset.releaseChecksums = 'true'
+      foot.append(sumLink)
+    }
+    foot.append(makeExternalLink(rel.url, 'download-integrity', dict['download.allAssets']))
+    platformsEl.append(foot)
+  }
+
+  async function hydrateLiveReleases() {
+    if (!liveReleasesEnabled) return
+    const bypassCache = Boolean(window.__WEAVE_RELEASE_API__ || searchParams.get('liveReleases') === '1')
+    if (!bypassCache) {
+      try {
+        const cached = JSON.parse(sessionStorage.getItem(RELEASE_CACHE_KEY) || 'null')
+        if (cached && Date.now() - cached.savedAt < RELEASE_CACHE_TTL_MS && cached.release) {
+          liveReleaseState.status = 'ready'
+          liveReleaseState.release = cached.release
+          renderLiveDownloads()
+          syncPlatformHint()
+          return
+        }
+      } catch {}
+    }
+
+    liveReleaseState.status = 'loading'
+    renderLiveDownloads()
+
+    const endpoint = typeof window.__WEAVE_RELEASE_API__ === 'string' && window.__WEAVE_RELEASE_API__
+      ? window.__WEAVE_RELEASE_API__
+      : `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    const timer = controller ? setTimeout(() => controller.abort(), 7000) : null
+    try {
+      const response = await fetch(endpoint, {
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: controller?.signal,
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const payload = await response.json()
+      const parsed = parseGitHubRelease(payload)
+      if (!parsed) throw new Error('No installers in release payload')
+      liveReleaseState.status = 'ready'
+      liveReleaseState.release = parsed
+      if (!bypassCache) {
+        try {
+          sessionStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), release: parsed }))
+        } catch {}
+      }
+    } catch {
+      liveReleaseState.status = 'fallback'
+      liveReleaseState.release = null
+    } finally {
+      if (timer) clearTimeout(timer)
+      renderLiveDownloads()
+      syncPlatformHint()
+    }
+  }
 
   const tabs = [...document.querySelectorAll('.product-tabs [role="tab"]')]
   function selectTab(tab, focus = false) {
@@ -244,6 +635,14 @@
   const langToggle = document.querySelector('[data-lang-toggle]')
   const platformHintEl = document.querySelector('[data-platform-hint]')
 
+  function syncPlatformHint() {
+    if (!platformHintEl) return
+    const dict = I18N[currentLang]
+    const base = dict.platformHints[detectedOS] || dict.platformHints.default
+    const liveTag = liveReleaseState.status === 'ready' ? liveReleaseState.release?.tag : ''
+    platformHintEl.textContent = liveTag ? `${base} · ${liveTag}` : base
+  }
+
   function applyLang(lang, persist = false) {
     currentLang = lang === 'en' ? 'en' : 'zh'
     document.documentElement.dataset.lang = currentLang
@@ -261,13 +660,14 @@
         if (attr && key && dict[key] !== undefined) el.setAttribute(attr, dict[key])
       }
     }
-    if (platformHintEl) {
-      platformHintEl.textContent = dict.platformHints[detectedOS] || dict.platformHints.default
-    }
-    const platformsEl = document.querySelector('#download .platforms')
+    syncPlatformHint()
     if (platformsEl && !platformsEl.hasAttribute('data-release')) {
-      const emptyBuild = platformsEl.querySelector('.release-build')
-      if (emptyBuild) emptyBuild.textContent = dict['download.empty']
+      if (liveReleasesEnabled) {
+        renderLiveDownloads()
+      } else {
+        const emptyBuild = platformsEl.querySelector('.release-build')
+        if (emptyBuild) emptyBuild.textContent = dict['download.empty']
+      }
     }
     if (langToggle) {
       langToggle.textContent = dict.langLabel
@@ -290,4 +690,17 @@
   }
 
   applyLang(currentLang, false)
+  if (liveReleasesEnabled) {
+    if (!searchParams.get('arch') && navigator.userAgentData?.getHighEntropyValues) {
+      navigator.userAgentData.getHighEntropyValues(['architecture']).then(info => {
+        const arch = String(info?.architecture || '').toLowerCase()
+        const resolved = arch.includes('arm') ? 'arm64' : arch ? 'amd64' : detectedArch
+        if (resolved !== detectedArch) {
+          detectedArch = resolved
+          renderLiveDownloads()
+        }
+      }).catch(() => {})
+    }
+    hydrateLiveReleases()
+  }
 })()
