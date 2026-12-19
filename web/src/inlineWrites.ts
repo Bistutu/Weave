@@ -7,7 +7,7 @@ import type { Outline } from './outline.ts'
 import type { Placement } from './model.ts'
 import type { InlineEdit, InlineEditorContext } from './inlineDraft.ts'
 
-export type InlineCommand = { kind: 'save'; label: string; focus: boolean } | { kind: 'refresh' }
+export type InlineCommand = { kind: 'save'; label: string; notes?: string; focus: boolean } | { kind: 'refresh' }
 
 function currentPlacement(graph: Outline, saved: Placement) {
   const key = saved.parentId ? topicKey(saved.parentId) : projectKey(saved.projectId)
@@ -23,8 +23,8 @@ function currentPlacement(graph: Outline, saved: Placement) {
 async function saveInlineEdit(
   { actions, outline, edit, error, conflict, notice, focusTask }:
     Pick<InlineEditorContext, 'actions' | 'outline' | 'edit' | 'error' | 'conflict' | 'notice' | 'focusTask'>,
-  { draft, label, focus, current, finish }: {
-    draft: InlineEdit; label: string; focus: boolean; current: () => boolean; finish: () => void
+  { draft, label, notes, focus, current, finish }: {
+    draft: InlineEdit; label: string; notes?: string; focus: boolean; current: () => boolean; finish: () => void
   },
 ): Promise<boolean> {
   // Once a request is sent, keep its exact destination for the creation receipt.
@@ -36,16 +36,36 @@ async function saveInlineEdit(
   const requestId = draft.task ? undefined : draft.requestId ?? crypto.randomUUID()
   if (!draft.task && destination && requestId && !draft.requestId) edit.value = { ...draft, placement: destination, requestId }
   try {
-    const change = draft.task ? await actions.writeTask(draft.task, { kind: 'title', value: label }) :
-      await actions.create({ ...destination!, titles: [label], status: 'todo', owner: '', dependsOn: [], requestId }, () => {
+    let change
+    if (draft.task && notes) {
+      const full = await api.task(draft.task.id)
+      if (!current()) return false
+      const merged = full.notes ? full.notes + '\n' + notes : notes
+      change = await actions.writeTask(full, {
+        kind: 'details',
+        value: {
+          projectId: full.projectId, title: label, status: full.status, owner: full.owner,
+          priority: full.priority ?? '', markers: full.markers ?? [], notes: merged, link: full.link ?? '',
+          dependsOn: full.dependsOn,
+        },
+      })
+    } else if (draft.task) {
+      change = await actions.writeTask(draft.task, { kind: 'title', value: label })
+    } else {
+      change = await actions.create({
+        ...destination!, titles: [label], status: 'todo', owner: '', dependsOn: [],
+        ...(notes ? { notes } : {}), requestId,
+      }, () => {
         if (current()) finish()
       })
+    }
     if (!change) return false
     if (!current()) return true
     if (edit.value) finish()
     const task = change.tasks?.[0]
     if (task) {
-      if (!draft.task) notice.value = t(change.replayed ? '已回到原主题' : '主题已创建')
+      if (notes) notice.value = t('已将后半段拆分到备注')
+      else if (!draft.task) notice.value = t(change.replayed ? '已回到原主题' : '主题已创建')
       await nextTick()
       if (current()) focusTask(task.id, focus)
     }
@@ -77,8 +97,8 @@ export async function writeInlineEdit(
   try {
     if (!current()) return false
     if (command.kind === 'save') {
-      const { label, focus } = command
-      return await saveInlineEdit(context, { draft, label, focus, current, finish })
+      const { label, notes, focus } = command
+      return await saveInlineEdit(context, { draft, label, notes, focus, current, finish })
     }
     const refreshed = await refreshInlineEdit(draft, context)
     if (!current() || context.edit.value !== draft) return false

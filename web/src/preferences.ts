@@ -54,7 +54,7 @@ export function readPreferences(storage: PreferenceStorage): Preferences {
       theme: value?.theme === 'light' || value?.theme === 'dark' ? value.theme : 'system',
       locale: value?.locale === 'en' ? 'en' : 'zh-CN',
       background: background === 'dots' ? 'dots' : 'plain',
-      startupView: startup === 'last' || startup === 'board' ? startup : 'mind',
+      startupView: startup === 'last' || startup === 'board' || startup === 'map' ? startup : 'mind',
       motion: value?.motion === 'quiet' || value?.motion === 'reduced' || value?.motion === 'expressive'
         ? value.motion : value?.reduceMotion === true ? 'reduced' : 'expressive',
       sidebarPinned: typeof value?.sidebarPinned === 'boolean' ? value.sidebarPinned : true,

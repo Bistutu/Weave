@@ -12,7 +12,7 @@ export function recallWorkspace(storage: SessionStorage, view?: MainWorkspaceVie
     const saved = storage.getItem(view ? workspaceSessionKey + '.' + view : workspaceSessionKey)
     if (saved === null) return
     const state = parseView(saved)
-    const primary = state.view === 'board' ? 'board' : 'mind'
+    const primary: MainWorkspaceView = state.view === 'board' || state.view === 'map' ? state.view : 'mind'
     if (view && view !== primary || state.filter !== 'all' || state.owner || state.query) return
     // Older routes serialized an implicit dependency view without a view parameter.
     if (viewQuery(state, !saved.startsWith('?view=')) === saved) return { ...state, view: primary } as const
@@ -28,7 +28,7 @@ export function launchWorkspace(search: string, preferred: Preferences['startupV
     if (state) return { state, resumed: true }
     try {
       const legacy = storage.getItem('parallel.lastView')
-      if (legacy === 'board' || legacy === 'mind') view = legacy
+      if (legacy === 'board' || legacy === 'map' || legacy === 'mind') view = legacy
     } catch { /* Restore the default workspace if storage is unavailable. */ }
   }
   return { state: { ...parseView(''), view: view === 'last' ? defaultPreferences.startupView : view }, resumed: false }

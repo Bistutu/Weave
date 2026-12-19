@@ -1952,7 +1952,7 @@ test('returns focus to the canvas so Tab can reach controls', async ({ app, page
   await select(page, '确认翻译交互方案')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('mind-scroll')).toBeFocused()
-  for (const name of ['工作区选项', '新建任务', '打开任务搜索']) {
+  for (const name of ['工作区选项', '新建任务', '打开任务搜索', '看板', '末端任务', '依赖图', '任务导图']) {
     await page.keyboard.press('Shift+Tab')
     await expect(page.getByRole('button', { name, exact: true })).toBeFocused()
   }

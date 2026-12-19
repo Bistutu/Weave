@@ -4,8 +4,9 @@ import { computed, ref, shallowRef } from 'vue'
 import { canvasTopInset, intersects } from '../web/src/layout.ts'
 import { fitDiagram, fitViewport, restoreFitFocus } from '../web/src/canvasFit.ts'
 import { denseLinkInk } from '../web/src/canvasDenseInk.ts'
-import { draftKey, layoutOutline, moveInOutline, outline, outlineCompletion, projectKey, routeLink, scopedOutline, topicKey,
+import { draftKey, layoutOutline, outline, outlineCompletion, projectKey, routeLink, scopedOutline, topicKey,
   topicsInScope, visibleTopics, wouldNestInItself, workspaceKey } from '../web/src/outline.ts'
+import { moveInOutline } from '../web/src/mindKeyboard.ts'
 import { taskAfterDeletion } from '../web/src/workspaceActions.ts'
 import { placement } from '../web/src/topicPlacement.ts'
 import { dependencyLayout, filterOutline, moveInMap, withOutlineDraft } from '../web/src/outlineProjections.ts'
@@ -162,7 +163,7 @@ test('long titles keep their full row height and their children aligned', () => 
   const first = layout.nodes.get('t1')!
   const child = layout.nodes.get('t2')!
   const sibling = layout.nodes.get('t3')!
-  assert.ok(first.height > 100)
+  assert.equal(first.height, 98)
   assert.equal(child.y, first.y)
   assert.equal(sibling.y, first.y + first.height + 12)
   assert.equal(layout.links[0].points[0].y, first.y + first.height / 2)
@@ -700,9 +701,27 @@ test('fits a readable overview and falls back to width on long or deep diagrams'
   assert.deepEqual(fitDiagram({ width: 800, height: 820 }, viewport), { zoom: .97, overview: true })
   assert.deepEqual(fitDiagram({ width: 332, height: 380615 }, viewport), { zoom: 1, overview: false })
   assert.deepEqual(fitDiagram({ width: 1200, height: 4000 }, viewport), { zoom: .94, overview: false })
-  assert.deepEqual(fitDiagram({ width: 1646, height: 223 }, viewport), { zoom: .9, overview: false })
-  assert.deepEqual(fitDiagram({ width: 1000, height: 1000 }, { width: 912, height: 912 }),
-    { zoom: .9, overview: true })
+  assert.deepEqual(fitDiagram({ width: 1646, height: 223 }, viewport), { zoom: .69, overview: true })
+  assert.deepEqual(fitDiagram({ width: 2400, height: 223 }, viewport), { zoom: .55, overview: false })
+  assert.deepEqual(fitDiagram({ width: 1000, height: 1000 }, { width: 562, height: 562 }),
+    { zoom: .55, overview: true })
+})
+
+test('computes bottom-up parent progress rollups and hides redundant single-project heading when requested', () => {
+  const tasks: Task[] = [
+    { id: 1, projectId: 1, parentId: 0, title: '父任务', status: 'todo', owner: '', version: 1, position: 1024, dependsOn: [] },
+    { id: 2, projectId: 1, parentId: 1, title: '已完成子项', status: 'done', owner: '', version: 1, position: 1024, dependsOn: [] },
+    { id: 3, projectId: 1, parentId: 1, title: '待开始子项', status: 'todo', owner: '', version: 1, position: 2048, dependsOn: [] },
+    { id: 4, projectId: 1, parentId: 3, title: '受阻孙项', status: 'todo', owner: '', version: 1, position: 1024, dependsOn: [3] },
+  ]
+  const graph = outline(projects.slice(0, 1), tasks, { projectId: 1 })
+  const idx = indexTasks(tasks)
+  const scene = layoutOutline(graph, new Set(['t3']), { index: idx, hideProjectHeading: true })
+  assert.equal(scene.headings.length, 0)
+  assert.deepEqual(scene.root.children, ['t1'])
+  assert.deepEqual(scene.nodes.get('t1')?.rollup, { done: 1, total: 3, blocked: 1 })
+  assert.deepEqual(scene.nodes.get('t3')?.rollup, { done: 0, total: 1, blocked: 1 })
+  assert.equal(scene.nodes.get('t2')?.rollup, undefined)
 })
 
 test('restores the fitted card only when the document lost focus', () => {
@@ -750,7 +769,7 @@ test('ignores a pending fit when the view has opened another project', async () 
   const before = layoutOutline(outline(projects, small, { projectId: 1 }), new Set())
   const after = layoutOutline(outline(projects, small, { projectId: 2 }), new Set())
   const outcomes: unknown[][] = []
-  for (const width of [1000, 360]) {
+  for (const width of [1000, 240]) {
     const scene = shallowRef(before)
     const selected = ref('t3')
     const zoom = ref(1.5)
@@ -780,7 +799,7 @@ test('ignores a pending fit when the view has opened another project', async () 
     await fitting
     outcomes.push(actions)
   }
-  assert.deepEqual(outcomes, [['read'], ['read', .9]])
+  assert.deepEqual(outcomes, [['read'], ['read', .55]])
 })
 
 test('fits a narrow viewport after cards reflow in the same diagram', async () => {
@@ -791,7 +810,7 @@ test('fits a narrow viewport after cards reflow in the same diagram', async () =
   const actions: unknown[] = []
   const body = {}
   const viewport = {
-    clientWidth: 360, clientHeight: 800,
+    clientWidth: 240, clientHeight: 800,
     ownerDocument: { body, activeElement: body },
     querySelector(selector: string) {
       return { focus: (options: FocusOptions) => actions.push([selector, options]) }
@@ -807,7 +826,7 @@ test('fits a narrow viewport after cards reflow in the same diagram', async () =
     readCamera() {},
     scrolled() { assert.fail('the diagram needs a reading-size viewport') },
   }, selected.value)
-  assert.equal(zoom.value, .9)
+  assert.equal(zoom.value, .55)
   assert.deepEqual(actions, ['t3', ['[data-mind-key="t3"]', { preventScroll: true }]])
 })
 
@@ -865,7 +884,7 @@ test('aligns default card sizes in both graph layouts and wraps long titles', ()
   for (const layout of ['mind', 'map'] as const) {
     for (const cardSize of ['compact', 'roomy'] as const) {
       const scene = layoutOutline(graph, new Set(), { layout, dependencies: dependencyLayout, index, cardSize })
-      const width = cardSize === 'compact' ? 176 : 206
+      const width = cardSize === 'compact' ? 204 : 236
       assert.equal(scene.columns.length, 2)
       for (const column of scene.columns) {
         assert.equal(column.right - column.left, width)

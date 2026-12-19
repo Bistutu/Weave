@@ -311,10 +311,10 @@ export async function runSwitchView(ctx: AppActionHost, view: MainWorkspaceView 
     const destination = ctx.previousView(view)
     ctx.searchOpen.value = false
     ctx.navigate({ ...(destination ?? parseView('')), view })
-    ctx.resumed.value = view === 'mind' && Boolean(destination)
+    ctx.resumed.value = view !== 'board' && Boolean(destination)
   } else {
     if (from === 'leaves') ctx.searchOpen.value = false
-    ctx.navigate(ctx.reviewOrigin() ?? { view })
+    ctx.navigate({ ...(ctx.reviewOrigin() ?? {}), view })
   }
   ctx.checkRoute()
   ctx.closePopups()
@@ -360,7 +360,11 @@ export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
   }
 }
 
-export function runSearchConfirm(ctx: AppActionHost, id?: number) {
+export async function runSearchConfirm(ctx: AppActionHost, id?: number) {
+  if (!id && ctx.state.view !== 'board' && !ctx.mind.value) {
+    await ctx.loadOutlineProjections().catch(() => undefined)
+    await nextTick()
+  }
   id ??= ctx.state.view === 'board' ? ctx.visible.value[0]?.id : ctx.mind.value?.firstResult()
   if (!id) return
   if (ctx.state.view !== 'board') {
