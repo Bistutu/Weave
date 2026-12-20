@@ -26,6 +26,7 @@ const a = ctrl.app
     :has-selected-task="Boolean(a.selected.value)"
     @close="ctrl.closePalette"
     @switch-view="view => ctrl.switchView(view)"
+    @toggle-sidebar="ctrl.run('runToggleNavigation')"
     @jump-to-project="id => ctrl.navigateScope('all', id)"
     @jump-to-task="id => ctrl.jumpToTask(id)"
     @create-task="ctrl.addTask()"
@@ -70,10 +71,12 @@ const a = ctrl.app
     :start-deleting="a.editor.value.remove" :task-count="ctrl.projectTaskCount()"
     :refresh="a.refresh" :adopt-snapshot="a.adoptSnapshot"
     @saved="ctrl.savedProject" @close="ctrl.closeEditor" />
-  <ProjectMenu v-if="a.projectMenu.value" :menu="a.projectMenu.value" :projects="a.projects.value"
-    @close="a.projectMenu.value = undefined" @edit="ctrl.editProject"
-    @add="ctrl.addProjectTask" @move="(id, down) => ctrl.moveProject(id, undefined, down)"
-    @interop="project => ctrl.openInterop(project.id, 'export')"
-    @roadmap="project => ctrl.exportRoadmapHtml(project.id)"
-    @archive="ctrl.archiveProject" />
+  <Transition name="task-menu" @before-leave="el => el.setAttribute('aria-hidden', 'true')">
+    <ProjectMenu v-if="a.projectMenu.value" :menu="a.projectMenu.value" :projects="a.projects.value"
+      @close="a.projectMenu.value = undefined" @edit="ctrl.editProject"
+      @add="ctrl.addProjectTask" @move="(id, down) => ctrl.moveProject(id, undefined, down)"
+      @interop="project => ctrl.openInterop(project.id, 'export')"
+      @roadmap="project => ctrl.exportRoadmapHtml(project.id)"
+      @archive="ctrl.archiveProject" />
+  </Transition>
 </template>

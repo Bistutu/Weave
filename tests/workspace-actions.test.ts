@@ -65,9 +65,7 @@ function createHost(overrides: Partial<AppActionHost> = {}) {
     captureViewFocus: () => () => true,
     canRestoreFocus: () => true,
     loadOutlineProjections: async () => {},
-    hasTerminals: () => true,
-    loadTerminals: async () => {},
-    reviewOrigin: () => undefined,
+    lastFilterableView: () => 'mind',
     rememberLeavingView: () => {},
     previousView: () => ({ view: 'mind', filter: 'all', priority: '', project: null, branch: null, owner: '', query: '', task: null }),
     switchView: async view => { state.view = view },
@@ -199,7 +197,7 @@ test('workspaceActions and status writes cover search, nav, status, scope, savin
 
   host.state.view = 'board'
   await runLocateInDiagram(host, 1)
-  host.state.view = 'leaves'
+  host.state.view = 'today'
   await runLocateInDiagram(host, 1)
   await runLocateInDiagram(host, 1)
 
@@ -249,7 +247,6 @@ test('mindActions covers topic moves, branch fold toggle, and completed-group co
     solo: computed(() => false),
     display: computed(() => graph),
     viewport: ref({} as HTMLElement),
-    reviewing: computed(() => false),
     inline: shallowRef(undefined),
     busy: ref(false),
     error: ref(''),
@@ -333,17 +330,22 @@ test('covers extracted workspace, project, resize, and marks actions', async () 
   assert.equal(popupsClosed, 2)
   await runSwitchView(ctx.host, 'mind')
   assert.equal(ctx.host.state.view, 'mind')
-  await runSwitchView(ctx.host, 'leaves', 1)
-  assert.equal(ctx.host.state.view, 'leaves')
-  await runSwitchView(ctx.host, 'map')
-  assert.equal(ctx.host.state.view, 'map')
+  await runSwitchView(ctx.host, 'outline')
+  assert.equal(ctx.host.state.view, 'outline')
+  await runSwitchView(ctx.host, 'today')
+  assert.equal(ctx.host.state.view, 'today')
 
-  const lazyTerm = createHost({ hasTerminals: () => false, loadTerminals: async () => {} })
-  await runSwitchView(lazyTerm.host, 'leaves')
-  assert.equal(lazyTerm.host.state.view, 'leaves')
-  const failTerm = createHost({ hasTerminals: () => false, loadTerminals: async () => { throw new Error('offline') } })
-  await runSwitchView(failTerm.host, 'leaves')
-  assert.equal(failTerm.notices.at(-1), '暂时无法打开末端任务，请重试。')
+  // Navigating a global workspace filter from a daily view switches back to the last filterable view.
+  const daily = createHost({ lastFilterableView: () => 'outline' })
+  daily.host.state.view = 'today'
+  await runNavigateScope(daily.host, 'blocked', null)
+  assert.equal(daily.host.state.view, 'outline')
+  assert.equal(daily.host.state.filter, 'blocked')
+  // Selecting a project stays on the daily view (DailyFocusView supports projectId).
+  daily.host.state.view = 'review'
+  await runNavigateScope(daily.host, 'all', 1)
+  assert.equal(daily.host.state.view, 'review')
+  assert.equal(daily.host.state.project, 1)
 
   const g = globalThis as Record<string, unknown>
   const prevWin = g.window, prevLoc = g.location, prevDoc = g.document, prevNode = g.Node, prevEl = g.Element
@@ -374,7 +376,8 @@ test('covers extracted workspace, project, resize, and marks actions', async () 
     runSearchConfirm(ctx.host, 1)
     ctx.host.state.view = 'mind'
     runSearchConfirm(ctx.host, 1)
-    assert.equal(runRestore(ctx.host, '?view=mind'), '?view=mind')
+    runRestore(ctx.host)
+    assert.equal(ctx.host.state.view, 'board')
     assert.equal(ctx.host.state.priority, 'urgent')
     const opts = ref(false)
     await runToggleOptions(ctx.host, opts, () => {})

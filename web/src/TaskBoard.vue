@@ -15,7 +15,7 @@ function readHideEmpty() {
 
 const props = defineProps<{
   tasks: Task[]; allTasks: Task[]; projects: Map<number, Project>; projectId?: number; selected: number | null
-  index: TaskIndex; busy: boolean; cardFontSize: number
+  index: TaskIndex; busy: boolean; cardFontSize: number; singleKeyShortcuts?: boolean
   writeTask: (task: Task, mutation: TaskWrite) => Promise<Change | undefined>
   refresh: () => Promise<void>
 }>()
@@ -103,6 +103,7 @@ defineExpose({ focusTask })
     <div class="board-shell" role="region" :aria-label="t('任务看板')">
       <BoardColumn v-for="status in visibleStatuses" :key="status" ref="columns" :status="status" :tasks="groups[status]"
         :index="index" :projects="projects" :project-id="projectId" :selected="selected" :dragging="dragging" :busy="busy" :card-font-size="cardFontSize"
+        :single-key-shortcuts="singleKeyShortcuts"
         @start="dragging = $event" @select="emit('select', $event)" @move="(task, next) => emit('move', task, next)"
         @reorder="(draggedTask, targetTask, pos) => reorderInColumn(status, draggedTask, targetTask, pos)"
         @add="emit('add', $event)" @remove="pendingDeletion = $event" @navigate="navigate" />

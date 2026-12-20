@@ -98,13 +98,13 @@ test('MCP v2 Settings UI supports multi-project allowlist, allowImages, remember
   await settings.getByRole('tab', { name: 'Agent' }).click()
   const pane = settings.getByRole('tabpanel', { name: 'Agent' })
 
-  // Verify 0600 security note
-  await expect(pane).toContainText('0600')
-  await expect(pane).toContainText('workspace.db')
+  // Verify local private credential safety note
+  await expect(pane).toContainText('私密凭证')
+  await expect(pane).toContainText('绝不写入工作区数据或备份文件')
 
-  // Select primary project + extra project in multi-project allowlist + write + images + remember
-  await pane.getByLabel('授权项目').selectOption('1')
-  const allowlist = pane.getByRole('group', { name: '多项目白名单' })
+  // Select multiple projects via unified project chip group + write + images + remember
+  const allowlist = pane.getByRole('group', { name: '授权项目' })
+  await allowlist.getByRole('checkbox').nth(0).check()
   await allowlist.getByRole('checkbox').nth(1).check()
   await pane.getByRole('switch', { name: '允许创建和修改' }).check()
   await pane.getByRole('switch', { name: '允许读取与附加图片' }).check()

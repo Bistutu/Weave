@@ -17,6 +17,7 @@ export interface OutlineRow {
   project?: Project
   hasChildren: boolean
   collapsed: boolean
+  foldLocked?: boolean
   childCount: number
   rollup?: OutlineRowRollup
 }
@@ -82,6 +83,7 @@ export function flattenOutlineRows(
       ? topic.children.filter(childKey => allowed.has(childKey))
       : topic.children
     const hasChildren = visibleChildren.length > 0
+    const foldLocked = hasChildren && Boolean(allowed)
     const isCollapsed = hasChildren && !allowed && collapsed.has(key)
 
     if (topic.task || topic.project) {
@@ -95,6 +97,7 @@ export function flattenOutlineRows(
         project: topic.project,
         hasChildren,
         collapsed: isCollapsed,
+        ...(foldLocked ? { foldLocked: true } : {}),
         childCount: visibleChildren.length,
         rollup: rollups.get(topic.key),
       })
@@ -130,12 +133,12 @@ export function nextOutlineKey(
   if (key === 'ArrowDown') return { focusKey: rows[Math.min(rows.length - 1, idx + 1)].key }
   if (key === 'ArrowUp') return { focusKey: rows[Math.max(0, idx - 1)].key }
   if (key === 'ArrowLeft') {
-    if (current.hasChildren && !current.collapsed) return { toggleKey: current.key }
+    if (current.hasChildren && !current.collapsed && !current.foldLocked) return { toggleKey: current.key }
     if (current.parentKey && rows.some(r => r.key === current.parentKey)) return { focusKey: current.parentKey }
     return {}
   }
   // ArrowRight
-  if (current.hasChildren && current.collapsed) return { toggleKey: current.key }
+  if (current.hasChildren && current.collapsed && !current.foldLocked) return { toggleKey: current.key }
   if (current.hasChildren && idx + 1 < rows.length) return { focusKey: rows[idx + 1].key }
   return {}
 }

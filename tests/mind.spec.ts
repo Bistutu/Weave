@@ -1,6 +1,6 @@
 import type { APIRequestContext, BrowserContext, Locator, Page, Route } from '@playwright/test'
 import type { Change, Snapshot, Task } from '../web/src/model'
-import { reloadPage, newCoveredPage, addTaskField, openOptions, artifact, expect, followDependencyLink, inspectSelected, openMind, openWorkspace, requestJSON, test } from './fixture'
+import { reloadPage, newCoveredPage, addTaskField, openOptions, artifact, expect, inspectSelected, openMind, openWorkspace, requestJSON, test } from './fixture'
 
 function node(page: Page, title: string) {
   return page.getByTestId('mind-node').filter({ hasText: title })
@@ -23,7 +23,7 @@ async function typeTopic(page: Page, key: string, text: string) {
 
 async function moveToProject(page: Page, card: Locator, project: string) {
   await card.click({ button: 'right' })
-  await page.getByRole('button', { name: '移动到…' }).click()
+  await page.getByRole('menuitem', { name: '移动到…' }).click()
   await page.getByRole('button', { name: project, exact: true }).click()
   await page.getByRole('button', { name: '移至项目顶层' }).click()
 }
@@ -94,7 +94,7 @@ test('selects branches with the keyboard and chooses a destination from the task
   await expect(first).toHaveAttribute('aria-selected', 'true')
   await expect(second).toHaveAttribute('aria-selected', 'true')
   await page.keyboard.press('Shift+F10')
-  await page.getByRole('button', { name: '移动所选分支（2）…', exact: true }).click()
+  await page.getByRole('menuitem', { name: '移动所选分支（2）…', exact: true }).click()
   const chooser = page.getByRole('dialog', { name: '移动 2 个分支' })
   await chooser.getByRole('searchbox', { name: '搜索目标' }).fill('截图复评')
   await expect(chooser.getByText('未找到可用的目标。')).toBeVisible()
@@ -116,7 +116,7 @@ test('requires a visible destination after changing a move search', async ({ app
   const read = () => requestJSON<Snapshot>(request, app, '/api/workspace')
   const before = await read()
   await page.keyboard.press('Shift+F10')
-  await page.getByRole('button', { name: '移动到…', exact: true }).click()
+  await page.getByRole('menuitem', { name: '移动到…', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '移动主题' })
   const submit = dialog.locator('button[type=submit]')
   const search = dialog.getByRole('searchbox', { name: '搜索目标' })
@@ -143,7 +143,7 @@ test('finds duplicate move targets by branch and confirms with the keyboard', as
   const card = await select(page, '确认翻译交互方案')
   const original = await requestJSON<Task>(request, app, '/api/tasks/1')
   await page.keyboard.press('Shift+F10')
-  await page.getByRole('button', { name: '移动到…', exact: true }).click()
+  await page.getByRole('menuitem', { name: '移动到…', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '移动主题' })
   const search = dialog.getByRole('searchbox', { name: '搜索目标' })
   await search.fill(title)
@@ -175,7 +175,7 @@ test('lists all move targets in bounded pages and clears a choice when paging', 
   await openMind(page, app, '?project=1')
   await select(page, '确认翻译交互方案')
   await page.keyboard.press('Shift+F10')
-  await page.getByRole('button', { name: '移动到…', exact: true }).click()
+  await page.getByRole('menuitem', { name: '移动到…', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '移动主题' })
   await dialog.getByRole('searchbox', { name: '搜索目标' }).fill('备选位置')
   const forward = dialog.getByRole('button', { name: '下一页目标' })
@@ -1085,13 +1085,11 @@ test('keeps branch filters when switching diagrams and completing the last match
   await expect(outside).toHaveCount(0)
 
   await page.keyboard.press('Escape')
-  await followDependencyLink(page)
   const view = page.getByTestId('mind-scroll')
-  await expect(view).toHaveAttribute('data-layout', 'map')
+  await expect(view).toHaveAttribute('data-layout', 'mind')
   expect(route().get('branch')).toBe('2')
   expect(route().get('owner')).toBe('Claude')
-  await view.focus()
-  await page.keyboard.press('ArrowRight')
+  await item.click()
   await expect(item).toBeFocused()
   await page.keyboard.press('d')
   await expect(page.getByRole('heading', { name: '没有匹配的任务' })).toBeVisible()
@@ -1952,7 +1950,7 @@ test('returns focus to the canvas so Tab can reach controls', async ({ app, page
   await select(page, '确认翻译交互方案')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('mind-scroll')).toBeFocused()
-  for (const name of ['工作区选项', '新建任务', '打开任务搜索', '本周回顾', '今日焦点', '时间轴', '看板', '末端任务', '依赖图', '大纲', '任务导图']) {
+  for (const name of ['工作区选项', '新建任务', '打开任务搜索', '今日焦点', '时间轴', '看板', '大纲', '任务导图']) {
     await page.keyboard.press('Shift+Tab')
     await expect(page.getByRole('button', { name, exact: true })).toBeFocused()
   }
@@ -1967,13 +1965,13 @@ test('opens task actions with the keyboard and restores focus after dismissal', 
   await openMind(page, app, '?project=1')
   const topic = await select(page, '实现浏览器翻译入口')
   await page.keyboard.press('Shift+F10')
-  const actions = page.getByRole('group', { name: '主题操作' })
-  await expect(actions.getByRole('button', { name: '打开任务详情' })).toBeFocused()
+  const actions = page.getByRole('menu', { name: '主题操作' })
+  await expect(actions.getByRole('menuitem', { name: '打开任务详情' })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(actions).toHaveCount(0)
   await expect(topic).toBeFocused()
   await topic.click({ button: 'right' })
-  await expect(actions.getByRole('button', { name: '打开任务详情' })).toBeVisible()
+  await expect(actions.getByRole('menuitem', { name: '打开任务详情' })).toBeVisible()
 })
 
 test.describe('touch editing', () => {
@@ -1986,7 +1984,7 @@ test.describe('touch editing', () => {
     await expect(node(page, 'FluentRead')).toHaveAttribute('aria-level', '1')
     await node(page, 'FluentRead').tap()
     await page.getByRole('button', { name: '更多主题操作' }).tap()
-    await page.getByRole('button', { name: '添加子任务' }).tap()
+    await page.getByRole('menuitem', { name: '添加子任务' }).tap()
     await titleInput(page).fill('移动端输入')
     await page.setViewportSize({ width: 390, height: 490 })
     await expect(titleInput(page)).toBeInViewport({ ratio: .9 })
@@ -1994,7 +1992,7 @@ test.describe('touch editing', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(node(page, '移动端输入')).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('button', { name: '更多主题操作' }).tap()
-    await page.getByRole('button', { name: '移动到…' }).tap()
+    await page.getByRole('menuitem', { name: '移动到…' }).tap()
     await page.getByRole('searchbox', { name: '搜索目标' }).fill('实现浏览器翻译入口')
     await page.getByRole('button', { name: '实现浏览器翻译入口', exact: true }).tap()
     await page.getByRole('button', { name: '移动为子主题' }).tap()
@@ -2141,8 +2139,8 @@ test('deletes a folded branch and restores its descendants and original image in
   await page.getByRole('button', { name: '折叠 实现浏览器翻译入口', exact: true }).click()
   await expect(parent).toHaveAttribute('aria-expanded', 'false')
   await expect(page.locator('[data-task="3"]')).toHaveCount(0)
-  const menu = page.getByRole('group', { name: '主题操作' })
-  const removeBranch = menu.getByRole('button', { name: '删除分支…', exact: true })
+  const menu = page.getByRole('menu', { name: '主题操作' })
+  const removeBranch = menu.getByRole('menuitem', { name: '删除分支…', exact: true })
   const confirm = page.getByRole('dialog', { name: '删除分支', exact: true })
   await parent.click({ button: 'right' })
   await removeBranch.click()

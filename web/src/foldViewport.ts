@@ -13,7 +13,6 @@ export interface MindFoldHost {
   solo: ComputedRef<boolean>
   display: ComputedRef<Outline>
   viewport: Ref<HTMLElement | undefined>
-  reviewing: ComputedRef<boolean>
   inline: ShallowRef<unknown>
   busy: Ref<boolean>
   error: Ref<string>
@@ -38,7 +37,7 @@ export async function runMindToggle(ctx: MindFoldHost, key: string) {
     if (ctx.diagramKey.value === scope) ctx.error.value = message(e)
     return
   }
-  if (!ctx.viewport.value || ctx.reviewing.value || ctx.inline.value || ctx.busy.value || ctx.diagramKey.value !== scope) return
+  if (!ctx.viewport.value || ctx.inline.value || ctx.busy.value || ctx.diagramKey.value !== scope) return
   const node = ctx.scene.value.nodes.get(key)
   if (!node || (node.topic.task && node.topic.key === ctx.scene.value.root.topic.key) ||
       !node.topic.children.length || ctx.display.value.filtered) return

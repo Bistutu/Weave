@@ -4,7 +4,7 @@ import { completedColumnKey, foldCompletedColumns } from '../web/src/completedCo
 import { indexTasks } from '../web/src/model.ts'
 import type { Project, Task } from '../web/src/model.ts'
 import { draftKey, layoutOutline, outline, topicKey } from '../web/src/outline.ts'
-import { dependencyLayout, withOutlineDraft } from '../web/src/outlineProjections.ts'
+import { withOutlineDraft } from '../web/src/outlineProjections.ts'
 import { overviewDragTop, overviewMarkAt, overviewRows, overviewSize, projectOverview } from '../web/src/overviewGeometry.ts'
 
 const project = (id: number, color: Project['color'] = 'blue'): Project => ({ id, color, version: 1, name: '项目 ' + id })
@@ -73,9 +73,9 @@ test('retains individually clickable cards, including a folded completed group',
 
 test('joins dense cards by project and column and preserves the clicked map point', () => {
   const deep = Array.from({ length: 1_200 }, (_, i) => task(i + 2, 2))
-  const tasks = [task(1, 1), ...deep, { ...task(1202, 2), dependsOn: [2] }, task(1203, 3)]
+  const tasks = [task(1, 1), ...deep, task(1202, 2, 2), task(1203, 3)]
   const graph = outline([project(1, 'violet'), project(2), project(3)], tasks)
-  const scene = layoutOutline(graph, new Set(), { layout: 'map', dependencies: dependencyLayout, index: indexTasks(tasks) })
+  const scene = layoutOutline(graph, new Set(), { layout: 'mind', index: indexTasks(tasks) })
   const projection = projectOverview(scene, origin, 1, { width: 900, height: scene.height + origin.y })
   assert.equal(projection.marks.length, 4)
   const [small, long, last, nearby] = projection.marks

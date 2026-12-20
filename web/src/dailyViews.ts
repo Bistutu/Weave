@@ -112,8 +112,10 @@ export function formatShortDate(iso?: string): string {
 export function isDateOverdue(iso?: string, now = new Date()): boolean {
   const day = toDateInputValue(iso)
   if (!day) return false
-  const today = now.toISOString().slice(0, 10)
-  return day < today
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return day < `${y}-${m}-${d}`
 }
 
 export function formatSnapshotBytes(bytes: number): string {

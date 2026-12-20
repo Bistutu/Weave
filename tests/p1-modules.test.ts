@@ -6,7 +6,6 @@ import type { FlexTreeInput } from '../web/src/flextree.ts'
 import { computeFoldDestination } from '../web/src/foldViewport.ts'
 import { hitTestLodNode, lodCardPath, lodTextBarWidth, paintLodNodes, readLodPalette, snapPhysical } from '../web/src/canvasLod.ts'
 import type { LodPalette } from '../web/src/canvasLod.ts'
-import { breakDependencyCycles, dagreDependencyLayout, reduceLayerCrossings, sugiyamaRanks } from '../web/src/dagreLayout.ts'
 import { buildCommandPaletteItems, filterCommandSections, fuzzyScore, readRecentCommands, recordRecentCommand } from '../web/src/commandPalette.ts'
 import { parseInlineMarkdown, parseMarkdownNotes, toggleMarkdownCheckbox } from '../web/src/markdownNotes.ts'
 import { dailyApi, formatShortDate, formatSnapshotBytes, isDateOverdue, recurrenceLabels, recurrenceRules, savedViewPresets, toDateInputValue } from '../web/src/dailyViews.ts'
@@ -228,81 +227,6 @@ test('canvasLod draws cards in text and color-bar modes, caches Path2D, reads CS
   }
 })
 
-test('dagreLayout breaks cycles, ranks DAGs, reduces crossings, and places balanced coordinates', () => {
-  // Cyclic + self-loop + crossing graph
-  const tasks = [
-    makeTask(1, { dependsOn: [1, 3] }), // self-loop + cycle 1 -> 2 -> 3 -> 1
-    makeTask(2, { dependsOn: [1] }),
-    makeTask(3, { dependsOn: [2] }),
-    makeTask(4, { dependsOn: [] }),
-    makeTask(5, { dependsOn: [4] }),
-    makeTask(6, { dependsOn: [1, 4] }),
-    makeTask(7, { dependsOn: [4] }),
-  ]
-  const idx = indexTasks(tasks)
-  const acyclic = breakDependencyCycles(idx)
-  assert.ok(acyclic.edges.size > 0)
-
-  const ranks1 = sugiyamaRanks(idx)
-  const ranks2 = sugiyamaRanks(idx) // WeakMap cache hit
-  assert.equal(ranks1, ranks2)
-  assert.ok((ranks1.get(5) ?? 0) > (ranks1.get(4) ?? 0))
-
-  // Layout full map scene via dagreDependencyLayout
-  const g = outline(projects.slice(0, 1), tasks, { projectId: 1 })
-  const scene = layoutOutline(g, new Set(), { layout: 'map', index: idx, dependencies: dagreDependencyLayout })
-  assert.ok(scene.links.length > 0)
-  for (const col of scene.columns) {
-    for (let i = 1; i < col.nodes.length; i++) {
-      assert.ok(col.nodes[i - 1].y + col.nodes[i - 1].height + rowGap <= col.nodes[i].y + 1)
-    }
-  }
-
-  // Direct crossing reduction test: swapped layer 1 nodes with crossed edges should untangle to 0 crossings
-  const nA = { topic: { key: 'a' } } as never
-  const nB = { topic: { key: 'b' } } as never
-  const nC = { topic: { key: 'c' } } as never
-  const nD = { topic: { key: 'd' } } as never
-  const fwd = new Map([['a', ['c']], ['b', ['d']]])
-  const bwd = new Map([['c', ['a']], ['d', ['b']]])
-  const untangled = reduceLayerCrossings([[nA, nB], [nD, nC]], fwd, bwd)
-  assert.deepEqual(untangled[1].map(n => n.topic.key), ['c', 'd'])
-  // Multi-pass backward sweep (pass 1) on K_{2,2} where crossing persists across passes
-  const fwdK22 = new Map([['a', ['c', 'd']], ['b', ['c', 'd']]])
-  const bwdK22 = new Map([['c', ['a', 'b']], ['d', ['a', 'b']]])
-  const swept = reduceLayerCrossings([[nA, nB], [nC, nD]], fwdK22, bwdK22, 2)
-  assert.equal(swept.length, 2)
-  // Upper node pulled down toward its downstream target without overlapping sibling below
-  const fanTasks = [
-    makeTask(10, { dependsOn: [] }),
-    makeTask(11, { dependsOn: [] }),
-    makeTask(12, { dependsOn: [10] }),
-    makeTask(13, { dependsOn: [10] }),
-    makeTask(14, { dependsOn: [10] }),
-    makeTask(15, { dependsOn: [11] }),
-    makeTask(16, { dependsOn: [11] }),
-  ]
-  const fanIdx = indexTasks(fanTasks)
-  const fanScene = layoutOutline(outline(projects.slice(0, 1), fanTasks, { projectId: 1 }), new Set(), {
-    layout: 'map', index: fanIdx, dependencies: dagreDependencyLayout,
-  })
-  assert.ok(fanScene.nodes.get('t10')!.y >= fanScene.nodes.get('t12')!.y)
-  // Large fan-out (>480px span) anchors upstream prerequisite near top instead of pushing it off-screen
-  const hugeFan = [
-    makeTask(20, { dependsOn: [] }),
-    ...Array.from({ length: 12 }, (_, i) => makeTask(21 + i, { dependsOn: [20] })),
-  ]
-  const hugeIdx = indexTasks(hugeFan)
-  const hugeScene = layoutOutline(outline(projects.slice(0, 1), hugeFan, { projectId: 1 }), new Set(), {
-    layout: 'map', index: hugeIdx, dependencies: dagreDependencyLayout,
-  })
-  assert.equal(hugeScene.nodes.get('t20')!.y, hugeScene.nodes.get('t21')!.y)
-  // Single layer early return
-  assert.equal(reduceLayerCrossings([[nA]], fwd, bwd).length, 1)
-  // Empty groups early return
-  assert.equal(dagreDependencyLayout.place([], new Map(), [], new Map(), 50, 12), 50)
-})
-
 test('commandPalette scores fuzzy queries, manages LRU recents, and builds grouped sections', () => {
   assert.equal(fuzzyScore('', 'Anything'), 1)
   assert.ok(fuzzyScore('mind', 'Task Mind Map') > fuzzyScore('mmp', 'Task Mind Map'))
@@ -487,7 +411,6 @@ test('workspaceKeyboard handles Command Palette shortcut and Escape, and workspa
     projectMenuOpen: () => false,
     searchActive: () => false,
     showInspector: () => false,
-    inLeaves: () => false,
     hasBranch: () => false,
     hasSelected: () => false,
     replayTaskChange() {},
@@ -503,7 +426,6 @@ test('workspaceKeyboard handles Command Palette shortcut and Escape, and workspa
     closeOptions() {},
     closeSearch() {},
     closeInspector() {},
-    toggleTerminalView() {},
     returnToMap() {},
     clearSelection() {},
   }

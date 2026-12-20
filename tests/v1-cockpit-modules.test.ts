@@ -13,7 +13,6 @@ import {
 } from '../web/src/agentCockpit.ts'
 import { agentClientTabs, formatMcpInstallCommand, selectedAgentProjects } from '../web/src/agentConnection.ts'
 import { buildCommandPaletteItems } from '../web/src/commandPalette.ts'
-import { buildDetailsWithoutDependency } from '../web/src/edgeHitTest.ts'
 import {
   clampFocusSeconds,
   computeDisplaySeconds,
@@ -310,13 +309,6 @@ test('agentConnection Antigravity tab, CLI install command, commandPalette, edge
   items.find(i => i.id === 'action:focus-timer')!.run()
   assert.deepEqual(calls, ['view:timeline', 'cockpit', 'focus'])
 
-  const taskWithAc: Task = {
-    id: 2, projectId: 1, parentId: 0, position: 1, title: 'T', owner: '', status: 'todo',
-    dependsOn: [1], acceptanceCriteria: [{ text: 'Pass', done: false }], version: 1,
-  }
-  const stripped = buildDetailsWithoutDependency(taskWithAc, 1)
-  assert.deepEqual(stripped.acceptanceCriteria, [{ text: 'Pass', done: false }])
-
   let focused = 0
   let cockpitClosed = 0
   const makeHost = (overrides: Partial<WorkspaceKeyHost> = {}): WorkspaceKeyHost => ({
@@ -332,7 +324,6 @@ test('agentConnection Antigravity tab, CLI install command, commandPalette, edge
     projectMenuOpen: () => false,
     searchActive: () => false,
     showInspector: () => false,
-    inLeaves: () => false,
     hasBranch: () => false,
     hasSelected: () => true,
     replayTaskChange: () => {},
@@ -346,7 +337,6 @@ test('agentConnection Antigravity tab, CLI install command, commandPalette, edge
     closeOptions: () => {},
     closeSearch: () => {},
     closeInspector: () => {},
-    toggleTerminalView: () => {},
     returnToMap: () => {},
     clearSelection: () => {},
     startFocus: () => { focused++ },

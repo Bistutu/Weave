@@ -44,7 +44,7 @@ export async function openMarkPopover(
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { priorities, priorityLabels } from './model'
 import type { Priority, Task } from './model'
@@ -65,6 +65,7 @@ const emit = defineEmits<{
 const panel = ref<HTMLElement>()
 const expanded = ref(false)
 const customInput = ref('')
+const events = new AbortController()
 const activeMarkers = computed(() => props.task.markers ?? [])
 const markerSet = computed(() => new Set(activeMarkers.value))
 const atLimit = computed(() => activeMarkers.value.length >= maxTaskMarkers)
@@ -76,22 +77,40 @@ const canAddCustom = computed(() => {
 function placePopover() {
   const el = panel.value
   if (!el) return
-  const { view, bounds } = props.anchor
+  const { bounds } = props.anchor
   const width = el.offsetWidth
   const height = el.offsetHeight
-  const left = bounds.left - view.left
-  const below = bounds.bottom - view.top + 6
-  const above = bounds.top - view.top - height - 6
-  const top = below + height <= view.height - 8 ? below : above
-  el.style.left = Math.max(8, Math.min(left, view.width - width - 8)) + 'px'
-  el.style.top = Math.max(8, Math.min(top, view.height - height - 8)) + 'px'
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const left = bounds.left
+  const below = bounds.bottom + 6
+  const above = bounds.top - height - 6
+  const top = below + height <= vh - 8 ? below : above
+  el.style.left = Math.max(8, Math.min(left, vw - width - 8)) + 'px'
+  el.style.top = Math.max(8, Math.min(top, vh - height - 8)) + 'px'
 }
 
 onMounted(() => {
   placePopover()
   panel.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  const opt = { signal: events.signal }
+  window.addEventListener('pointerdown', (event: PointerEvent) => {
+    const target = event.target
+    if (!(target instanceof Element)) return
+    if (panel.value?.contains(target)) return
+    if (target.closest('.mind-priority, .marker-chip, .marker-add')) return
+    emit('close')
+  }, { ...opt, capture: true })
+  window.addEventListener('wheel', (event: WheelEvent) => {
+    if (event.target instanceof Node && panel.value?.contains(event.target)) return
+    emit('close')
+  }, { ...opt, passive: true })
+  window.addEventListener('resize', () => emit('close'), opt)
+  window.addEventListener('blur', () => emit('close'), opt)
 })
+onBeforeUnmount(() => events.abort())
 watch(expanded, () => { void nextTick(placePopover) })
+watch(() => props.anchor, () => { void nextTick(placePopover) })
 
 function pickPriority(priority: Priority) {
   if (props.changing || (props.task.priority ?? '') === priority) return
@@ -115,62 +134,66 @@ function submitCustom() {
 </script>
 
 <template>
-  <div ref="panel" class="mark-popover" role="dialog" :aria-label="t('重要等级与表情标记')"
-    @keydown.esc.stop.prevent="emit('close')">
-    <div class="mark-quick-bar" role="group" :aria-label="t('快捷表情标记')">
-      <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="mark-emoji-btn"
-        :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
-        :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
-        @click="pickMarker(emoji)">{{ emoji }}</button>
-      <button type="button" class="mark-expand-btn" :aria-expanded="expanded"
-        :title="t(expanded ? '收起更多表情' : '更多表情')" :aria-label="t(expanded ? '收起更多表情' : '更多表情')"
-        @click="expanded = !expanded">
-        <Icon name="down" :size="13" :class="{ rotated: expanded }" />
-      </button>
-    </div>
-
-    <div class="mark-priority-row" role="group" :aria-label="t('重要等级')">
-      <span class="mark-section-label">{{ t('重要等级') }}</span>
-      <div class="mark-priority-pills">
-        <button type="button" class="mark-prio-btn" data-priority="none"
-          :aria-pressed="!task.priority" :disabled="changing" @click="pickPriority('')">{{ t('无') }}</button>
-        <button v-for="level in priorities" :key="level" type="button" class="mark-prio-btn"
-          :data-priority="level" :aria-pressed="task.priority === level" :disabled="changing"
-          @click="pickPriority(level)">{{ t(priorityLabels[level]) }}</button>
-      </div>
-    </div>
-
-    <div v-if="expanded" class="mark-catalog">
-      <div v-for="group in markerGroups" :key="group.label" class="mark-group">
-        <span class="mark-group-label">{{ t(group.label) }}</span>
-        <div class="mark-grid">
-          <button v-for="emoji in group.items" :key="emoji" type="button" class="mark-emoji-btn"
+  <div class="ui-menu-host">
+    <Teleport to="body">
+      <div ref="panel" class="mark-popover" role="dialog" :aria-label="t('重要等级与表情标记')"
+        @contextmenu.prevent @keydown.esc.stop.prevent="emit('close')">
+        <div class="mark-quick-bar" role="group" :aria-label="t('快捷表情标记')">
+          <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="mark-emoji-btn"
             :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
             :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
             @click="pickMarker(emoji)">{{ emoji }}</button>
+          <button type="button" class="mark-expand-btn" :aria-expanded="expanded"
+            :title="t(expanded ? '收起更多表情' : '更多表情')" :aria-label="t(expanded ? '收起更多表情' : '更多表情')"
+            @click="expanded = !expanded">
+            <Icon name="down" :size="13" :class="{ rotated: expanded }" />
+          </button>
+        </div>
+
+        <div class="mark-priority-row" role="group" :aria-label="t('重要等级')">
+          <span class="mark-section-label">{{ t('重要等级') }}</span>
+          <div class="mark-priority-pills">
+            <button type="button" class="mark-prio-btn" data-priority="none"
+              :aria-pressed="!task.priority" :disabled="changing" @click="pickPriority('')">{{ t('无') }}</button>
+            <button v-for="level in priorities" :key="level" type="button" class="mark-prio-btn"
+              :data-priority="level" :aria-pressed="task.priority === level" :disabled="changing"
+              @click="pickPriority(level)">{{ t(priorityLabels[level]) }}</button>
+          </div>
+        </div>
+
+        <div v-if="expanded" class="mark-catalog">
+          <div v-for="group in markerGroups" :key="group.label" class="mark-group">
+            <span class="mark-group-label">{{ t(group.label) }}</span>
+            <div class="mark-grid">
+              <button v-for="emoji in group.items" :key="emoji" type="button" class="mark-emoji-btn"
+                :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
+                :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
+                @click="pickMarker(emoji)">{{ emoji }}</button>
+            </div>
+          </div>
+          <form class="mark-custom-form" @submit.prevent="submitCustom">
+            <input v-model="customInput" type="text" maxlength="16" :aria-label="t('自定义表情')"
+              :placeholder="t('输入或粘贴自定义表情…')" :disabled="changing">
+            <button type="submit" class="button quiet" :disabled="!canAddCustom">{{ t('添加') }}</button>
+          </form>
+          <p v-if="atLimit" class="mark-limit-hint" role="status">{{ t('已达上限（{max} 个），点击已选表情可移除', { max: maxTaskMarkers }) }}</p>
         </div>
       </div>
-      <form class="mark-custom-form" @submit.prevent="submitCustom">
-        <input v-model="customInput" type="text" maxlength="16" :aria-label="t('自定义表情')"
-          :placeholder="t('输入或粘贴自定义表情…')" :disabled="changing">
-        <button type="submit" class="button quiet" :disabled="!canAddCustom">{{ t('添加') }}</button>
-      </form>
-      <p v-if="atLimit" class="mark-limit-hint" role="status">{{ t('已达上限（{max} 个），点击已选表情可移除', { max: maxTaskMarkers }) }}</p>
-    </div>
+    </Teleport>
   </div>
 </template>
 
 <style>
 .mark-popover {
-  position: absolute;
-  z-index: 6;
-  width: min(286px, calc(100% - 16px));
-  max-height: calc(100% - 16px);
+  position: fixed;
+  z-index: 40;
+  width: min(286px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
   overflow: auto;
   scrollbar-width: thin;
   padding: 8px;
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-panel);
+  border-radius: 10px;
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-menu);
   display: grid;

@@ -67,16 +67,16 @@ test('full English i18n translates every view, dialog, menu, and settings tab li
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   const enSettings = page.getByRole('dialog', { name: 'Settings' })
   await expect(enSettings).toBeVisible()
-  await expect(enSettings.getByRole('button', { name: 'Done' })).toBeVisible()
+  await expect(enSettings.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
   await assertNoUntranslatedCJK(page, 'Settings -> General')
 
   // Visit every Settings tab in English and verify zero CJK leaks.
-  for (const tabName of ['Canvas', 'Motion', 'Data', 'Trash', 'Agent', 'Shortcuts']) {
+  for (const tabName of ['Canvas', 'Motion', 'Data', 'Sync', 'Trash', 'Agent', 'Shortcuts']) {
     await enSettings.getByRole('tab', { name: tabName }).click()
     await expect(enSettings.getByRole('tabpanel', { name: tabName })).toBeVisible()
     await assertNoUntranslatedCJK(page, `Settings -> ${tabName}`)
   }
-  await enSettings.getByRole('button', { name: 'Done' }).click()
+  await enSettings.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(enSettings).toHaveCount(0)
 
   // 3. Reload and verify English persists across reloads.
@@ -111,14 +111,14 @@ test('full English i18n translates every view, dialog, menu, and settings tab li
   await deleteProjectDialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(deleteProjectDialog).toHaveCount(0)
 
-  // 5. TopicMenu, MoveTopicDialog, TaskMarkPopover, InlineTopicForm, WorkspaceOptions, ShortcutGuideDialog.
+  // 5. TopicMenu, MoveTopicDialog, TaskMarkPopover, InlineTopicForm, WorkspaceOptions, ShortcutGuideDialog, CommandPalette.
   const card = page.locator(`[data-task="${parentTask.id}"]`)
   await card.focus()
   await page.keyboard.press('Shift+F10')
-  const topicMenu = page.getByRole('group', { name: 'Topic actions' })
+  const topicMenu = page.getByRole('menu', { name: 'Topic actions' })
   await expect(topicMenu).toBeVisible()
   await assertNoUntranslatedCJK(page, 'TopicMenu')
-  await topicMenu.getByRole('button', { name: 'Move to…' }).click()
+  await topicMenu.getByRole('menuitem', { name: 'Move to…' }).click()
   const moveDialog = page.getByRole('dialog', { name: 'Move topic' })
   await expect(moveDialog).toBeVisible()
   await assertNoUntranslatedCJK(page, 'MoveTopicDialog')
@@ -151,6 +151,13 @@ test('full English i18n translates every view, dialog, menu, and settings tab li
   await guide.getByRole('button', { name: 'Close' }).click()
   await expect(guide).toHaveCount(0)
 
+  await page.keyboard.press(mod + '+k')
+  const palette = page.getByTestId('command-palette')
+  await expect(palette).toBeVisible()
+  await assertNoUntranslatedCJK(page, 'CommandPalette')
+  await palette.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(palette).toHaveCount(0)
+
   // 6. TaskEditor (with details & dependencies) and TaskInspector (with version history).
   await page.getByRole('button', { name: 'New task', exact: true }).click()
   const taskEditor = page.getByRole('dialog', { name: 'New task' })
@@ -173,14 +180,22 @@ test('full English i18n translates every view, dialog, menu, and settings tab li
   await versionDialog.getByRole('button', { name: 'Done' }).click()
   await expect(versionDialog).toHaveCount(0)
 
-  // 7. Leaves, Dependency Map, and Board views.
-  await gotoPage(page, `${app}/?view=leaves`)
-  await expect(page.getByRole('region', { name: 'Leaves' })).toBeVisible()
-  await assertNoUntranslatedCJK(page, 'Leaves view')
+  // 7. Outline, Today, Weekly Review, Timeline, and Board views.
+  await gotoPage(page, `${app}/?view=outline`)
+  await expect(page.getByTestId('outline-view')).toBeVisible()
+  await assertNoUntranslatedCJK(page, 'Outline view')
 
-  await gotoPage(page, `${app}/?view=map`)
-  await expect(page.getByRole('region', { name: 'Task dependency graph' })).toBeVisible()
-  await assertNoUntranslatedCJK(page, 'Dependency map view')
+  await gotoPage(page, `${app}/?view=today`)
+  await expect(page.getByTestId('daily-focus-view')).toBeVisible()
+  await assertNoUntranslatedCJK(page, 'Today view')
+
+  await page.getByRole('tab', { name: 'Weekly Review' }).click()
+  await expect(page.getByTestId('weekly-analytics')).toBeVisible()
+  await assertNoUntranslatedCJK(page, 'Weekly Review view')
+
+  await gotoPage(page, `${app}/?view=timeline`)
+  await expect(page.getByTestId('timeline-view')).toBeVisible()
+  await assertNoUntranslatedCJK(page, 'Timeline view')
 
   await gotoPage(page, `${app}/?view=board`)
   await expect(page.getByRole('region', { name: 'Task board' })).toBeVisible()

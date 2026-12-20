@@ -11,6 +11,7 @@ const presets = [25, 50, 75, 100, 125, 150]
 const percent = computed(() => Math.round(props.zoom * 100))
 const choosing = ref(false)
 const panel = ref<HTMLElement>()
+const presetsMenu = ref<HTMLElement>()
 const picker = ref<HTMLButtonElement>()
 
 function closePresets() {
@@ -29,8 +30,33 @@ function fit() {
   closePresets()
   emit('fit')
 }
+function onPresetsKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  const k = event.key
+  if (k === 'Tab') {
+    event.preventDefault()
+    event.stopPropagation()
+    closePresets()
+    return
+  }
+  if (k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'Home' && k !== 'End') return
+  const list = Array.from(presetsMenu.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
+  if (!list.length) return
+  event.preventDefault()
+  event.stopPropagation()
+  const at = list.indexOf(event.target as HTMLButtonElement)
+  const next = k === 'Home' ? 0
+    : k === 'End' ? list.length - 1
+    : at < 0 ? 0 : (at + list.length + (k === 'ArrowDown' ? 1 : -1)) % list.length
+  list[next].focus({ preventScroll: true })
+}
 watch(choosing, (open, _, onCleanup) => {
   if (!open) return
+  void nextTick(() => {
+    const active = presetsMenu.value?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]:not(:disabled)')
+      ?? presetsMenu.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    active?.focus({ preventScroll: true })
+  })
   function outside(event: PointerEvent) {
     if (event.target instanceof Node && !panel.value?.contains(event.target)) choosing.value = false
   }
@@ -50,16 +76,22 @@ watch(() => props.request, req => {
     <button class="icon-button" type="button" :aria-label="t('缩小导图')" :title="t('缩小') + ' · ' + shortcutLabel('CmdOrCtrl', '-')"
       :disabled="zoom <= minimumCanvasZoom" @click="emit('step', -.15)"><Icon name="minus" :size="14" /></button>
     <button ref="picker" class="zoom-picker" type="button" :aria-label="t('选择缩放比例')" aria-describedby="canvas-zoom-percent"
-      :aria-expanded="choosing" :aria-controls="choosing ? 'canvas-zoom-presets' : undefined" @click="choosing = !choosing">
+      aria-haspopup="true" :aria-expanded="choosing" :aria-controls="choosing ? 'canvas-zoom-presets' : undefined" @click="choosing = !choosing">
       <output id="canvas-zoom-percent" :aria-label="t('导图缩放比例')" aria-live="off">{{ percent }}%</output><Icon name="down" :size="11" />
     </button>
     <Transition name="task-menu" @before-leave="el => el.setAttribute('inert', '')">
-      <div v-if="choosing" id="canvas-zoom-presets" class="zoom-presets" role="group" :aria-label="t('常用缩放比例')">
-        <button v-for="value in presets" :key="value" type="button" :aria-pressed="percent === value" @click="selectPreset(value)">
-          <span>{{ value }}%</span><kbd v-if="value === 100" aria-hidden="true">{{ shortcutLabel('CmdOrCtrl', '1') }}</kbd>
+      <div v-if="choosing" id="canvas-zoom-presets" ref="presetsMenu" class="ui-menu ui-menu--anchored zoom-presets"
+        role="group" :aria-label="t('常用缩放比例')" @contextmenu.prevent @keydown="onPresetsKeydown">
+        <button v-for="value in presets" :key="value" type="button" class="ui-menu-item" :aria-pressed="percent === value" @click="selectPreset(value)">
+          <span class="ui-menu-icon"><Icon v-if="percent === value" name="check" :size="13" /></span>
+          <span class="ui-menu-label">{{ value }}%</span>
+          <span class="ui-menu-trailing"><kbd v-if="value === 100" aria-hidden="true">{{ shortcutLabel('CmdOrCtrl', '1') }}</kbd></span>
         </button>
-        <button type="button" class="zoom-fit" :aria-label="t('适应画布')" @click="fit">
-          <span>{{ t('适应画布') }}</span><kbd aria-hidden="true">{{ shortcutLabel('CmdOrCtrl', '0') }}</kbd>
+        <div class="ui-menu-rule" role="separator"></div>
+        <button type="button" class="ui-menu-item zoom-fit" :aria-label="t('适应画布')" @click="fit">
+          <span class="ui-menu-icon"><Icon name="fit" :size="14" /></span>
+          <span class="ui-menu-label">{{ t('适应画布') }}</span>
+          <span class="ui-menu-trailing"><kbd aria-hidden="true">{{ shortcutLabel('CmdOrCtrl', '0') }}</kbd></span>
         </button>
       </div>
     </Transition>
@@ -88,7 +120,7 @@ watch(() => props.request, req => {
   -webkit-backdrop-filter: blur(10px);
   box-shadow: 0 2px 10px color-mix(in srgb, var(--ui-ink) 5%, transparent);
   color: var(--ui-muted);
-  opacity: .76;
+  opacity: .92;
   transition: opacity var(--status-time) ease, border-color var(--status-time) ease;
 }
 .mind-zoom:hover, .mind-zoom:focus-within, .mind-zoom.active {
@@ -99,7 +131,7 @@ watch(() => props.request, req => {
   pointer-events: none;
   opacity: .2;
 }
-.mind-zoom button {
+.mind-zoom > button {
   min-height: 27px;
   min-width: 27px;
   border-radius: 7px;
@@ -118,7 +150,7 @@ watch(() => props.request, req => {
   margin-inline: 2px;
   background: var(--ui-line);
 }
-.zoom-picker, .zoom-presets button {
+.zoom-picker {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -129,26 +161,16 @@ watch(() => props.request, req => {
   background: transparent;
 }
 .mind-zoom .zoom-picker { min-width: 56px; color: var(--ui-ink-secondary); font-weight: 560; }
-.zoom-picker:hover, .zoom-picker[aria-expanded="true"], .zoom-presets button:hover { background: var(--ui-hover); color: var(--ui-brand); }
+.zoom-picker:hover, .zoom-picker[aria-expanded="true"] { background: var(--ui-hover); color: var(--ui-brand); }
 .zoom-presets {
-  position: absolute;
   right: 0;
   bottom: calc(100% + 6px);
-  display: grid;
-  gap: 2px;
-  min-width: 126px;
-  padding: 5px;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-panel);
-  background: var(--ui-paper);
-  box-shadow: var(--ui-shadow-menu);
+  min-width: 150px;
+  font-variant-numeric: tabular-nums;
   transform-origin: bottom right;
 }
-.zoom-presets button { padding-inline: 8px; color: var(--ui-ink); }
-.zoom-presets button[aria-pressed="true"] { background: var(--ui-selection); color: var(--ui-brand); }
-.zoom-presets .zoom-fit { margin-top: 3px; border-top: 1px solid var(--ui-line-subtle); padding-top: 5px; border-radius: var(--ui-radius-sm); }
 .zoom-presets.task-menu-enter-from, .zoom-presets.task-menu-leave-to { transform: translateY(4px) scale(.98); }
 @media (pointer: coarse) {
-  .mind-zoom button { min-height: 34px; min-width: 34px; }
+  .mind-zoom > button { min-height: 34px; min-width: 34px; }
 }
 </style>

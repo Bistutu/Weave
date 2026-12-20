@@ -17,6 +17,7 @@ export function shortcutText(keys: string[], mac = isMac) {
 
 export const shortcutLabel = (...keys: string[]) => shortcutText(keys).label
 export const shortcutName = (...keys: string[]) => shortcutText(keys).name
+export const modShiftKeys = (key: string, mac = isMac) => mac ? ['Shift', 'CmdOrCtrl', key] : ['CmdOrCtrl', 'Shift', key]
 
 export function isEditingTarget(target: EventTarget | null) {
   return target instanceof Element && target.closest('input,textarea,select,[contenteditable]') !== null

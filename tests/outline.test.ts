@@ -9,7 +9,7 @@ import { draftKey, layoutOutline, outline, outlineCompletion, projectKey, routeL
 import { moveInOutline } from '../web/src/mindKeyboard.ts'
 import { taskAfterDeletion } from '../web/src/workspaceActions.ts'
 import { placement } from '../web/src/topicPlacement.ts'
-import { dependencyLayout, filterOutline, moveInMap, withOutlineDraft } from '../web/src/outlineProjections.ts'
+import { filterOutline, withOutlineDraft } from '../web/src/outlineProjections.ts'
 import type { Project, Task } from '../web/src/model.ts'
 import { inSelectedBranch, selectedBranches } from '../web/src/branchSelection.ts'
 import { branchFoldsInView } from '../web/src/branchFolds.ts'
@@ -500,15 +500,14 @@ test('fold choices merge edits from another window and stay local if their write
   assert.equal(saved, '["t2"]')
 })
 
-test('keeps scoped topics ordered and lets a hidden branch root navigate to its first result', () => {
+test('keeps scoped topics ordered and preserves branch root in filtered mind layout', () => {
   const branch = outline(projects, small, { projectId: 1, branch: 2 })
   assert.deepEqual([...topicsInScope(branch)].map(node => node.key), ['t2', 't3', 't4'])
   const filtered = filterOutline(branch, new Set([1, 4, 5]), 1)
   assert.deepEqual([...topicsInScope(filtered)].map(node => node.key), ['t2', 't4'])
-  const scene = layoutOutline(filtered, new Set(), { layout: 'map', dependencies: dependencyLayout, index: indexTasks(small) })
-  assert.equal(scene.root.width, 0)
-  assert.deepEqual(scene.columns[0].nodes.map(node => node.topic.key), ['t4'])
-  assert.equal(moveInMap(scene, filtered.root, 'ArrowRight'), 't4')
+  const scene = layoutOutline(filtered, new Set(), { layout: 'mind', index: indexTasks(small) })
+  assert.deepEqual(scene.columns[0].nodes.map(node => node.topic.key), ['t2'])
+  assert.equal(moveInOutline(scene, filtered.root, 'ArrowRight'), 't4')
 })
 
 test('advances across matching topics in outline order and skips context ancestors', () => {
@@ -530,26 +529,24 @@ test('compresses completed cards by project and column together with their desce
     { ...topic(5, 0, 2), status: 'done' }, { ...topic(6, 0, 2), status: 'done' },
   ]
   const graph = outline(projects, tasks)
-  for (const layout of ['mind', 'map'] as const) {
-    const source = layoutOutline(graph, new Set(), { layout, dependencies: dependencyLayout, index: indexTasks(tasks) })
-    const key = completedColumnKey(source, source.nodes.get('t1')!)
-    const result = foldCompletedColumns(source, new Set([key]))
-    assert.equal(result.nodes.has('t1'), false)
-    assert.equal(result.nodes.has('t3'), false)
-    assert.equal(result.nodes.has('t4'), false)
-    assert.deepEqual(result.nodes.get(key)?.completed, { count: 3, first: 't1', dropAfter: 't1' })
-    for (const id of ['t2', 't5', 't6']) assert.equal(result.nodes.has(id), true)
-    assert.equal(result.foldedTasks?.get('t4'), key)
-    assert.equal(result.incoming.get('t4'), undefined)
-    assert.equal(moveInOutline(result, key, 'ArrowRight'), undefined)
-    assert.equal(result.nodes.get(projectKey(2))!.y < source.nodes.get(projectKey(2))!.y, true)
-    assert.equal(result.height < source.height, true)
-    assert.equal(source.nodes.has('t1'), true)
-    assert.equal(source.nodes.has('t4'), true)
-    // Expanding restores every collapsed parent and descendant intact.
-    const expanded = foldCompletedColumns(source, new Set())
-    assert.equal(expanded, source)
-  }
+  const source = layoutOutline(graph, new Set(), { layout: 'mind', index: indexTasks(tasks) })
+  const key = completedColumnKey(source, source.nodes.get('t1')!)
+  const result = foldCompletedColumns(source, new Set([key]))
+  assert.equal(result.nodes.has('t1'), false)
+  assert.equal(result.nodes.has('t3'), false)
+  assert.equal(result.nodes.has('t4'), false)
+  assert.deepEqual(result.nodes.get(key)?.completed, { count: 3, first: 't1', dropAfter: 't1' })
+  for (const id of ['t2', 't5', 't6']) assert.equal(result.nodes.has(id), true)
+  assert.equal(result.foldedTasks?.get('t4'), key)
+  assert.equal(result.incoming.get('t4'), undefined)
+  assert.equal(moveInOutline(result, key, 'ArrowRight'), undefined)
+  assert.equal(result.nodes.get(projectKey(2))!.y < source.nodes.get(projectKey(2))!.y, true)
+  assert.equal(result.height < source.height, true)
+  assert.equal(source.nodes.has('t1'), true)
+  assert.equal(source.nodes.has('t4'), true)
+  // Expanding restores every collapsed parent and descendant intact.
+  const expanded = foldCompletedColumns(source, new Set())
+  assert.equal(expanded, source)
 })
 
 test('remembers explicit completed-column choices and merges choices made in other windows', () => {
@@ -865,37 +862,35 @@ test('keeps the first child beside its parent across adjacent multi-row branches
 
 test('keeps project headings in the viewport and lets the keyboard enter or leave a project lane', () => {
   const graph = outline(projects, small)
-  const scene = layoutOutline(graph, new Set(), { layout: 'map', dependencies: dependencyLayout })
+  const scene = layoutOutline(graph, new Set(), { layout: 'mind' })
   const first = scene.nodes.get('p1')!
   assert.ok(visibleTopics(scene, { x: first.x, y: first.y, width: 120, height: first.height }).includes(first))
-  assert.equal(moveInMap(scene, 'p1', 'ArrowLeft'), undefined)
-  assert.equal(moveInMap(scene, 'p1', 'ArrowRight'), 't1')
-  assert.equal(moveInMap(scene, 't1', 'ArrowUp'), 'p1')
-  assert.equal(moveInMap(scene, 'p1', 'ArrowDown'), 'p2')
-  assert.equal(moveInMap(scene, 't900', 'ArrowDown'), undefined)
-  assert.equal(moveInMap(scene, 'p1', 'Home'), 'p1')
-  assert.equal(moveInMap(scene, 'p1', 'End'), 'p3')
+  assert.equal(moveInOutline(scene, 'p1', 'ArrowLeft'), undefined)
+  assert.equal(moveInOutline(scene, 'p1', 'ArrowRight'), 't1')
+  assert.equal(moveInOutline(scene, 't1', 'ArrowLeft'), 'p1')
+  assert.equal(moveInOutline(scene, 'p1', 'ArrowDown'), 'p2')
+  assert.equal(moveInOutline(scene, 't900', 'ArrowDown'), undefined)
+  assert.equal(moveInOutline(scene, 'p1', 'Home'), 'p1')
+  assert.equal(moveInOutline(scene, 'p1', 'End'), 'p3')
 })
 
-test('aligns default card sizes in both graph layouts and wraps long titles', () => {
+test('aligns default card sizes in mind layout and wraps long titles', () => {
   const tasks = [
     topic(1), { ...topic(2), title: '长标题保持列对齐'.repeat(5) },
     { ...topic(3, 1), dependsOn: [1] }, { ...topic(4, 1), dependsOn: [1], title: '子主题标题会在卡片内部换行'.repeat(4) },
   ]
   const graph = outline(projects, tasks, { projectId: 1 })
   const index = indexTasks(tasks)
-  for (const layout of ['mind', 'map'] as const) {
-    for (const cardSize of ['compact', 'roomy'] as const) {
-      const scene = layoutOutline(graph, new Set(), { layout, dependencies: dependencyLayout, index, cardSize })
-      const width = cardSize === 'compact' ? 204 : 236
-      assert.equal(scene.columns.length, 2)
-      for (const column of scene.columns) {
-        assert.equal(column.right - column.left, width)
-        assert.ok(column.nodes.every(node => node.x === column.left && node.width === width))
-      }
-      assert.ok(scene.nodes.get('t2')!.height > scene.nodes.get('t1')!.height)
-      assert.ok(scene.nodes.get('t4')!.height > scene.nodes.get('t3')!.height)
+  for (const cardSize of ['compact', 'roomy'] as const) {
+    const scene = layoutOutline(graph, new Set(), { layout: 'mind', index, cardSize })
+    const width = cardSize === 'compact' ? 204 : 236
+    assert.equal(scene.columns.length, 2)
+    for (const column of scene.columns) {
+      assert.equal(column.right - column.left, width)
+      assert.ok(column.nodes.every(node => node.x === column.left && node.width === width))
     }
+    assert.ok(scene.nodes.get('t2')!.height > scene.nodes.get('t1')!.height)
+    assert.ok(scene.nodes.get('t4')!.height > scene.nodes.get('t3')!.height)
   }
 })
 
@@ -904,16 +899,14 @@ test('keeps a uniform gutter and connects the card edges at custom widths', () =
   const graph = outline(projects, tasks, { projectId: 1 })
   const index = indexTasks(tasks)
   for (const cardWidth of [128, 310, 388]) {
-    for (const layout of ['mind', 'map'] as const) {
-      const scene = layoutOutline(graph, new Set(), { layout, dependencies: dependencyLayout, cardWidth, index })
-      const parent = scene.nodes.get('t1')!
-      const child = scene.nodes.get('t3')!
-      const edge = scene.incoming.get('t3')![0]
-      assert.ok(scene.columns.every(column => column.nodes.every(node => node.width === cardWidth)))
-      assert.equal(child.x - parent.x - parent.width, scene.gap)
-      assert.equal(edge.points[0].x, parent.x + cardWidth + 2)
-      assert.equal(edge.points.at(-1)?.x, child.x - 2)
-    }
+    const scene = layoutOutline(graph, new Set(), { layout: 'mind', cardWidth, index })
+    const parent = scene.nodes.get('t1')!
+    const child = scene.nodes.get('t3')!
+    const edge = scene.incoming.get('t3')![0]
+    assert.ok(scene.columns.every(column => column.nodes.every(node => node.width === cardWidth)))
+    assert.equal(child.x - parent.x - parent.width, scene.gap)
+    assert.equal(edge.points[0].x, parent.x + cardWidth + 2)
+    assert.equal(edge.points.at(-1)?.x, child.x - 2)
   }
 })
 

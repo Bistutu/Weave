@@ -27,6 +27,7 @@ const emit = defineEmits<{
   locate: [id: number]
   status: [task: Task, status: Status]
   switchMode: [mode: 'today' | 'review']
+  startFocus: [id: number]
 }>()
 
 const reviewDays = ref(7)
@@ -41,7 +42,9 @@ const customFilterData = shallowRef<FilterViewReply>()
 const creatingView = ref(false)
 const newViewName = ref('')
 const newViewQuery = ref('')
+const presetFilledName = ref('')
 const savingView = ref(false)
+const scroller = ref<HTMLElement>()
 let loadAbort: AbortController | undefined
 
 async function loadViewsList() {
@@ -71,7 +74,7 @@ async function loadData() {
     } else {
       const [res, analytics] = await Promise.all([
         dailyApi.review(reviewDays.value, props.projectId, ctrl.signal),
-        fetchVelocityAnalytics(14, props.projectId, ctrl.signal).catch(() => undefined),
+        fetchVelocityAnalytics(reviewDays.value, props.projectId, ctrl.signal).catch(() => undefined),
       ])
       if (loadAbort === ctrl) {
         reviewData.value = res
@@ -105,7 +108,7 @@ const todaySections = computed(() => {
     { key: 'dueToday', label: t('今日到期'), tone: 'waiting', tasks: d.dueToday ?? [] },
     { key: 'doing', label: t('进行中'), tone: 'doing', tasks: d.doing ?? [] },
     { key: 'review', label: t('待验收'), tone: 'review', tasks: d.review ?? [] },
-    { key: 'readyLeaves', label: t('可立即开始的末端任务'), tone: 'todo', tasks: d.readyLeaves ?? [] },
+    { key: 'readyLeaves', label: t('可立即开始'), tone: 'todo', tasks: d.readyLeaves ?? [] },
   ].filter(s => s.tasks.length > 0)
 })
 
@@ -124,6 +127,27 @@ function openSavedView(id: number) {
   activeSavedId.value = activeSavedId.value === id ? null : id
 }
 
+function closeCreateView() {
+  creatingView.value = false
+  newViewName.value = ''
+  newViewQuery.value = ''
+  presetFilledName.value = ''
+}
+
+function applyPreset(label: string, query: string) {
+  const translated = t(label)
+  if (!newViewName.value.trim() || newViewName.value === presetFilledName.value) {
+    newViewName.value = translated
+    presetFilledName.value = translated
+  }
+  newViewQuery.value = query
+}
+
+function scrollToSection(key: string) {
+  scroller.value?.querySelector<HTMLElement>(`[data-daily-section="${key}"]`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 async function submitSavedView() {
   const name = newViewName.value.trim()
   const query = newViewQuery.value.trim()
@@ -133,9 +157,7 @@ async function submitSavedView() {
   try {
     const res = await dailyApi.createSavedView({ name, query, projectId: props.projectId })
     savedViews.value = [...savedViews.value, res.view]
-    newViewName.value = ''
-    newViewQuery.value = ''
-    creatingView.value = false
+    closeCreateView()
     activeSavedId.value = res.view.id
   } catch (e) {
     error.value = message(e)
@@ -193,7 +215,7 @@ function stateOf(task: Task) {
           <option :value="30">{{ t('近 30 天') }}</option>
         </select>
         <button type="button" class="button quiet daily-new-view" :aria-expanded="creatingView"
-          @click="creatingView = !creatingView">
+          @click="creatingView ? closeCreateView() : (creatingView = true)">
           <Icon name="plus" :size="14" />{{ t('新建筛选视图') }}
         </button>
       </div>
@@ -213,20 +235,21 @@ function stateOf(task: Task) {
         </div>
       </div>
 
-      <form v-if="creatingView" class="daily-create-view" @submit.prevent="submitSavedView">
+      <form v-if="creatingView" class="daily-create-view" @submit.prevent="submitSavedView" @keydown.esc.stop.prevent="closeCreateView">
         <div class="daily-create-fields">
           <input v-model="newViewName" type="text" maxlength="60" :aria-label="t('视图名称')"
             :placeholder="t('视图名称，如：高优待办')" required>
           <input v-model="newViewQuery" type="text" maxlength="300" :aria-label="t('筛选表达式')"
-            :placeholder="t('DSL 表达式，如：ready:true priority>=high')" required>
+            :placeholder="t('筛选条件，如：ready:true priority>=high')" required>
           <button type="submit" class="button primary" :disabled="savingView || !newViewName.trim() || !newViewQuery.trim()">
             {{ t('保存视图') }}
           </button>
+          <button type="button" class="button quiet" @click="closeCreateView">{{ t('取消') }}</button>
         </div>
         <div class="daily-presets">
           <span>{{ t('快捷示例：') }}</span>
           <button v-for="preset in savedViewPresets" :key="preset.query" type="button" class="daily-preset-chip"
-            @click="newViewName = newViewName || t(preset.label); newViewQuery = preset.query">
+            @click="applyPreset(preset.label, preset.query)">
             {{ t(preset.label) }}
           </button>
         </div>
@@ -236,16 +259,23 @@ function stateOf(task: Task) {
     <div v-if="error" class="workspace-error" role="alert">
       <Icon name="blocked" :size="16" /><span>{{ error }}</span>
       <button type="button" class="text-button" @click="loadData">{{ t('重试') }}</button>
+      <button type="button" class="icon-button" :aria-label="t('关闭提示')" @click="error = ''"><Icon name="close" :size="14" /></button>
     </div>
 
-    <div class="daily-scroll">
+    <div ref="scroller" class="daily-scroll">
       <template v-if="activeSavedView && customFilterData">
         <div class="daily-filter-banner">
           <div>
             <h2>{{ activeSavedView.name }}</h2>
             <code>{{ activeSavedView.query }}</code>
           </div>
-          <span class="daily-stat-count">{{ t('{count} 项', { count: customFilterData.total }) }}</span>
+          <div class="daily-filter-banner-end">
+            <span class="daily-stat-count">{{ t('{count} 项', { count: customFilterData.total }) }}</span>
+            <button type="button" class="icon-button daily-banner-close" :aria-label="t('退出筛选视图')"
+              :title="t('退出筛选视图')" @click="activeSavedId = null">
+              <Icon name="close" :size="14" />
+            </button>
+          </div>
         </div>
         <div v-if="customFilterData.tasks.length" class="daily-list">
           <div v-for="task in customFilterData.tasks" :key="task.id" class="daily-row"
@@ -258,6 +288,7 @@ function stateOf(task: Task) {
             <div class="daily-row-main">
               <span class="daily-row-title">{{ task.title }}</span>
               <span class="daily-row-meta">
+                <span v-if="stateOf(task) !== 'todo'" class="task-state" :data-state="stateOf(task)">{{ t(statusLabels[stateOf(task)]) }}</span>
                 <span v-if="projects.get(task.projectId)" class="inline-project">
                   <i :data-color="projects.get(task.projectId)!.color"></i>{{ projects.get(task.projectId)!.name }}
                 </span>
@@ -266,12 +297,23 @@ function stateOf(task: Task) {
                 </span>
                 <span v-if="task.priority" class="board-priority" :data-priority="task.priority">{{ t(priorityLabels[task.priority]) }}</span>
                 <span v-for="tag in (task.tags ?? []).slice(0, 3)" :key="tag" class="daily-tag">#{{ tag }}</span>
+                <span v-if="task.owner" class="node-owner">{{ task.owner }}</span>
+                <span v-if="task.activeRun" class="agent-run-dot" :data-run-status="task.activeRun.status"
+                  :title="t('Agent 运行中：{name}', { name: task.activeRun.agentName })">
+                  <i aria-hidden="true"></i><span>{{ task.activeRun.agentName }}</span>
+                </span>
               </span>
             </div>
-            <button type="button" class="icon-button daily-locate" :aria-label="t('在导图中定位')"
-              :title="t('在导图中定位')" @click.stop="emit('locate', task.id)">
-              <Icon name="focus" :size="14" />
-            </button>
+            <div class="daily-row-actions">
+              <button v-if="stateOf(task) !== 'done'" type="button" class="icon-button daily-focus-btn" :aria-label="t('开始专注')"
+                :title="t('开始专注')" @click.stop="emit('startFocus', task.id)">
+                <Icon name="timer" :size="14" />
+              </button>
+              <button type="button" class="icon-button daily-locate" :aria-label="t('在导图中定位')"
+                :title="t('在导图中定位')" @click.stop="emit('locate', task.id)">
+                <Icon name="focus" :size="14" />
+              </button>
+            </div>
           </div>
         </div>
         <p v-else class="daily-empty">{{ t('没有符合该筛选表达式的任务') }}</p>
@@ -279,14 +321,19 @@ function stateOf(task: Task) {
 
       <template v-else-if="mode === 'today' && todayData">
         <div class="daily-stats">
-          <div class="daily-stat" data-tone="blocked"><span>{{ t('已逾期') }}</span><strong>{{ todayData.counts.overdue }}</strong></div>
-          <div class="daily-stat" data-tone="waiting"><span>{{ t('今日到期') }}</span><strong>{{ todayData.counts.dueToday }}</strong></div>
-          <div class="daily-stat" data-tone="doing"><span>{{ t('进行中') }}</span><strong>{{ todayData.counts.doing }}</strong></div>
-          <div class="daily-stat" data-tone="review"><span>{{ t('待验收') }}</span><strong>{{ todayData.counts.review }}</strong></div>
-          <div class="daily-stat" data-tone="todo"><span>{{ t('可执行末端') }}</span><strong>{{ todayData.counts.readyLeaves }}</strong></div>
+          <button type="button" class="daily-stat" data-tone="blocked" :disabled="!todayData.counts.overdue"
+            @click="scrollToSection('overdue')"><span>{{ t('已逾期') }}</span><strong>{{ todayData.counts.overdue }}</strong></button>
+          <button type="button" class="daily-stat" data-tone="waiting" :disabled="!todayData.counts.dueToday"
+            @click="scrollToSection('dueToday')"><span>{{ t('今日到期') }}</span><strong>{{ todayData.counts.dueToday }}</strong></button>
+          <button type="button" class="daily-stat" data-tone="doing" :disabled="!todayData.counts.doing"
+            @click="scrollToSection('doing')"><span>{{ t('进行中') }}</span><strong>{{ todayData.counts.doing }}</strong></button>
+          <button type="button" class="daily-stat" data-tone="review" :disabled="!todayData.counts.review"
+            @click="scrollToSection('review')"><span>{{ t('待验收') }}</span><strong>{{ todayData.counts.review }}</strong></button>
+          <button type="button" class="daily-stat" data-tone="todo" :disabled="!todayData.counts.readyLeaves"
+            @click="scrollToSection('readyLeaves')"><span>{{ t('就绪任务') }}</span><strong>{{ todayData.counts.readyLeaves }}</strong></button>
         </div>
         <template v-if="todaySections.length">
-          <section v-for="sec in todaySections" :key="sec.key" class="daily-section">
+          <section v-for="sec in todaySections" :key="sec.key" class="daily-section" :data-daily-section="sec.key">
             <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.tasks.length }}</small></h3>
             <div class="daily-list">
               <div v-for="task in sec.tasks" :key="task.id" class="daily-row"
@@ -308,12 +355,22 @@ function stateOf(task: Task) {
                     <span v-if="task.priority" class="board-priority" :data-priority="task.priority">{{ t(priorityLabels[task.priority]) }}</span>
                     <span v-for="tag in (task.tags ?? []).slice(0, 3)" :key="tag" class="daily-tag">#{{ tag }}</span>
                     <span v-if="task.owner" class="node-owner">{{ task.owner }}</span>
+                    <span v-if="task.activeRun" class="agent-run-dot" :data-run-status="task.activeRun.status"
+                      :title="t('Agent 运行中：{name}', { name: task.activeRun.agentName })">
+                      <i aria-hidden="true"></i><span>{{ task.activeRun.agentName }}</span>
+                    </span>
                   </span>
                 </div>
-                <button type="button" class="icon-button daily-locate" :aria-label="t('在导图中定位')"
-                  :title="t('在导图中定位')" @click.stop="emit('locate', task.id)">
-                  <Icon name="focus" :size="14" />
-                </button>
+                <div class="daily-row-actions">
+                  <button v-if="stateOf(task) !== 'done'" type="button" class="icon-button daily-focus-btn" :aria-label="t('开始专注')"
+                    :title="t('开始专注')" @click.stop="emit('startFocus', task.id)">
+                    <Icon name="timer" :size="14" />
+                  </button>
+                  <button type="button" class="icon-button daily-locate" :aria-label="t('在导图中定位')"
+                    :title="t('在导图中定位')" @click.stop="emit('locate', task.id)">
+                    <Icon name="focus" :size="14" />
+                  </button>
+                </div>
               </div>
             </div>
           </section>
@@ -323,19 +380,25 @@ function stateOf(task: Task) {
 
       <template v-else-if="mode === 'review' && reviewData">
         <div class="daily-stats">
-          <div class="daily-stat" data-tone="done"><span>{{ t('近期完成') }}</span><strong>{{ reviewData.counts.completedRecently }}</strong></div>
-          <div class="daily-stat" data-tone="todo"><span>{{ t('活跃任务') }}</span><strong>{{ reviewData.counts.activeTasks }}</strong></div>
-          <div class="daily-stat" data-tone="blocked"><span>{{ t('受阻') }}</span><strong>{{ reviewData.counts.blocked }}</strong></div>
-          <div class="daily-stat" data-tone="waiting"><span>{{ t('等待中') }}</span><strong>{{ reviewData.counts.waiting }}</strong></div>
-          <div class="daily-stat" data-tone="blocked"><span>{{ t('已逾期') }}</span><strong>{{ reviewData.counts.overdue }}</strong></div>
+          <button type="button" class="daily-stat" data-tone="done" :disabled="!reviewData.counts.completedRecently"
+            @click="scrollToSection('completedRecently')"><span>{{ t('近期完成') }}</span><strong>{{ reviewData.counts.completedRecently }}</strong></button>
+          <div class="daily-stat is-static" data-tone="todo"><span>{{ t('活跃任务') }}</span><strong>{{ reviewData.counts.activeTasks }}</strong></div>
+          <button type="button" class="daily-stat" data-tone="blocked" :disabled="!reviewData.counts.blocked"
+            @click="scrollToSection('blocked')"><span>{{ t('受阻') }}</span><strong>{{ reviewData.counts.blocked }}</strong></button>
+          <button type="button" class="daily-stat" data-tone="waiting" :disabled="!reviewData.counts.waiting"
+            @click="scrollToSection('waiting')"><span>{{ t('等待中') }}</span><strong>{{ reviewData.counts.waiting }}</strong></button>
+          <button type="button" class="daily-stat" data-tone="blocked" :disabled="!reviewData.counts.overdue"
+            @click="scrollToSection('overdue')"><span>{{ t('已逾期') }}</span><strong>{{ reviewData.counts.overdue }}</strong></button>
         </div>
-        <section v-if="analyticsData" class="analytics-card" data-testid="weekly-analytics" :aria-label="t('14 日完成趋势')">
+        <section v-if="analyticsData" class="analytics-card" data-testid="weekly-analytics"
+          :aria-label="t('近 {days} 天完成趋势', { days: reviewDays })">
           <div class="analytics-spark-col">
             <div class="analytics-head">
-              <h3>{{ t('14 日完成趋势') }}</h3>
+              <h3>{{ t('近 {days} 天完成趋势', { days: reviewDays }) }}</h3>
               <small>{{ t('{count} 项完成', { count: sparkline.totalCompleted }) }}</small>
             </div>
-            <svg class="analytics-sparkline" viewBox="0 0 280 56" role="img" :aria-label="t('近 14 天每日完成折线图')">
+            <svg class="analytics-sparkline" viewBox="0 0 280 56" role="img"
+              :aria-label="t('近 {days} 天每日完成折线图', { days: reviewDays })">
               <path v-if="sparkline.areaPath" class="analytics-area" :d="sparkline.areaPath" />
               <path v-if="sparkline.linePath" class="analytics-line" :d="sparkline.linePath" />
               <circle v-for="dot in sparkline.dots" :key="dot.date" class="analytics-dot" :cx="dot.x" :cy="dot.y"
@@ -362,7 +425,7 @@ function stateOf(task: Task) {
           </div>
         </section>
         <template v-if="reviewSections.length">
-          <section v-for="sec in reviewSections" :key="sec.key" class="daily-section">
+          <section v-for="sec in reviewSections" :key="sec.key" class="daily-section" :data-daily-section="sec.key">
             <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.tasks.length }}</small></h3>
             <div class="daily-list">
               <div v-for="task in sec.tasks" :key="task.id" class="daily-row"
@@ -383,12 +446,21 @@ function stateOf(task: Task) {
                     <span v-else-if="task.dueAt" class="daily-due" :class="{ overdue: isDateOverdue(task.dueAt) && task.status !== 'done' }">
                       {{ formatShortDate(task.dueAt) }}
                     </span>
+                    <span v-if="task.priority" class="board-priority" :data-priority="task.priority">{{ t(priorityLabels[task.priority]) }}</span>
+                    <span v-for="tag in (task.tags ?? []).slice(0, 3)" :key="tag" class="daily-tag">#{{ tag }}</span>
+                    <span v-if="task.owner" class="node-owner">{{ task.owner }}</span>
                   </span>
                 </div>
-                <button type="button" class="icon-button daily-locate" :aria-label="t('在导图中定位')"
-                  :title="t('在导图中定位')" @click.stop="emit('locate', task.id)">
-                  <Icon name="focus" :size="14" />
-                </button>
+                <div class="daily-row-actions">
+                  <button v-if="stateOf(task) !== 'done'" type="button" class="icon-button daily-focus-btn" :aria-label="t('开始专注')"
+                    :title="t('开始专注')" @click.stop="emit('startFocus', task.id)">
+                    <Icon name="timer" :size="14" />
+                  </button>
+                  <button type="button" class="icon-button daily-locate" :aria-label="t('在导图中定位')"
+                    :title="t('在导图中定位')" @click.stop="emit('locate', task.id)">
+                    <Icon name="focus" :size="14" />
+                  </button>
+                </div>
               </div>
             </div>
           </section>
@@ -406,7 +478,7 @@ function stateOf(task: Task) {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 58px 24px 20px;
+  padding: 4px 0 18px;
   max-width: 920px;
   width: 100%;
   margin: 0 auto;
@@ -441,7 +513,9 @@ function stateOf(task: Task) {
   font-size: 13px;
   font-weight: 560;
   cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
 }
+.daily-tab:hover { color: var(--ui-ink); }
 .daily-tab[aria-selected="true"] {
   background: var(--ui-paper);
   color: var(--ui-brand);
@@ -502,7 +576,7 @@ function stateOf(task: Task) {
   border-radius: var(--ui-radius-card);
   background: var(--ui-surface-subtle);
 }
-.daily-create-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.daily-create-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .daily-create-fields input {
   flex: 1 1 180px;
   min-width: 0;
@@ -514,6 +588,7 @@ function stateOf(task: Task) {
   color: var(--ui-ink);
   font-size: 12.5px;
 }
+.daily-create-fields .button { min-height: 32px; padding: 0 12px; font-size: 12.5px; }
 .daily-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ui-muted); }
 .daily-preset-chip {
   padding: 2px 8px;
@@ -530,12 +605,21 @@ function stateOf(task: Task) {
 .daily-stat {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 2px;
   padding: 10px 12px;
   border: 1px solid var(--ui-line-subtle);
   border-radius: var(--ui-radius-card);
   background: var(--ui-surface-subtle);
+  text-align: left;
+  transition: background-color .14s ease, border-color .14s ease;
 }
+button.daily-stat:not(:disabled):hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-line);
+}
+button.daily-stat:disabled { opacity: 1; cursor: default; }
+button.daily-stat:disabled strong { opacity: .48; }
 .daily-stat span { font-size: 11.5px; color: var(--ui-muted); }
 .daily-stat strong { font-size: 20px; font-weight: 680; font-variant-numeric: tabular-nums; color: var(--ui-ink); }
 .daily-stat[data-tone="blocked"] strong { color: var(--ui-blocked); }
@@ -555,6 +639,8 @@ function stateOf(task: Task) {
 }
 .daily-filter-banner h2 { font-size: 15px; font-weight: 640; margin: 0 0 2px; }
 .daily-filter-banner code { font-size: 11.5px; color: var(--ui-muted); }
+.daily-filter-banner-end { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.daily-banner-close { width: 26px; height: 26px; border-radius: var(--ui-radius-sm); }
 .daily-stat-count { font-size: 12px; color: var(--ui-muted); font-variant-numeric: tabular-nums; }
 .daily-section { display: grid; gap: 8px; }
 .daily-section h3 {
@@ -617,8 +703,30 @@ function stateOf(task: Task) {
   color: var(--ui-brand);
   font-size: 11px;
 }
-.daily-locate { flex: none; width: 28px; height: 28px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
-.daily-locate:hover { background: var(--ui-paper); color: var(--ui-brand); }
+.daily-row-actions { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.daily-focus-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-muted);
+  opacity: 0;
+  transition: opacity .12s ease, background-color .12s ease, color .12s ease;
+}
+.daily-locate {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-muted);
+  opacity: .42;
+  transition: opacity .12s ease, background-color .12s ease, color .12s ease;
+}
+.daily-row:hover .daily-focus-btn,
+.daily-row.selected .daily-focus-btn,
+.daily-row:focus-within .daily-focus-btn,
+.daily-row:hover .daily-locate,
+.daily-row.selected .daily-locate,
+.daily-row:focus-within .daily-locate { opacity: 1; }
+.daily-focus-btn:hover, .daily-locate:hover { background: var(--ui-paper); color: var(--ui-brand); }
 .daily-empty { text-align: center; padding: 36px 12px; color: var(--ui-muted); font-size: 13px; }
 .analytics-card {
   display: grid;
@@ -645,8 +753,11 @@ function stateOf(task: Task) {
 .analytics-tags-label { font-size: 11px; color: var(--ui-muted); }
 .analytics-tags-list { display: flex; flex-wrap: wrap; gap: 5px; }
 .analytics-tags-list .daily-tag small { opacity: .75; margin-left: 2px; font-variant-numeric: tabular-nums; }
+@media (hover: none) {
+  .daily-focus-btn, .daily-locate { opacity: 1; }
+}
 @media (max-width: 640px) {
-  .daily-shell { padding: 54px 14px 16px; }
+  .daily-shell { padding: 2px 0 16px; }
   .analytics-card { grid-template-columns: 1fr; }
 }
 </style>

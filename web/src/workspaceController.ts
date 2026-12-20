@@ -1,4 +1,4 @@
-import { nextTick } from 'vue'
+import { nextTick, ref } from 'vue'
 import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { message } from './api.ts'
 import { readTextPaste } from './clipboardInput.ts'
@@ -43,6 +43,7 @@ export interface WorkspaceAppRefs {
   optionsOpen: Ref<boolean>
   detailsOpen: Ref<boolean>
   settingsOpen: Ref<boolean>
+  shortcutsOpen?: Ref<boolean>
   paletteOpen: Ref<boolean>
   cockpitOpen: Ref<boolean>
   focusTaskId: Ref<number | null>
@@ -84,9 +85,7 @@ export interface WorkspaceAppRefs {
   isDisposed: () => boolean
   getRouteRevision: () => number
   bumpRouteRevision: () => void
-  getReviewFrom: () => string | undefined
-  setReviewFrom: (val: string | undefined) => void
-  reviewOrigin: () => ViewState | undefined
+  lastFilterableView: () => WorkspaceView
   rememberLeavingView: (next: ViewState['view']) => void
   previousView: (view: MainWorkspaceView) => ViewState | undefined
   navigate: (fields: Partial<ViewState>, replace?: boolean) => void
@@ -94,8 +93,6 @@ export interface WorkspaceAppRefs {
   refresh: () => Promise<void>
   adoptSnapshot: (data: Snapshot) => Snapshot
   loadOutlineProjections: () => Promise<void>
-  hasTerminals: () => boolean
-  loadTerminals: () => Promise<void>
   setBoardFocus: (fn: (view: { focusTask: (id: number) => Promise<boolean> | boolean }) => void) => void
 }
 
@@ -152,13 +149,16 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     const target = dialogFocus; dialogFocus = undefined
     void nextTick(() => target === 'navigation' ? focusEl(app.navButton.value) : target === 'selection' ? focusWorkspaceSelection() : target?.isConnected && target !== document.body ? focusEl(target) : focusWorkspace())
   }
+  const shortcutsOpen = app.shortcutsOpen ?? ref(false)
   const closeSettings = () => { app.settingsOpen.value = false; restoreDialogFocus() }
+  const closeShortcuts = () => { shortcutsOpen.value = false; restoreDialogFocus() }
+  const toggleShortcuts = () => { if (shortcutsOpen.value) closeShortcuts(); else void run('runOpenHelp') }
   const closePalette = () => { app.paletteOpen.value = false; restoreDialogFocus() }
   const closeInterop = () => { app.interopDialog.value = undefined; restoreDialogFocus() }
   const closeQuickCapture = () => { app.quickCaptureDialog.value = undefined; restoreDialogFocus() }
   const closeCockpit = () => { app.cockpitOpen.value = false; restoreDialogFocus() }
   const openCockpit = () => {
-    if (app.settingsOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.editor.value || openingEditor.value) return
+    if (app.settingsOpen.value || shortcutsOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.editor.value || openingEditor.value) return
     app.paletteOpen.value = false
     rememberDialogFocus()
     closePopups()
@@ -171,20 +171,20 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   }
   const closeFocus = () => { app.focusTaskId.value = null }
   const openQuickCapture = (preset: QuickCapturePreset = {}) => {
-    if (app.settingsOpen.value || app.interopDialog.value || app.cockpitOpen.value || app.editor.value || openingEditor.value) return
+    if (app.settingsOpen.value || shortcutsOpen.value || app.interopDialog.value || app.cockpitOpen.value || app.editor.value || openingEditor.value) return
     app.paletteOpen.value = false
     rememberDialogFocus()
     closePopups()
     app.quickCaptureDialog.value = preset
   }
   const openInterop = (projectId?: number, tab: 'export' | 'import' = 'export') => {
-    if (app.settingsOpen.value || app.quickCaptureDialog.value || app.cockpitOpen.value || app.editor.value || openingEditor.value) return
+    if (app.settingsOpen.value || shortcutsOpen.value || app.quickCaptureDialog.value || app.cockpitOpen.value || app.editor.value || openingEditor.value) return
     rememberDialogFocus()
     closePopups()
     app.interopDialog.value = { projectId, tab }
   }
   const openPalette = () => {
-    if (app.settingsOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.cockpitOpen.value || app.editor.value || openingEditor.value) return
+    if (app.settingsOpen.value || shortcutsOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.cockpitOpen.value || app.editor.value || openingEditor.value) return
     rememberDialogFocus()
     closePopups()
     app.paletteOpen.value = true
@@ -214,9 +214,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     run('runAccept', change, action, text, replay, writes)
   const acceptImages = (change: Change, writes?: readonly Change[]) => run('runAcceptImages', () => app.writeState.pendingTaskWrite.value, change, writes)
   const navigateScope = (filter: Filter, projectId: number | null, follow?: () => boolean) => run('runNavigateScope', filter, projectId, follow)
-  const switchView = (view: WorkspaceView, terminalBranch?: number) => run('runSwitchView', view, terminalBranch)
-  const toggleTerminalView = () => { void switchView(app.state.view === 'leaves' ? (app.reviewOrigin()?.view ?? 'mind') : 'leaves') }
-  const toggleDependencyGraph = () => { void switchView(app.state.view === 'map' ? 'mind' : 'map') }
+  const switchView = (view: WorkspaceView) => run('runSwitchView', view)
   const openEditor = (req: Parameters<Actions['runOpenEditor']>[1]) => run('runOpenEditor', req)
   const editProject = (project?: Project, remove = false) => { void openEditor({ type: 'project', project, remove }) }
   const addTask = (status: Status = 'todo') => { void openEditor({ type: 'task', status }) }
@@ -412,7 +410,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
       task: targetTask.id,
     })
     await nextTick()
-    if (nextView === 'mind' || nextView === 'map' || nextView === 'leaves') {
+    if (nextView === 'mind') {
       app.canvas.value?.focusTopic(targetTask.id)
     } else if (nextView === 'outline') {
       app.outline.value?.focusTask(targetTask.id)
@@ -464,8 +462,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   function restore() {
     app.bumpRouteRevision()
     app.inspector.value?.resetTrail()
-    const saved = typeof history.state === 'string' ? history.state : undefined
-    void loadActions().then(m => { app.setReviewFrom(m.runRestore(actionHost, saved)) })
+    void loadActions().then(m => { m.runRestore(actionHost) })
   }
   function imageDrop(event: DragEvent) {
     if (imageDropHandler) return imageDropHandler(event)
@@ -478,13 +475,15 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     if ((target !== document.body && !(target instanceof Element && target.closest('.empty-view'))) ||
         event.defaultPrevented || !app.snapshot.value || app.changing.value || app.editor.value || openingEditor.value || app.settingsOpen.value ||
         app.sidebarOverlay.value || openDialog() || isEditingTarget(target) ||
-        app.state.view === 'board' || app.state.view === 'leaves' || app.state.project || app.state.branch || app.state.task) return
+        app.state.view === 'board' || app.state.project || app.state.branch || app.state.task) return
     const text = readTextPaste(event)
     if (text) void pastePlan(text, 0).catch(e => { if (!app.isDisposed()) app.error.value = message(e) })
   }
   function searchConfirm(event: KeyboardEvent) { if (!isComposing(event)) void run('runSearchConfirm') }
   function dismissOptions(event: PointerEvent) {
-    if (app.optionsOpen.value && event.target instanceof Node && !app.workspaceActions.value?.contains(event.target)) closeOptions()
+    if (!(event.target instanceof Node) || app.workspaceActions.value?.contains(event.target)) return
+    if (app.optionsOpen.value) closeOptions()
+    if (app.searchOpen.value && !app.state.query.trim()) app.searchOpen.value = false
   }
 
   const actionHost: AppActionHost = {
@@ -492,11 +491,11 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     searchOpen: app.searchOpen, navOpen: app.navOpen, resumed: app.resumed, sidebarDocked: app.sidebarDocked,
     canDockSidebar: app.canDockSidebar, error: app.error, changing: app.changing, index: app.index,
     projectIndex: app.projectIndex, search: app.search, board: app.board, outline: app.outline, mind: app.mind, inspector: app.inspector,
-    selected: app.selected, settingsOpen: app.settingsOpen, editor: app.editor, openingEditor,
+    selected: app.selected, settingsOpen: app.settingsOpen, shortcutsOpen, editor: app.editor, openingEditor,
     rememberDialogFocus, loadTaskEditor, loadTaskWrites, writeState: app.writeState,
     isDisposed: app.isDisposed, leaveCanvas, captureViewFocus, canRestoreFocus,
-    loadOutlineProjections: app.loadOutlineProjections, hasTerminals: app.hasTerminals, loadTerminals: app.loadTerminals,
-    reviewOrigin: app.reviewOrigin, rememberLeavingView: app.rememberLeavingView, previousView: app.previousView,
+    loadOutlineProjections: app.loadOutlineProjections, lastFilterableView: app.lastFilterableView,
+    rememberLeavingView: app.rememberLeavingView, previousView: app.previousView,
     switchView, reviewingRelatedTask, navigate: app.navigate, navigateScope,
     checkRoute, closePopups, closeNavigation, closeOptions, closeEditor, updatePreferences: app.updatePreferences,
     setBoardFocus: app.setBoardFocus, focusWorkspace, focusWorkspaceSelection, selectTask, inspectMindTask,
@@ -504,31 +503,36 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   }
 
   const keyHost = {
-    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || app.paletteOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.cockpitOpen.value || app.mind.value?.helpOpen),
+    openDialog, modalOpen: () => Boolean(openingEditor.value || app.editor.value || app.settingsOpen.value || shortcutsOpen.value || app.paletteOpen.value || app.interopDialog.value || app.quickCaptureDialog.value || app.cockpitOpen.value || app.mind.value?.helpOpen),
     getUndoAction: (command: HistoryCommand) => app.writeState.undoHistory?.get(command),
     inspectorTaskId: () => app.inspector.value?.taskId, mind: () => app.mind.value,
     hasSnapshot: () => Boolean(app.snapshot.value), settingsOpen: () => app.settingsOpen.value,
+    shortcutsOpen: () => shortcutsOpen.value,
     paletteOpen: () => app.paletteOpen.value,
     interopOpen: () => Boolean(app.interopDialog.value),
     quickCaptureOpen: () => Boolean(app.quickCaptureDialog.value),
     cockpitOpen: () => app.cockpitOpen.value,
+    singleKeyShortcuts: () => app.preferences.value.singleKeyShortcuts,
     navOpen: () => app.navOpen.value, optionsOpen: () => app.optionsOpen.value,
     projectMenuOpen: () => Boolean(app.projectMenu.value), searchActive: () => searchHasFocus() || app.searchOpen.value,
-    showInspector: () => Boolean(app.showInspector.value), inLeaves: () => app.state.view === 'leaves',
+    showInspector: () => Boolean(app.showInspector.value),
     hasBranch: () => Boolean(app.state.branch), hasSelected: () => Boolean(app.selected.value),
-    replayTaskChange, openSettings: () => { void run('runOpenSettings') }, openPalette, openQuickCapture: () => openQuickCapture(), startFocus: () => startFocus(), addTask: () => addTask(),
+    replayTaskChange, openSettings: () => { void run('runOpenSettings') }, openPalette, openQuickCapture: () => openQuickCapture(),
+    toggleSidebar: () => { void run('runToggleNavigation') },
+    switchView: (view: 'mind' | 'outline' | 'board' | 'timeline' | 'today') => { void switchView(view) },
+    startFocus: () => startFocus(), addTask: () => addTask(),
     showSearch: () => { void run('runShowSearch') }, openHelp: () => { void run('runOpenHelp') },
-    closeSettings, closePalette, closeInterop, closeQuickCapture, closeCockpit, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
-    closeSearch, closeInspector, toggleTerminalView, returnToMap: () => { void returnToMap() },
+    closeSettings, closeShortcuts, closePalette, closeInterop, closeQuickCapture, closeCockpit, closeProjectMenu: () => { app.projectMenu.value = undefined }, closeNavigation, closeOptions,
+    closeSearch, closeInspector, returnToMap: () => { void returnToMap() },
     clearSelection: () => selectTask(null),
   }
 
   return {
-    app, run,
+    app, run, shortcutsOpen,
     parseView,
-    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closePalette, openPalette, closeInterop, openInterop, openQuickCapture, closeQuickCapture, openCockpit, closeCockpit, startFocus, closeFocus, handleFocusLogged, handleRunReleased, handleQuickCaptured, handleDeepLink, handleStartupDeepLink, closeEditor,
+    cutHistory, checkRoute, captureViewFocus, closeNavigation, closeOptions, closeSearch, closeSettings, closeShortcuts, toggleShortcuts, closePalette, openPalette, closeInterop, openInterop, openQuickCapture, closeQuickCapture, openCockpit, closeCockpit, startFocus, closeFocus, handleFocusLogged, handleRunReleased, handleQuickCaptured, handleDeepLink, handleStartupDeepLink, closeEditor,
     closeInspector, dismissOptions, restore, imageDrop, pasteOverview, searchConfirm, focusMindInspector,
-    navigateScope, switchView, toggleTerminalView, toggleDependencyGraph, pickMindTask, inspectMindTask, toggleMindDetails,
+    navigateScope, switchView, pickMindTask, inspectMindTask, toggleMindDetails,
     selectTask, editProject, archiveProject, handleTaskReviewed, handleInteropImported, cloneSelectedBranch, createLocalSnapshot, cycleTheme, toggleMindAlign, setMindLayout, exportRoadmapHtml, jumpToTask, addTask, editTask, returnToMap, acceptImages, saveNewTasks, saveTaskDetails,
     writeTask, writeTopicGroups, changeStatus, changeMarks, pastePlan, replayTaskChange,
     openSettings: () => run('runOpenSettings'),
@@ -545,7 +549,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     },
     keyboard(event: KeyboardEvent) { handleWorkspaceKey(event, keyHost) },
     pendingPanelKey(event: KeyboardEvent) {
-      if ((app.settingsOpen.value || app.mind.value?.helpOpen) && !openDialog()) { handleWorkspaceKey(event, keyHost); event.stopPropagation() }
+      if ((app.settingsOpen.value || shortcutsOpen.value || app.mind.value?.helpOpen) && !openDialog()) { handleWorkspaceKey(event, keyHost); event.stopPropagation() }
     },
   }
 }

@@ -20,7 +20,6 @@ export interface Topic {
   project?: Project
   children: string[]
   context: boolean
-  origin?: { parent: string; path: string }
 }
 export interface Outline {
   root: string
@@ -139,7 +138,7 @@ interface MindColumn {
   nodes: MindNode[]
 }
 
-export type FlowLayout = 'map' | 'mind' | 'leaves'
+export type FlowLayout = 'mind'
 export type LineStyle = 'resolved' | 'pending' | 'hierarchy'
 export interface FlowLink {
   from: MindNode
@@ -183,7 +182,6 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
   mindLayout?: MindLayout
   flextree?: (roots: readonly FlexTreeInput[], rowGap: number, startY: number) => Map<string, number>
   extraLayout?: (scene: MindScene, mode: Exclude<MindLayout, 'right'>) => MindScene
-  dependencies?: Pick<typeof import('./outlineProjections.ts')['dependencyLayout'], 'ranks' | 'place' | 'connect'>
   index?: TaskIndex
   completed?: ReadonlySet<number>
   cardSize?: CardSize
@@ -193,8 +191,6 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
   hideProjectHeading?: boolean
 } = {}): MindScene {
   const { viewport = 1280, layout = 'mind', index, cardSize = 'compact', hideProjectHeading = false } = options
-  const dependencies = layout === 'map' ? options.dependencies : undefined
-  const dependencyDepth = index && dependencies?.ranks(index)
   const completed = options.completed ?? index?.completed
   const cardWidth = options.cardWidth ?? defaultCardWidth(cardSize)
   const cardHeight = options.cardHeight ?? defaultCardHeight(options.cardFontSize ?? 14)
@@ -270,8 +266,7 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
       for (let i = children.length-1; i >= 0; i--) {
         stack.push({ key: children[i], depth: depth+1, step: i+1, siblings: children.length })
       }
-      if (layout === 'map' && topic.context) continue
-      const rank = layout === 'map' ? dependencyDepth?.get(topic.task?.id ?? 0) ?? 0 : depth
+      const rank = depth
       const baseHeight = cardHeight + (hasCardPreview(topic.task) ? cardPreviewHeight : 0) +
         (hasCardMarkers(topic.task) ? cardMarkersHeight : 0)
       const rollup = rollups.get(key)
@@ -300,55 +295,51 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
       y += headingHeight+7
     }
     const groups = [...lane.byRank].sort(([a], [b]) => a-b)
-    if (layout === 'mind') {
-      if (options.mindAlign === 'compact' && options.flextree && groups.length) {
-        const laneNodes = new Map<string, MindNode>()
-        for (const [, items] of groups) for (const node of items) laneNodes.set(node.topic.key, node)
-        const toInput = (node: MindNode): FlexTreeInput => ({
-          key: node.topic.key,
-          height: node.height,
-          children: node.children.map(k => laneNodes.get(k)).filter((c): c is MindNode => Boolean(c)).map(toInput),
-        })
-        const placed = options.flextree(groups[0][1].map(toInput), rowGap, y)
-        let laneBottom = y
-        for (const [rank, items] of groups) {
-          const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
-          for (const node of items) {
-            node.x = col.left; node.rank = colIndex
-            node.y = placed.get(node.topic.key) ?? y
-            laneBottom = Math.max(laneBottom, node.y + node.height + rowGap)
-            col.nodes.push(node); nodes.set(node.topic.key, node)
-          }
-          col.nodes.sort((a, b) => a.y - b.y)
+    if (options.mindAlign === 'compact' && options.flextree && groups.length) {
+      const laneNodes = new Map<string, MindNode>()
+      for (const [, items] of groups) for (const node of items) laneNodes.set(node.topic.key, node)
+      const toInput = (node: MindNode): FlexTreeInput => ({
+        key: node.topic.key,
+        height: node.height,
+        children: node.children.map(k => laneNodes.get(k)).filter((c): c is MindNode => Boolean(c)).map(toInput),
+      })
+      const placed = options.flextree(groups[0][1].map(toInput), rowGap, y)
+      let laneBottom = y
+      for (const [rank, items] of groups) {
+        const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
+        for (const node of items) {
+          node.x = col.left; node.rank = colIndex
+          node.y = placed.get(node.topic.key) ?? y
+          laneBottom = Math.max(laneBottom, node.y + node.height + rowGap)
+          col.nodes.push(node); nodes.set(node.topic.key, node)
         }
-        y = laneBottom
-      } else {
-        const span = new Map<string, number>()
-        // Reserve each subtree's pixel height so tall parents don't stretch gaps between short children.
-        for (let i = groups.length-1; i >= 0; i--) {
-          for (const node of groups[i][1]) {
-            let total = 0
-            for (const child of node.children) total += (total ? rowGap : 0) + span.get(child)!
-            span.set(node.topic.key, Math.max(node.height, total))
-          }
-        }
-        const nextY = new Map<string, number>()
-        let laneBottom = y
-        for (const [rank, items] of groups) {
-          const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
-          for (const node of items) {
-            node.x = col.left; node.rank = colIndex
-            const key = node.parentKey ?? '', parent = nodes.get(key)
-            node.y = nextY.get(key) ?? (parent && parent.rank >= 0 ? parent.y : y)
-            const bottom = node.y + span.get(node.topic.key)! + rowGap
-            nextY.set(key, bottom); laneBottom = Math.max(laneBottom, bottom)
-            col.nodes.push(node); nodes.set(node.topic.key, node)
-          }
-        }
-        y = laneBottom
+        col.nodes.sort((a, b) => a.y - b.y)
       }
-    } else if (dependencies) {
-      y = dependencies.place(groups, columnByRank, columns, nodes, y, rowGap)
+      y = laneBottom
+    } else {
+      const span = new Map<string, number>()
+      // Reserve each subtree's pixel height so tall parents don't stretch gaps between short children.
+      for (let i = groups.length-1; i >= 0; i--) {
+        for (const node of groups[i][1]) {
+          let total = 0
+          for (const child of node.children) total += (total ? rowGap : 0) + span.get(child)!
+          span.set(node.topic.key, Math.max(node.height, total))
+        }
+      }
+      const nextY = new Map<string, number>()
+      let laneBottom = y
+      for (const [rank, items] of groups) {
+        const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
+        for (const node of items) {
+          node.x = col.left; node.rank = colIndex
+          const key = node.parentKey ?? '', parent = nodes.get(key)
+          node.y = nextY.get(key) ?? (parent && parent.rank >= 0 ? parent.y : y)
+          const bottom = node.y + span.get(node.topic.key)! + rowGap
+          nextY.set(key, bottom); laneBottom = Math.max(laneBottom, bottom)
+          col.nodes.push(node); nodes.set(node.topic.key, node)
+        }
+      }
+      y = laneBottom
     }
     y += 16
   }
@@ -367,16 +358,14 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
   }
   for (const to of nodes.values()) {
     if (to.rank < 0) continue
-    if (layout === 'mind') {
-      const from = nodes.get(to.parentKey ?? '')
-      if (from && from.rank >= 0) addLink(from, to, 'hierarchy')
-    } else dependencies?.connect(to, nodes, addLink)
+    const from = nodes.get(to.parentKey ?? '')
+    if (from && from.rank >= 0) addLink(from, to, 'hierarchy')
   }
 
   const scene: MindScene = { root, nodes, columns, headings, links, incoming, outgoing, layout, cardWidth, margin, gap,
     width: Math.max(260+2*margin, (columns.at(-1)?.right ?? 0)+margin),
     height: y+12 }
-  return layout === 'mind' && options.mindLayout && options.mindLayout !== 'right' && options.extraLayout
+  return options.mindLayout && options.mindLayout !== 'right' && options.extraLayout
     ? options.extraLayout(scene, options.mindLayout) : scene
 }
 

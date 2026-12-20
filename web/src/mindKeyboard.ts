@@ -40,8 +40,6 @@ export interface MindKeyHost {
   scene: () => MindScene
   base: () => Outline
   display: () => Outline
-  layout: () => 'mind' | 'map' | 'leaves'
-  reviewing: () => boolean
   branch: () => number | null
   inspecting: () => boolean
   active: () => string
@@ -55,8 +53,7 @@ export interface MindKeyHost {
   invalidateInlineOpening: () => void
   busy: () => boolean
   help: () => boolean
-  terminals: () => typeof import('./terminalTopics.ts') | undefined
-  outlineProjections: () => typeof import('./outlineProjections.ts') | undefined
+  singleKeyShortcuts?: () => boolean
   choose: (key: string, focus?: boolean, keepSelection?: boolean) => void
   toggleSelected: (key: string, keyboard?: boolean) => void
   toggleOverview: () => void
@@ -76,8 +73,6 @@ export interface MindKeyHost {
   focusBranch: () => void
   requestDelete: (task: Task) => void
   selectNone: () => void
-  toggleTerminals: () => void
-  toggleDependencyGraph: () => void
   returnToMap: () => void
   openDetails: (id: number) => void
   toggleDetails: (id: number) => void
@@ -102,58 +97,52 @@ export function handleMindKey(event: KeyboardEvent, ctx: MindKeyHost) {
   const item = target.closest<HTMLElement>('[data-mind-key]')
   if (!item && target !== ctx.viewport()) return
   const letter = pressed.toLowerCase(), mod = isMac ? meta : ctrl, plain = !alt && !meta && !ctrl, unmod = plain && !shift
+  const allowSingleKey = ctx.singleKeyShortcuts ? ctx.singleKeyShortcuts() : ctx.viewport()?.dataset?.singleKeyShortcuts !== 'false'
   const run = (fn: () => void) => { consume(); if (event.repeat && !pressed.startsWith('Arrow')) return; ctx.invalidateInlineOpening(); fn() }
-  if (letter === 'm' && unmod) return run(ctx.toggleOverview)
+  if (letter === 'm' && unmod && allowSingleKey) return run(ctx.toggleOverview)
   if (letter === 'c' && mod && !alt && !shift && ctx.moveRoots().length) return run(() => ctx.copyBranch('markdown'))
-  if (letter === 'd' && mod && !alt && !shift && !ctx.reviewing() && ctx.moveRoots().length && ctx.cloneBranch) return run(ctx.cloneBranch)
+  if (letter === 'd' && mod && !alt && !shift && ctx.moveRoots().length && ctx.cloneBranch) return run(ctx.cloneBranch)
   const scene = ctx.scene()
   const key = item?.dataset.mindKey ?? ctx.active(), node = scene.nodes.get(key)
   if (!node) return
-  const reviewing = ctx.reviewing()
-  const task = node.topic.task, foldable = !reviewing && node.topic.children.length > 0 && (!task || key !== scene.root.topic.key)
+  const task = node.topic.task, foldable = node.topic.children.length > 0 && (!task || key !== scene.root.topic.key)
   if (node.completed && (pressed === 'Enter' || pressed === ' ')) run(() => ctx.showCompleted(node))
   else if ((pressed === 'ContextMenu' || (shift && pressed === 'F10')) && item && !node.completed) run(() => ctx.openActions(key, item))
-  else if (letter === 'l' && unmod) run(ctx.toggleTerminals)
-  else if (letter === 'g' && unmod) run(ctx.toggleDependencyGraph)
   else if (pressed === 'Escape') {
     if (ctx.inspecting()) return
     run(() => {
       ctx.closeMenu()
-      if (reviewing) ctx.toggleTerminals()
-      else if (ctx.selectedKeys()) ctx.clearSelectedKeys()
+      if (ctx.selectedKeys()) ctx.clearSelectedKeys()
       else if (ctx.branch()) ctx.returnToMap()
       else { ctx.setActive(scene.root.topic.key); ctx.selectNone(); ctx.focusViewport() }
     })
   } else if (pressed === 'Enter' && !alt && !shift && (meta || ctrl)) { if (task) run(() => ctx.rename(task)) }
   else if (pressed === 'Enter' && plain) {
-    if (reviewing) { if (task) run(() => ctx.openDetails(task.id)) }
-    else run(() => ctx.start(shift ? 'before' : 'after', key))
-  } else if (pressed === 'Tab' && item && plain && !reviewing) {
+    run(() => ctx.start(shift ? 'before' : 'after', key))
+  } else if (pressed === 'Tab' && item && plain) {
     if (!shift && node.topic.projectId) run(() => ctx.start('child', key))
     else if (shift && task && node.topic.parentKey && ctx.base().topics.get(node.topic.parentKey)?.task) run(() => ctx.arrange('outdent', key))
   } else if (pressed === 'F2' && task) run(() => ctx.rename(task))
-  else if (!reviewing && pressed === ' ' && shift && task && plain) run(() => ctx.toggleSelected(key, true))
+  else if (pressed === ' ' && shift && task && plain) run(() => ctx.toggleSelected(key, true))
   else if (pressed === ' ' && foldable && node.width) run(() => ctx.toggle(key))
-  else if (!reviewing && alt && !meta && !ctrl && !shift && task && pressed.startsWith('Arrow')) {
+  else if (alt && !meta && !ctrl && !shift && task && pressed.startsWith('Arrow')) {
     const dir = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'outdent', ArrowRight: 'indent' } as const)[pressed as 'ArrowUp']
     if (dir) run(() => ctx.arrange(dir, key))
   } else if (unmod && (pressed.startsWith('Arrow') || pressed === 'Home' || pressed === 'End')) {
     run(() => {
       if (pressed === 'ArrowRight' && foldable && !node.children.length && !ctx.display().filtered) ctx.toggle(key)
       else {
-        const next = (reviewing ? ctx.terminals()!.moveInTerminals
-          : ctx.layout() === 'map' ? ctx.outlineProjections()!.moveInMap
-          : moveInOutline)(scene, key, pressed)
+        const next = moveInOutline(scene, key, pressed)
         if (next) ctx.choose(next, true, Boolean(ctx.selectedKeys()))
       }
     })
-  } else if (unmod && task && letter === 'd') run(() => ctx.toggleDone(task))
-  else if (unmod && task && letter === 'i') run(() => ctx.toggleDetails(task.id))
-  else if (unmod && task && letter === 'e' && item) run(() => ctx.openMarks(key, item))
-  else if (unmod && task && pressed >= '0' && pressed <= '4') run(() => {
+  } else if (unmod && task && allowSingleKey && letter === 'd') run(() => ctx.toggleDone(task))
+  else if (unmod && task && allowSingleKey && letter === 'i') run(() => ctx.toggleDetails(task.id))
+  else if (unmod && task && allowSingleKey && letter === 'e' && item) run(() => ctx.openMarks(key, item))
+  else if (unmod && task && allowSingleKey && pressed >= '0' && pressed <= '4') run(() => {
     const p: Priority = pressed === '0' ? '' : priorities[+pressed - 1]
     if ((task.priority ?? '') !== p) ctx.markTask(task, { priority: p })
   })
-  else if (!reviewing && letter === 'f' && plain && task) run(ctx.focusBranch)
+  else if (unmod && task && allowSingleKey && letter === 'f') run(ctx.focusBranch)
   else if ((pressed === 'Backspace' || pressed === 'Delete') && task && !meta && !ctrl) run(() => ctx.requestDelete(task))
 }

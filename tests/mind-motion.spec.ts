@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { attachWorkspaceSession, gotoPage, artifact, closeCoveredPage, expect, followDependencyLink, recordBrowserCoverage, test } from './fixture'
+import { attachWorkspaceSession, gotoPage, artifact, closeCoveredPage, expect, recordBrowserCoverage, test } from './fixture'
 
 type Frame = { time: number; moving: boolean; pulsing: boolean; ghosts: number; opacity: number | null; x: number; y: number;
   distanceFromParent: number | null; completionOpacity: number | null }
@@ -86,19 +86,10 @@ test('animates expansion and folding in real frames and records the authoring in
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('mind-node').filter({ hasText: 'Review layout' })).toBeFocused()
     await page.locator('.mind-node[aria-selected="true"]').click({ button: 'right' })
-    await page.getByRole('button', { name: '聚焦分支' }).click()
+    await page.getByRole('menuitem', { name: '聚焦分支' }).click()
     await expect(page.getByRole('button', { name: '返回全图' })).toBeVisible()
     await page.getByRole('button', { name: '返回全图' }).click()
     await expect(topic).toBeVisible()
-    const before = (await page.locator('[data-task="3"]').boundingBox())!.x
-    await sample(page, 'popstate')
-    await followDependencyLink(page)
-    await expect(viewport).toHaveAttribute('data-layout', 'map')
-    const switching = await frames(page)
-    await expect(viewport).toHaveAttribute('data-moving', 'false', { timeout: 1500 })
-    const after = (await page.locator('[data-task="3"]').boundingBox())!.x
-    expect(after - before).toBeGreaterThan(100)
-    expect(switching.filter(frame => frame.moving && frame.x > before + 8 && frame.x < after - 8).length).toBeGreaterThan(3)
 
     await topic.click()
     await sample(page, 'keydown')
@@ -112,7 +103,7 @@ test('animates expansion and folding in real frames and records the authoring in
     const clip = page.video()!
     await closeCoveredPage(page)
     await artifact(info, 'mind-motion.webm', await readFile(await clip.path()), 'video/webm')
-    await artifact(info, 'motion-frames.json', JSON.stringify({ selection, folding, expanding, switching, completion, browserErrors }, null, 2), 'application/json')
+    await artifact(info, 'motion-frames.json', JSON.stringify({ selection, folding, expanding, completion, browserErrors }, null, 2), 'application/json')
     expect(browserErrors).toEqual([])
   } finally {
     try { await finishCoverage?.() }

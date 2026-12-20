@@ -10,9 +10,9 @@ test('TopicMenu supports Arrow/Home/End keyboard navigation and ProjectMenu supp
   const card = page.locator('[data-task="2"]')
   await card.focus()
   await page.keyboard.press('Shift+F10')
-  const topicMenu = page.getByRole('group', { name: '主题操作' })
+  const topicMenu = page.getByRole('menu', { name: '主题操作' })
   await expect(topicMenu).toBeVisible()
-  const items = topicMenu.locator('button:not(:disabled)')
+  const items = topicMenu.locator('[role="menuitem"]:not(:disabled)')
   const count = await items.count()
   expect(count).toBeGreaterThan(4)
   await expect(items.first()).toBeFocused()
@@ -200,10 +200,10 @@ test('TaskInspector contains Escape inside marker picker, guards notes IME, and 
   expect(focusInsideInspector).toBe(true)
 })
 
-test('UX overhaul: I toggles Inspector with inline title edit, filter chips clear in 1 click, waiting filter works, and Sidebar hosts Leaves + Settings', async ({ app, page }) => {
+test('UX overhaul: I toggles Inspector with inline title edit, filter chips clear in 1 click, waiting filter works, and Sidebar hosts streamlined views + Settings', async ({ app, page }) => {
   await openMind(page, app)
   const sidebar = await openWorkspace(page)
-  await expect(sidebar.locator('.view-switch').getByRole('button', { name: '末端任务' })).toBeVisible()
+  await expect(sidebar.locator('.view-switch').getByRole('button')).toHaveText(['任务导图', '大纲', '看板', '时间轴', '今日焦点'])
   await expect(sidebar.locator('.sidebar-footer').getByRole('button', { name: '设置' })).toBeVisible()
 
   // Persistent bottom-right zoom & minimap HUD
@@ -245,4 +245,220 @@ test('UX overhaul: I toggles Inspector with inline title edit, filter chips clea
   await expect(chip).toBeVisible()
   await chip.click()
   await expect(chip).toHaveCount(0)
+})
+
+test('UX polish regressions: streamlined sidebar, single blocked chip, aligned context menu + flyout submenu, crisp outline pills, and grouped settings', async ({ app, page }) => {
+  await openMind(page, app)
+  const sidebar = await openWorkspace(page)
+
+  // 1. Sidebar has exactly the 5 streamlined views (no 依赖图 / 末端任务) and gear Settings button with tooltip.
+  const viewButtons = sidebar.locator('.view-switch').getByRole('button')
+  await expect(viewButtons).toHaveText(['任务导图', '大纲', '看板', '时间轴', '今日焦点'])
+  await expect(sidebar.getByRole('button', { name: /依赖图|末端任务/ })).toHaveCount(0)
+  const settingsBtn = sidebar.locator('.sidebar-footer').getByRole('button', { name: '设置' })
+  await expect(settingsBtn).toHaveAttribute('title', /设置/)
+  await expect(settingsBtn.locator('svg use')).toHaveAttribute('href', /#settings$/)
+
+  // 2. Clicking 受阻任务 shows ONLY one 受阻任务 filter chip in the top bar (no duplicate .document-scope text).
+  await sidebar.getByRole('button', { name: /^受阻任务/ }).click()
+  const topContext = page.locator('.workspace-context')
+  await expect(topContext.locator('.filter-chip', { hasText: '受阻任务' })).toHaveCount(1)
+  await expect(topContext.locator('.document-scope')).toHaveCount(0)
+  await topContext.locator('.filter-chip', { hasText: '受阻任务' }).click()
+  await expect(topContext.locator('.filter-chip')).toHaveCount(0)
+
+  // 3. Right-clicking a task card opens TopicMenu near cursor; every menuitem has an SVG icon; 更改状态 opens cascading submenu with ArrowRight/ArrowLeft.
+  const card = page.locator('[data-task="2"]')
+  const box = (await card.boundingBox())!
+  const clickX = Math.round(box.x + 24)
+  const clickY = Math.round(box.y + 18)
+  await page.mouse.click(clickX, clickY, { button: 'right' })
+  const topicMenu = page.getByRole('menu', { name: '主题操作' })
+  await expect(topicMenu).toBeVisible()
+  const menuBox = (await topicMenu.boundingBox())!
+  expect(Math.abs(menuBox.x - clickX)).toBeLessThan(120)
+  expect(Math.abs(menuBox.y - clickY)).toBeLessThan(120)
+
+  const iconAudit = await topicMenu.locator('[role="menuitem"]').evaluateAll(els =>
+    els.map(el => ({ text: el.textContent?.trim() ?? '', hasSvg: Boolean(el.querySelector('.ui-menu-icon svg')) })),
+  )
+  expect(iconAudit.length).toBeGreaterThan(8)
+  expect(iconAudit.every(item => item.hasSvg)).toBe(true)
+  expect(iconAudit.some(item => item.text.includes('移动到…'))).toBe(true)
+  expect(iconAudit.some(item => item.text.includes('删除'))).toBe(true)
+
+  const statusTrigger = topicMenu.getByRole('menuitem', { name: /更改状态/ })
+  await statusTrigger.focus()
+  await page.keyboard.press('ArrowRight')
+  const statusSubmenu = page.getByRole('menu', { name: '任务状态' })
+  await expect(statusSubmenu).toBeVisible()
+  await expect(statusSubmenu.getByRole('menuitemradio').first()).toBeVisible()
+  await page.keyboard.press('ArrowLeft')
+  await expect(statusSubmenu).toHaveCount(0)
+  await expect(statusTrigger).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(topicMenu).toHaveCount(0)
+
+  // 4. Outline view completed items render .outline-state-pill with crisp visible border and readable contrast.
+  await sidebar.getByRole('button', { name: '大纲', exact: true }).click()
+  const outlineView = page.getByTestId('outline-view')
+  await expect(outlineView).toBeVisible()
+  const donePill = outlineView.locator('.outline-state-pill[data-state="done"]').first()
+  await expect(donePill).toBeVisible()
+  const pillStyle = await donePill.evaluate(el => {
+    const cs = getComputedStyle(el)
+    return { borderWidth: cs.borderTopWidth, borderColor: cs.borderTopColor, fontWeight: Number(cs.fontWeight) }
+  })
+  expect(pillStyle.borderWidth).toBe('1px')
+  expect(pillStyle.borderColor).not.toBe('rgba(0, 0, 0, 0)')
+  expect(pillStyle.fontWeight).toBeGreaterThanOrEqual(600)
+
+  // 5. Settings dialog renders grouped rail, omits 依赖图 from startup view, and requires 2-step reset confirmation.
+  await settingsBtn.click()
+  const settings = page.getByRole('dialog', { name: '设置' })
+  await expect(settings).toBeVisible()
+  for (const group of ['偏好设置', '数据与同步', '集成与帮助']) {
+    await expect(settings.getByText(group, { exact: true })).toBeVisible()
+  }
+  const startupOptions = await settings.getByLabel('下次启动打开').locator('option').allTextContents()
+  expect(startupOptions).not.toContain('依赖图')
+  await settings.getByLabel('固定侧栏').uncheck()
+  await settings.getByRole('button', { name: '恢复默认设置' }).click()
+  await expect(settings.getByRole('button', { name: '确认恢复' })).toBeVisible()
+  // Clicking reset once must NOT wipe preferences until confirmed
+  await expect(settings.getByLabel('固定侧栏')).not.toBeChecked()
+  await settings.getByRole('button', { name: '确认恢复' }).click()
+  await expect(settings.getByLabel('固定侧栏')).toBeChecked()
+  await settings.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(settings).toHaveCount(0)
+})
+
+test('Wave 2 holistic UX: global shortcuts, one-click close/toggle, single-key switch, backdrop dismiss, clear-all filters, and non-overlapping inspector chrome', async ({ app, page }) => {
+  await openMind(page, app)
+
+  // 1. Cmd/Ctrl+, toggles Settings open AND closed; sticky × close stays visible & works after scrolling Sync tab.
+  await page.keyboard.press(mod + '+,')
+  const settings = page.getByRole('dialog', { name: '设置' })
+  await expect(settings).toBeVisible()
+  await page.keyboard.press(mod + '+,')
+  await expect(settings).toHaveCount(0)
+
+  await page.keyboard.press(mod + '+,')
+  await expect(settings).toBeVisible()
+  await settings.getByRole('tab', { name: '同步' }).click()
+  const settingsScroll = settings.locator('.settings-pane-body')
+  await settingsScroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+  const closeSettingsBtn = settings.getByRole('button', { name: '关闭', exact: true })
+  await expect(closeSettingsBtn).toBeInViewport()
+  await closeSettingsBtn.click()
+  await expect(settings).toHaveCount(0)
+
+  // 2. Alt+1..5 switches all 5 views cleanly, and ? opens & toggles ShortcutGuideDialog globally from Outline & Board.
+  await page.keyboard.press('Alt+Digit2')
+  await expect(page.getByTestId('outline-view')).toBeVisible()
+  await page.keyboard.press('?')
+  const shortcutDialog = page.getByRole('dialog', { name: '导图快捷键' })
+  await expect(shortcutDialog).toBeVisible()
+  await page.keyboard.press('?')
+  await expect(shortcutDialog).toHaveCount(0)
+
+  await page.keyboard.press('Alt+Digit3')
+  await expect(page.getByRole('region', { name: '任务看板' })).toBeVisible()
+  // Board card click opens Inspector while top-right .workspace-tools remains clickable (not hidden under Inspector).
+  await page.locator('.board-card').first().click()
+  const inspector = page.getByRole('complementary', { name: '任务详情' })
+  await expect(inspector).toBeVisible()
+  const toolsBox = (await page.locator('.workspace-tools').boundingBox())!
+  const inspectorBox = (await inspector.boundingBox())!
+  expect(toolsBox.x + toolsBox.width).toBeLessThanOrEqual(inspectorBox.x + 2)
+  await page.keyboard.press('Escape')
+  await expect(inspector).toHaveCount(0)
+
+  // ? also opens & closes ShortcutGuideDialog from Board view.
+  await page.keyboard.press('?')
+  await expect(shortcutDialog).toBeVisible()
+  // EditorDialog backdrop click closes clean dialogs.
+  await page.mouse.click(12, 12)
+  await expect(shortcutDialog).toHaveCount(0)
+
+  await page.keyboard.press('Alt+Digit4')
+  await expect(page.getByTestId('timeline-view')).toBeVisible()
+  await page.keyboard.press('Alt+Digit5')
+  await expect(page.getByTestId('daily-focus-view')).toBeVisible()
+  // Search button is hidden on daily views (matching options button).
+  await expect(page.getByRole('button', { name: '打开任务搜索' })).toHaveCount(0)
+  await page.keyboard.press('Alt+Digit1')
+  await expect(page.getByTestId('mind-scroll')).toBeVisible()
+
+  // 3. Cmd/Ctrl+\ toggles the sidebar cleanly.
+  const sidebar = page.getByRole('complementary', { name: '工作区导航' })
+  await expect(sidebar).toBeVisible()
+  await page.keyboard.press(mod + '+\\')
+  await expect(sidebar).toHaveCount(0)
+  await page.keyboard.press(mod + '+\\')
+  await expect(sidebar).toBeVisible()
+
+  // 4. Settings -> 快捷键 one-click 单键快捷键 toggle disables bare D/I/M while keeping Esc & modifier shortcuts working.
+  await page.keyboard.press(mod + '+,')
+  await expect(settings).toBeVisible()
+  await settings.getByRole('tab', { name: '快捷键' }).click()
+  const singleKeySwitch = settings.getByRole('switch', { name: /单键快捷键/ })
+  await expect(singleKeySwitch).toBeChecked()
+  await singleKeySwitch.uncheck()
+  await expect(singleKeySwitch).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+
+  const card = page.locator('[data-task="2"]')
+  await card.click()
+  const stateBefore = await card.getAttribute('data-state')
+  await page.keyboard.press('d')
+  await expect(card).toHaveAttribute('data-state', stateBefore!)
+  await page.keyboard.press('i')
+  await expect(inspector).toHaveCount(0)
+  await page.keyboard.press('m')
+  await expect(page.getByRole('region', { name: '小地图', exact: true })).toHaveCount(0)
+
+  // Re-enable single-key shortcuts cleanly via Cmd/Ctrl+, (modifier shortcut still works!).
+  await page.keyboard.press(mod + '+,')
+  await expect(settings).toBeVisible()
+  await settings.getByRole('tab', { name: '快捷键' }).click()
+  await settings.getByRole('switch', { name: /单键快捷键/ }).check()
+  await page.keyboard.press(mod + '+,')
+  await expect(settings).toHaveCount(0)
+
+  await card.click()
+  await page.keyboard.press('i')
+  await expect(inspector).toBeVisible()
+
+  // 5. Pressing Esc inside TaskInspector inline input cancels/blurs input without closing Inspector.
+  const criterionInput = inspector.getByLabel('添加验收标准')
+  await criterionInput.fill('临时条目')
+  await criterionInput.press('Escape')
+  await expect(criterionInput).toHaveValue('')
+  await expect(inspector).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(inspector).toHaveCount(0)
+
+  // 6. CommandPalette has clickable clear-query × and close × buttons.
+  await page.keyboard.press(mod + '+k')
+  const palette = page.getByTestId('command-palette')
+  await expect(palette).toBeVisible()
+  const paletteInput = palette.getByRole('combobox')
+  await paletteInput.fill('看板')
+  await palette.getByRole('button', { name: '清空搜索', exact: true }).click()
+  await expect(paletteInput).toHaveValue('')
+  await palette.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(palette).toHaveCount(0)
+
+  // 7. Top bar shows one-click 清除全部 when 2+ filters are active.
+  await page.getByRole('button', { name: '工作区选项', exact: true }).click()
+  const options = page.getByRole('region', { name: '工作区选项' })
+  await options.getByLabel('按状态筛选').selectOption('ready')
+  await options.getByLabel('按重要等级筛选').selectOption('any')
+  await page.keyboard.press('Escape')
+  const clearAll = page.locator('.workspace-context').getByRole('button', { name: '清除全部' })
+  await expect(clearAll).toBeVisible()
+  await clearAll.click()
+  await expect(page.locator('.workspace-context .filter-chip')).toHaveCount(0)
 })

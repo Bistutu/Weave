@@ -11,18 +11,16 @@ import type { Point } from './layout.ts'
 import { handleMindKey } from './mindKeyboard.ts'
 import type { Change, Placement, Project, Status, Task, TaskBatch, TaskIndex, TopicMoveGroup } from './model.ts'
 import { outline, topicKey, topicsInScope, wouldNestInItself, workspaceKey } from './outline.ts'
-import type { FlowLayout, MindNode, MindScene, Outline, Topic, TopicAction } from './outline.ts'
+import type { MindNode, MindScene, Outline, Topic, TopicAction } from './outline.ts'
 import type { CardSize } from './preferences.ts'
 import { isMac } from './shortcuts.ts'
 import type { TaskMarks, TaskWrite } from './taskUndo.ts'
 import type { CameraFrame } from './useMindCamera.ts'
 import type { CanvasFolds } from './useCanvasFolds.ts'
-import type { EdgePopoverAnchor } from './EdgePopover.vue'
 
 export interface MindState {
   props: {
-    projects: Project[]; tasks: Task[]; layout: FlowLayout; results?: Task[]; projectId?: number; branch: number | null
-    terminals?: typeof import('./terminalTopics.ts')
+    projects: Project[]; tasks: Task[]; results?: Task[]; projectId?: number; branch: number | null
     outlineProjections?: typeof import('./outlineProjections.ts')
     loadOutlineProjections: () => Promise<void>
     selected: number | null; index: TaskIndex; theme: 'light' | 'dark'; changing: boolean
@@ -57,7 +55,6 @@ export interface MindState {
   display: ComputedRef<Outline>
   scene: ComputedRef<MindScene>
   diagramKey: ComputedRef<string>
-  reviewing: ComputedRef<boolean>
   solo: ComputedRef<boolean>
   active: Ref<string>
   activeTopic: ComputedRef<Topic | undefined>
@@ -77,11 +74,9 @@ export interface MindState {
   chooser: ShallowRef<{ task: Task; roots: Task[] } | undefined>
   pendingDeletion: ShallowRef<Task | undefined>
   menuContent: ShallowRef<Component | undefined>
-  menuAnchor: ShallowRef<{ view: DOMRectReadOnly; bounds: DOMRectReadOnly; statusOnly: boolean } | undefined>
+  menuAnchor: ShallowRef<{ view: DOMRectReadOnly; bounds: DOMRectReadOnly; statusOnly: boolean; point?: { x: number; y: number } } | undefined>
   markContent: ShallowRef<Component | undefined>
   markAnchor: ShallowRef<{ view: DOMRectReadOnly; bounds: DOMRectReadOnly } | undefined>
-  edgePopover: ShallowRef<EdgePopoverAnchor | undefined>
-  edgeHover: Ref<boolean>
   notice: Ref<string>
   dragged: ShallowRef<{ source: string; branches: Task[]; keys: Set<string> } | undefined>
   drop: ShallowRef<BranchDrop | undefined>
@@ -114,8 +109,6 @@ export function createMindController(s: MindState) {
   const loadMove = () => import('./topicMove.ts')
   const loadDraft = () => import('./inlineDraftRecord.ts')
   const loadMindAct = () => import('./mindActions.ts')
-  let edgeHitMod: typeof import('./edgeHitTest.ts') | undefined
-  const loadEdgeHit = () => edgeHitMod ? Promise.resolve(edgeHitMod) : import('./edgeHitTest.ts').then(m => edgeHitMod = m)
 
   const menuOpen = () => Boolean(s.menuAnchor.value || s.markAnchor.value)
   const locked = () => s.busy.value || s.props.changing
@@ -128,7 +121,7 @@ export function createMindController(s: MindState) {
 
   const motionCtx = {
     diagramKey: s.diagramKey, scene: s.scene, base: s.base, active: s.active, solo: s.solo, display: s.display,
-    viewport: s.camera.viewport, reviewing: s.reviewing, inline: s.inline, busy: s.busy, error: s.error, chooser: s.chooser,
+    viewport: s.camera.viewport, inline: s.inline, busy: s.busy, error: s.error, chooser: s.chooser,
     selectedKeys: s.selectedKeys, revealedColumns: s.revealedColumns, props: s.props, camera: s.camera,
     groupForTask: s.groupForTask, choose: s.choose, closeMenu: s.closeMenu, focusTopic: s.focusTopic,
     clearFilters: () => s.emit('clearFilters'), clearBranch: () => s.emit('branch', null), selectTask: (id: number) => s.emit('select', id),
@@ -148,10 +141,13 @@ export function createMindController(s: MindState) {
   async function openActions(key: string, target: Element | Event, statusOnly = false) {
     const anchor = menuGuard(target)
     if (!anchor) return
+    const point = target instanceof MouseEvent && target.type === 'contextmenu' && (target.clientX || target.clientY)
+      ? { x: target.clientX, y: target.clientY }
+      : undefined
     try {
       const mod = await import('./TopicMenu.vue')
       s.menuContent.value ??= mod.default
-      await mod.runOpenMenu(key, anchor, statusOnly, motionCtx as never, s.menuAnchor, ...menuOpenArgs())
+      await mod.runOpenMenu(key, anchor, statusOnly, motionCtx as never, s.menuAnchor, ...menuOpenArgs(), point)
     } catch (e) { s.error.value = message(e) }
   }
   async function openMarks(key: string, target: Element | Event) {
@@ -222,7 +218,7 @@ export function createMindController(s: MindState) {
   }
 
   function canResumeInline() {
-    return !s.reviewing.value && !s.openingInline.value && !s.inline.value && !s.props.results && !s.busy.value && !menuOpen()
+    return !s.openingInline.value && !s.inline.value && !s.props.results && !s.busy.value && !menuOpen()
   }
 
   async function resumeInline() {
@@ -243,7 +239,7 @@ export function createMindController(s: MindState) {
     event.stopPropagation()
     if (!s.inline.value) s.invalidateInlineOpening()
     else if (!await commitInline()) return
-    if (!s.reviewing.value && node.topic.task && (isMac ? event.metaKey : event.ctrlKey)) toggleSelected(node.topic.key)
+    if (node.topic.task && (isMac ? event.metaKey : event.ctrlKey)) toggleSelected(node.topic.key)
     else s.choose(node.topic.key)
   }
 
@@ -290,7 +286,7 @@ export function createMindController(s: MindState) {
 
   async function blank(event: MouseEvent) {
     if (marqueeSuppressClick) { marqueeSuppressClick = false; return }
-    if (s.camera.wasDrag() || (event.target as HTMLElement).closest('[data-mind-key],button,form,.edge-popover')) return
+    if (s.camera.wasDrag() || (event.target as HTMLElement).closest('[data-mind-key],button,form')) return
     if (!s.inline.value) s.invalidateInlineOpening()
     else if (!await commitInline()) return
     s.active.value = s.scene.value.root.topic.key
@@ -300,79 +296,6 @@ export function createMindController(s: MindState) {
     s.focusViewport()
   }
 
-  function closeEdgePopover() {
-    s.edgePopover.value = undefined
-    s.focusViewport()
-  }
-
-  function jumpToEdgeTask(taskId: number) {
-    s.edgePopover.value = undefined
-    s.focusTopic(taskId, true)
-  }
-
-  async function removeEdgeDependency(fromTask: Task, toTask: Task) {
-    if (s.busy.value || s.props.changing) return
-    const fresh = s.props.index.tasks.get(toTask.id) ?? toTask
-    if (!fresh.dependsOn.includes(fromTask.id)) { s.edgePopover.value = undefined; return }
-    const { buildDetailsWithoutDependency } = await loadEdgeHit()
-    s.busy.value = true
-    s.error.value = ''
-    try {
-      await s.props.writeTask(fresh, { kind: 'details', value: buildDetailsWithoutDependency(fresh, fromTask.id) })
-      s.edgePopover.value = undefined
-      s.focusViewport()
-    } catch (e) {
-      s.error.value = message(e)
-    } finally {
-      s.busy.value = false
-    }
-  }
-
-  async function pickEdge(event: MouseEvent) {
-    if (marqueeSuppressClick) { marqueeSuppressClick = false; return }
-    const el = s.camera.viewport.value
-    if (!el || s.camera.wasDrag() || s.inline.value || s.busy.value) { await blank(event); return }
-    const point = s.camera.clientToScene(event.clientX, event.clientY)
-    if (!point) { await blank(event); return }
-    const mod = await loadEdgeHit()
-    const tolerance = Math.max(8, 10 / s.camera.zoom.value)
-    const hit = mod.hitTestDependencyEdge(s.scene.value.links, point, tolerance)
-    if (!hit) { await blank(event); return }
-    event.stopPropagation()
-    s.closeMenu()
-    s.edgePopover.value = {
-      fromKey: hit.link.from.topic.key,
-      toKey: hit.link.to.topic.key,
-      fromTask: hit.fromTask,
-      toTask: hit.toTask,
-      kind: hit.kind,
-      style: hit.link.style as 'resolved' | 'pending',
-      view: el.getBoundingClientRect(),
-      clientX: event.clientX,
-      clientY: event.clientY,
-    }
-  }
-
-  function hoverEdge(event: PointerEvent) {
-    if (event.pointerType === 'touch' || s.inline.value || s.dragged.value || s.marquee.value) {
-      if (s.edgeHover.value) s.edgeHover.value = false
-      return
-    }
-    const target = event.target as Element | null
-    if (target?.closest('[data-mind-key],button,form,.edge-popover')) {
-      if (s.edgeHover.value) s.edgeHover.value = false
-      return
-    }
-    if (!edgeHitMod) {
-      if (s.scene.value.links.some(link => link.style === 'resolved' || link.style === 'pending')) void loadEdgeHit()
-      return
-    }
-    const point = s.camera.clientToScene(event.clientX, event.clientY)
-    if (!point) { if (s.edgeHover.value) s.edgeHover.value = false; return }
-    const hit = edgeHitMod.hitTestDependencyEdge(s.scene.value.links, point, Math.max(8, 10 / s.camera.zoom.value))
-    s.edgeHover.value = Boolean(hit)
-  }
-
   function getDragCtrl() {
     const tools = s.camera.dropTools()
     return tools && (dragCtrl ??= tools.createMindDragFromRefs(s.scene, s.base, s.camera.viewport, s.camera.visible,
@@ -380,7 +303,7 @@ export function createMindController(s: MindState) {
   }
 
   function startDrag(event: DragEvent, node: MindNode) {
-    if (s.reviewing.value || !node.topic.task || !event.dataTransfer || s.busy.value || s.props.changing || s.inline.value) return
+    if (!node.topic.task || !event.dataTransfer || s.busy.value || s.props.changing || s.inline.value) return
     const source = node.topic.key
     const branches = s.selectedKeys.value?.has(source) ? selectedRoots() : [node.topic.task]
     if (!branches.length) return
@@ -423,7 +346,7 @@ export function createMindController(s: MindState) {
 
   const deletedTopic = () => { s.pendingDeletion.value = undefined; void nextTick(() => { if (!s.props.selected || !s.focusTopic(s.props.selected)) s.focusViewport() }) }
   const cancelDeletion = () => { s.pendingDeletion.value = undefined; s.scene.value.nodes.has(s.active.value) ? closeActions() : s.choose(s.scene.value.root.topic.key) }
-  function menuEmit(event: 'locateInDiagram' | 'reviewBranch' | 'editProject' | 'startFocus', id: number) { s.closeMenu(); s.emit(event, id) }
+  function menuEmit(event: 'locateInDiagram' | 'editProject' | 'startFocus', id: number) { s.closeMenu(); s.emit(event, id) }
   function menuMarks() {
     const el = s.camera.viewport.value?.querySelector(cardSelector(s.active.value))
     if (el) void openMarks(s.active.value, el)
@@ -440,7 +363,7 @@ export function createMindController(s: MindState) {
 
   function cloneBranch() {
     const roots = moveRoots()
-    if (!roots.length || s.reviewing.value || locked() || s.inline.value) return
+    if (!roots.length || locked() || s.inline.value) return
     s.closeMenu()
     void loadMindAct().then(m => m.runCloneBranch(s.base.value, roots, s.props.pastePlan, text => { s.notice.value = text }, e => { s.error.value = e }))
   }
@@ -458,7 +381,7 @@ export function createMindController(s: MindState) {
   let marqueeMod: typeof import('./canvasMarquee.ts') | undefined
   function beginMarquee(event: PointerEvent) {
     const el = s.camera.viewport.value
-    if (!el || s.reviewing.value || s.inline.value || event.button !== 0 || !event.shiftKey) return
+    if (!el || s.inline.value || event.button !== 0 || !event.shiftKey) return
     if ((event.target as HTMLElement).closest('button,form,[data-mind-key],.mind-resize')) return
     event.preventDefault()
     const modReady = marqueeMod ? Promise.resolve(marqueeMod) : import('./canvasMarquee.ts').then(m => marqueeMod = m)
@@ -520,7 +443,7 @@ export function createMindController(s: MindState) {
   }
 
   function pasteBranch(event: Event) {
-    if (event.defaultPrevented || s.inline.value || s.openingInline.value || s.reviewing.value || s.busy.value || s.props.changing ||
+    if (event.defaultPrevented || s.inline.value || s.openingInline.value || s.busy.value || s.props.changing ||
         !s.camera.viewport.value?.contains(document.activeElement)) return
     const task = s.activeTask.value, pid = s.activeTopic.value?.projectId || s.props.projectId || 0
     if (event.type === 'paste' && task) {
@@ -535,21 +458,19 @@ export function createMindController(s: MindState) {
 
   const keyHost = {
     viewport: () => s.camera.viewport.value, scene: () => s.scene.value, base: () => s.base.value, display: () => s.display.value,
-    layout: () => s.props.layout, reviewing: () => s.reviewing.value, branch: () => s.props.branch, inspecting: () => s.props.inspecting,
+    branch: () => s.props.branch, inspecting: () => s.props.inspecting,
     active: () => s.active.value, setActive: (k: string) => { s.active.value = k },
     selectedKeys: () => s.selectedKeys.value, clearSelectedKeys: () => { s.selectedKeys.value = undefined },
     moveRoots, inline: () => s.inline.value, inlineEditor: () => inlineEditor,
     openingInline: () => s.openingInline.value, invalidateInlineOpening: s.invalidateInlineOpening,
     busy: () => s.busy.value, help: () => s.help.value,
-    terminals: () => s.props.terminals, outlineProjections: () => s.props.outlineProjections,
     choose: s.choose, toggleSelected, toggleOverview, copyBranch, cloneBranch, showCompleted: (n: MindNode) => { void showCompleted(n) },
     openActions: (k: string, el: Element) => { void openActions(k, el) }, closeMenu: s.closeMenu, focusViewport: s.focusViewport,
     start: (a: 'before' | 'after' | 'child', k: string) => { void start(a, k) },
     rename: (task: Task) => { void rename(task) }, arrange, toggle: (k: string) => { void toggle(k) },
     toggleDone, openMarks: (k: string, el: Element) => { void openMarks(k, el) }, markTask, focusBranch,
     requestDelete: (task: Task) => { s.pendingDeletion.value = task; s.error.value = '' },
-    selectNone: () => s.emit('select', null), toggleTerminals: () => s.emit('toggleTerminals'),
-    toggleDependencyGraph: () => s.emit('toggleDependencyGraph'), returnToMap: () => s.emit('returnToMap'),
+    selectNone: () => s.emit('select', null), returnToMap: () => s.emit('returnToMap'),
     openDetails: (id: number) => s.emit('details', id), toggleDetails: (id: number) => s.emit('toggleDetails', id),
   }
 
@@ -563,7 +484,7 @@ export function createMindController(s: MindState) {
     openActions, openMarks, closeActions, closeHelp, closeOverview, toggleOverview,
     showCompleted, foldCompleted, toggle, start, rename, resumeInline, commitInline,
     selectNode, move, arrange, focusBranch, setStatus, toggleDone, markTask,
-    beginResize, resizeCard, blank, pickEdge, hoverEdge, closeEdgePopover, jumpToEdgeTask, removeEdgeDependency, startDrag, stopDrag, refreshDrop, handleBranchDrag, leaveCanvasDrag,
+    beginResize, resizeCard, blank, startDrag, stopDrag, refreshDrop, handleBranchDrag, leaveCanvasDrag,
     openMove, deletedTopic, cancelDeletion, menuEmit, menuMarks, showDetails, inspectCard, copyBranch, copyDeepLink, cloneBranch, beginMarquee, pasteBranch,
     leaveScope: () => { inlineEditor?.leave() },
     dispose: () => { inlineEditor?.dispose(); dragCtrl?.dispose() },

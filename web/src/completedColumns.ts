@@ -1,6 +1,7 @@
 import { routeLink, rowGap } from './outline.ts'
 import type { FlowLink, MindNode, MindScene } from './outline.ts'
 import { focusedCompletion, groupCompletedNodes } from './completedGroups.ts'
+import { tText } from './localeText.ts'
 
 export { completedColumnKey } from './completedGroups.ts'
 
@@ -16,7 +17,7 @@ function summary(first: MindNode, key: string, count: number, scene: MindScene, 
   return {
     ...first, width: Math.min(156, first.width), height: 36,
     topic: {
-      key, title: count + ' 项已完成', projectId: first.topic.projectId,
+      key, title: tText('{count} 项已完成', { count }), projectId: first.topic.projectId,
       project: first.topic.project, context: false, children: [],
     },
     children: [], completed: { count, first: first.topic.key, dropAfter },

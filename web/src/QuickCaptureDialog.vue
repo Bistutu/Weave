@@ -7,7 +7,7 @@ import type { QuickCapturePreset, QuickCaptureResult } from './deepLinks'
 import { t } from './locale'
 import { priorities, priorityLabels } from './model'
 import type { Priority, Project } from './model'
-import { isSaveShortcut } from './shortcuts'
+import { isSaveShortcut, shortcutLabel, shortcutName } from './shortcuts'
 
 const props = defineProps<{
   projects: readonly Project[]
@@ -32,6 +32,10 @@ const error = ref('')
 const titleInput = ref<HTMLInputElement>()
 
 const canSubmit = computed(() => Boolean(title.value.trim()) && !submitting.value)
+
+function requestClose() {
+  if (!submitting.value) emit('close')
+}
 
 async function submit() {
   if (!canSubmit.value) return
@@ -60,7 +64,7 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
-    emit('close')
+    requestClose()
   } else if (isSaveShortcut(event) || ((event.metaKey || event.ctrlKey) && event.key === 'Enter')) {
     event.preventDefault()
     void submit()
@@ -73,12 +77,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="capture-scrim" role="presentation" @pointerdown.self="emit('close')">
+  <div class="capture-scrim" role="presentation" @pointerdown.self="requestClose">
     <form class="capture-dialog" role="dialog" aria-modal="true" :aria-label="t('快速速记')"
       data-testid="quick-capture-dialog" @keydown="onKeydown" @submit.prevent="submit">
       <header class="capture-header">
         <h2>{{ t('快速速记') }}</h2>
-        <button type="button" class="icon-button" :aria-label="t('关闭')" @click="emit('close')">
+        <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'"
+          :disabled="submitting" @click="requestClose">
           <Icon name="close" :size="16" />
         </button>
       </header>
@@ -94,7 +99,7 @@ onMounted(() => {
           <label class="capture-field">
             <span>{{ t('目标项目') }}</span>
             <select v-model.number="projectId" :aria-label="t('速记目标项目')" :disabled="submitting">
-              <option :value="0">{{ t('自动（默认项目 / 收集箱）') }}</option>
+              <option :value="0">{{ t('收集箱（默认）') }}</option>
               <option v-for="p in activeProjects" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>
           </label>
@@ -112,7 +117,7 @@ onMounted(() => {
           <label class="capture-field">
             <span>{{ t('任务标签') }}</span>
             <input v-model="tagsText" type="text" maxlength="120" :aria-label="t('任务标签')"
-              :placeholder="t('逗号分隔，如 sync, p3')" :disabled="submitting">
+              :placeholder="t('逗号分隔，如 重要, 待跟进')" :disabled="submitting">
           </label>
         </div>
 
@@ -120,9 +125,11 @@ onMounted(() => {
       </div>
 
       <footer class="capture-footer">
-        <button type="button" class="button ghost" :disabled="submitting" @click="emit('close')">{{ t('取消') }}</button>
-        <button type="submit" class="button primary" :disabled="!canSubmit">
-          <Icon name="plus" :size="15" />{{ t(submitting ? '正在保存…' : '速记任务') }}
+        <button type="button" class="button ghost" :disabled="submitting" @click="requestClose">{{ t('取消') }}</button>
+        <button type="submit" class="button primary capture-submit" :disabled="!canSubmit">
+          <Icon name="plus" :size="15" />
+          <span>{{ t(submitting ? '正在保存…' : '速记任务') }}</span>
+          <kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'Enter')">{{ shortcutLabel('CmdOrCtrl', 'Enter') }}</kbd>
         </button>
       </footer>
     </form>
@@ -139,6 +146,7 @@ onMounted(() => {
   align-items: flex-start;
   padding: min(14vh, 96px) 16px 24px;
   background: var(--ui-scrim);
+  animation: capture-scrim-in var(--panel-enter-time) ease both;
 }
 .capture-dialog {
   width: min(500px, 100%);
@@ -149,36 +157,45 @@ onMounted(() => {
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
+  animation: capture-dialog-appear var(--panel-enter-time) var(--motion-ease) both;
+}
+:global([data-motion="reduced"]) .capture-scrim,
+:global([data-motion="reduced"]) .capture-dialog { animation: none; }
+@keyframes capture-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes capture-dialog-appear {
+  from { opacity: 0; transform: translateY(9px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .capture-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 16px;
+  padding: 13px 18px 10px;
   border-bottom: 1px solid var(--ui-line-subtle);
 }
-.capture-header h2 { margin: 0; font-size: 14.5px; font-weight: 650; }
+.capture-header h2 { margin: 0; font-size: 15.5px; font-weight: 650; }
 .capture-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 16px;
+  padding: 14px 18px;
 }
 .capture-title {
   width: 100%;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
   background: var(--ui-surface-subtle);
   color: var(--ui-ink);
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 15.5px;
+  font-weight: 600;
   font-family: inherit;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
 .capture-notes {
   width: 100%;
-  padding: 7px 10px;
+  padding: 7px 11px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
   background: var(--ui-surface-subtle);
@@ -186,6 +203,7 @@ onMounted(() => {
   font-size: 12.5px;
   font-family: inherit;
   resize: vertical;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
 .capture-meta-grid {
   display: grid;
@@ -197,26 +215,48 @@ onMounted(() => {
   flex-direction: column;
   gap: 4px;
   font-size: 11.5px;
+  font-weight: 600;
   color: var(--ui-muted);
 }
 .capture-field select,
 .capture-field input {
   width: 100%;
-  padding: 6px 8px;
+  min-height: 32px;
+  padding: 5px 9px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
   background: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 12.5px;
+  font-weight: 400;
   font-family: inherit;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.capture-title:focus,
+.capture-notes:focus,
+.capture-field select:focus,
+.capture-field input:focus {
+  outline: 0;
+  border-color: var(--ui-focus);
+  background: var(--ui-paper);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
 }
 .capture-error { margin: 0; font-size: 12px; color: var(--ui-danger); }
 .capture-footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding: 10px 16px 14px;
+  padding: 11px 18px 14px;
   border-top: 1px solid var(--ui-line-subtle);
+}
+.capture-submit kbd {
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--ui-on-brand) 84%, transparent);
+  padding: 0;
+}
+@media (pointer: coarse) {
+  .capture-submit kbd { display: none; }
 }
 @media (max-width: 480px) {
   .capture-meta-grid { grid-template-columns: 1fr; }

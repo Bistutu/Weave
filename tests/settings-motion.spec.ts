@@ -17,7 +17,7 @@ test('keeps card font size across restart and reflows long titles in the diagram
   await settings.getByRole('tab', { name: '画布', exact: true }).click()
   await settings.getByLabel('卡片字号').selectOption('18')
   await expect(settings.locator('.settings-preview strong').first()).toHaveCSS('font-size', '16px')
-  await settings.getByRole('button', { name: '完成', exact: true }).click()
+  await settings.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(title).toHaveCSS('font-size', '18px')
   const enlarged = (await card.boundingBox())!
   expect(enlarged.height).toBeGreaterThan(initial)
@@ -126,7 +126,7 @@ test('animates the compact task editor and restores focus with each motion prefe
   const settings = page.getByRole('dialog', { name: '设置' })
   await settings.getByRole('tab', { name: '动效' }).click()
   await settings.getByLabel('动效风格').selectOption('quiet')
-  await settings.getByRole('button', { name: '完成', exact: true }).click()
+  await settings.getByRole('button', { name: '关闭', exact: true }).click()
   await add.click()
   await expect(editor).toHaveCSS('animation-duration', '0.15s')
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -166,6 +166,7 @@ test('uses a keyboard-navigable settings sidebar and applies visual options to t
     await shortcuts.press('Home')
     await expect(general).toBeFocused()
     await settings.getByRole('button', { name: '恢复默认设置' }).click()
+    await settings.getByRole('button', { name: '确认恢复' }).click()
     await expect(page.locator('.flow-column')).not.toHaveCount(0)
   } finally { await closeCoveredPage(settings) }
 })
@@ -254,7 +255,7 @@ test('uses shorter on-canvas transitions in quiet mode while preserving branch a
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,')
   await settings.getByRole('tab', { name: '动效' }).click()
   await settings.getByLabel('动效风格').selectOption('quiet')
-  await settings.getByRole('button', { name: '完成', exact: true }).click()
+  await settings.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(page.locator('.app-shell')).toHaveAttribute('data-motion', 'quiet')
   const parent = page.locator('[data-task="2"]')
   await parent.click()
@@ -281,11 +282,11 @@ test('switches light, dark, and system themes plus locale across windows and rep
   await expect(page.locator('.sidebar')).toHaveCSS('background-color', 'rgb(22, 26, 34)')
   await settings.getByRole('tab', { name: '画布' }).click()
   await artifact(info, 'dark-settings-dialog.png', await page.screenshot({ animations: 'disabled' }), 'image/png')
-  await settings.getByRole('button', { name: '完成', exact: true }).click()
+  await settings.getByRole('button', { name: '关闭', exact: true }).click()
 
   await page.locator('[data-task="1"]').click()
   await page.locator('[data-task="1"]').click({ button: 'right' })
-  await page.getByRole('button', { name: '打开任务详情' }).click()
+  await page.getByRole('menuitem', { name: '打开任务详情' }).click()
   await expect(page.getByRole('complementary', { name: '任务详情' })).toBeVisible()
   await artifact(info, 'dark-mind-inspector.png', await page.screenshot({ animations: 'disabled' }), 'image/png')
 
@@ -313,6 +314,7 @@ test('switches light, dark, and system themes plus locale across windows and rep
     await standalone.getByRole('tab', { name: 'General' }).click()
 
     await standalone.getByRole('button', { name: 'Restore defaults' }).click()
+    await standalone.getByRole('button', { name: 'Confirm reset' }).click()
     await expect(standalone.locator('html')).toHaveAttribute('lang', 'zh-CN')
     await expect(standalone.locator('html')).toHaveAttribute('data-theme', 'light')
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')

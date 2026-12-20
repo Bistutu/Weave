@@ -101,19 +101,15 @@ test('handleMindKey dispatches every shortcut, inline guard, and view navigation
     let opening = false
     let busy = false
     let help = false
-    let reviewing = false
     let inspecting = false
     let selectedKeys: ReadonlySet<string> | undefined
     let branch: number | null = null
-    let layout: 'mind' | 'map' | 'leaves' = 'mind'
 
     const host: MindKeyHost = {
       viewport: () => viewport as unknown as HTMLElement,
       scene: () => scene,
       base: () => graph,
       display: () => graph,
-      layout: () => layout,
-      reviewing: () => reviewing,
       branch: () => branch,
       inspecting: () => inspecting,
       active: () => 't1',
@@ -127,8 +123,6 @@ test('handleMindKey dispatches every shortcut, inline guard, and view navigation
       invalidateInlineOpening: () => { opening = false; log.push('inv') },
       busy: () => busy,
       help: () => help,
-      terminals: () => ({ moveInTerminals: () => 't2' } as never),
-      outlineProjections: () => ({ moveInMap: () => 't2' } as never),
       choose: k => log.push('choose:' + k),
       toggleSelected: k => log.push('toggleSel:' + k),
       toggleOverview: () => log.push('overview'),
@@ -147,8 +141,6 @@ test('handleMindKey dispatches every shortcut, inline guard, and view navigation
       focusBranch: () => log.push('focusBranch'),
       requestDelete: t => log.push('del:' + t.id),
       selectNone: () => log.push('selectNone'),
-      toggleTerminals: () => log.push('leaves'),
-      toggleDependencyGraph: () => log.push('map'),
       returnToMap: () => log.push('returnToMap'),
       openDetails: id => log.push('details:' + id),
       toggleDetails: id => log.push('toggleDetails:' + id),
@@ -185,9 +177,9 @@ test('handleMindKey dispatches every shortcut, inline guard, and view navigation
     fire('d', {}, new FakeEl('.other'))
     fire('d', { defaultPrevented: true })
 
-    // Overview, copy, view switches, priority, details, marks, delete, focus
+    // Overview, copy, priority, details, marks, delete, focus
     fire('m'); fire('c', { metaKey: true, ctrlKey: true })
-    fire('l'); fire('g'); fire('d'); fire('i'); fire('e'); fire('1'); fire('0'); fire('f')
+    fire('d'); fire('i'); fire('e'); fire('1'); fire('0'); fire('f')
     fire('F2'); fire('Enter', { ctrlKey: true }); fire('Enter'); fire('Enter', { shiftKey: true })
     fire('Tab'); fire(' ', { shiftKey: true }); fire(' '); fire('Alt', { altKey: true })
     fire('ArrowUp', { altKey: true }); fire('ArrowRight'); fire('ArrowDown'); fire('Home'); fire('End')
@@ -203,11 +195,6 @@ test('handleMindKey dispatches every shortcut, inline guard, and view navigation
     fire('ArrowRight')
     host.scene = () => scene
 
-    // Map & Leaves mode
-    layout = 'map'; fire('ArrowRight')
-    layout = 'leaves'; reviewing = true; fire('Enter'); fire('ArrowRight'); fire('Escape')
-    reviewing = false; layout = 'mind'
-
     // Escape branches
     inspecting = true; fire('Escape'); inspecting = false
     selectedKeys = new Set(['t1']); fire('Escape')
@@ -221,8 +208,6 @@ test('handleMindKey dispatches every shortcut, inline guard, and view navigation
     fire('Enter', {}, new FakeEl('[data-mind-key]', { mindKey: 'missing' }))
 
     assert.ok(log.includes('overview'))
-    assert.ok(log.includes('leaves'))
-    assert.ok(log.includes('map'))
     assert.ok(log.includes('mark:1:urgent'))
     assert.ok(log.includes('showDone:t1'))
     assert.ok(log.includes('returnToMap'))
@@ -245,7 +230,6 @@ test('workspaceKeyboard dispatches commands, desktop events, and escape prioriti
     let projMenu = false
     let searchAct = false
     let inspector = false
-    let leaves = false
     let branch = false
     let selected = false
     let undoAction: { kind: string; id?: number } | undefined
@@ -272,7 +256,6 @@ test('workspaceKeyboard dispatches commands, desktop events, and escape prioriti
       projectMenuOpen: () => projMenu,
       searchActive: () => searchAct,
       showInspector: () => inspector,
-      inLeaves: () => leaves,
       hasBranch: () => branch,
       hasSelected: () => selected,
       replayTaskChange: c => log.push('replay:' + c),
@@ -286,7 +269,6 @@ test('workspaceKeyboard dispatches commands, desktop events, and escape prioriti
       closeOptions: () => { options = false; log.push('closeOptions') },
       closeSearch: () => { searchAct = false; log.push('closeSearch') },
       closeInspector: () => { inspector = false; log.push('closeInspector') },
-      toggleTerminalView: () => { leaves = false; log.push('closeLeaves') },
       returnToMap: () => { branch = false; log.push('returnToMap') },
       clearSelection: () => { selected = false; log.push('clearSelection') },
     }
@@ -335,7 +317,6 @@ test('workspaceKeyboard dispatches commands, desktop events, and escape prioriti
     options = true; fire('Escape')
     searchAct = true; fire('Escape')
     inspector = true; fire('Escape')
-    leaves = true; fire('Escape')
     branch = true; fire('Escape')
     selected = true; fire('Escape')
 

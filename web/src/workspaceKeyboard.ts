@@ -18,27 +18,31 @@ export interface WorkspaceKeyHost {
   } | undefined
   hasSnapshot: () => boolean
   settingsOpen: () => boolean
+  shortcutsOpen?: () => boolean
   paletteOpen?: () => boolean
   interopOpen?: () => boolean
   quickCaptureOpen?: () => boolean
   cockpitOpen?: () => boolean
+  singleKeyShortcuts?: () => boolean
   navOpen: () => boolean
   optionsOpen: () => boolean
   projectMenuOpen: () => boolean
   searchActive: () => boolean
   showInspector: () => boolean
-  inLeaves: () => boolean
   hasBranch: () => boolean
   hasSelected: () => boolean
   replayTaskChange: (command: HistoryCommand) => void
   openSettings: () => void
   openPalette?: () => void
   openQuickCapture?: () => void
+  toggleSidebar?: () => void
+  switchView?: (view: 'mind' | 'outline' | 'board' | 'timeline' | 'today') => void
   startFocus?: () => void
   addTask: () => void
   showSearch: () => void
   openHelp: () => void
   closeSettings: () => void
+  closeShortcuts?: () => void
   closePalette?: () => void
   closeInterop?: () => void
   closeQuickCapture?: () => void
@@ -48,9 +52,16 @@ export interface WorkspaceKeyHost {
   closeOptions: (focus?: boolean) => void
   closeSearch: () => void
   closeInspector: () => void
-  toggleTerminalView: () => void
   returnToMap: () => void
   clearSelection: () => void
+}
+
+const viewByDigit: Record<string, 'mind' | 'outline' | 'board' | 'timeline' | 'today'> = {
+  Digit1: 'mind',
+  Digit2: 'outline',
+  Digit3: 'board',
+  Digit4: 'timeline',
+  Digit5: 'today',
 }
 
 export function runWorkspaceCommand(command: WorkspaceCommand, target: EventTarget | null, host: WorkspaceKeyHost, repeat = false) {
@@ -78,9 +89,16 @@ export function runWorkspaceCommand(command: WorkspaceCommand, target: EventTarg
     if (host.hasSnapshot()) host.openQuickCapture?.()
     return true
   }
+  if (command === 'settings') {
+    if (repeat) return true
+    if (host.settingsOpen()) { host.closeSettings(); return true }
+    if (modalOpen) return true
+    host.openSettings()
+    return true
+  }
   if (modalOpen || repeat) return true
   const mind = host.mind()
-  if (command === 'settings') host.openSettings()
+  if (command === 'toggleSidebar') host.toggleSidebar?.()
   else if (command === 'newTask') { if (host.hasSnapshot()) host.addTask() }
   else if (command === 'search') host.showSearch()
   else if (command === 'fit') {
@@ -104,26 +122,46 @@ export function handleWorkspaceKey(event: KeyboardEvent, host: WorkspaceKeyHost)
     if (runWorkspaceCommand(command, event.target, host, event.repeat)) event.preventDefault()
     return
   }
+  const helpActive = Boolean(host.shortcutsOpen?.() || host.mind()?.helpOpen)
   if (host.modalOpen() || host.openDialog()) {
-    if (event.key === 'Escape' && (host.paletteOpen?.() || host.interopOpen?.() || host.quickCaptureOpen?.() || host.cockpitOpen?.() || host.settingsOpen() || host.mind()?.helpOpen) && !host.openDialog()) {
+    if ((event.key === '?' || event.key === 'F1') && helpActive && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditingTarget(event.target)) {
+      event.preventDefault()
+      if (!event.repeat) {
+        if (host.shortcutsOpen?.()) host.closeShortcuts?.()
+        else host.mind()?.closeHelp()
+      }
+      return
+    }
+    if (event.key === 'Escape' && (host.paletteOpen?.() || host.interopOpen?.() || host.quickCaptureOpen?.() || host.cockpitOpen?.() || host.settingsOpen() || helpActive) && !host.openDialog()) {
       event.preventDefault()
       if (host.paletteOpen?.()) host.closePalette?.()
       else if (host.interopOpen?.()) host.closeInterop?.()
       else if (host.quickCaptureOpen?.()) host.closeQuickCapture?.()
       else if (host.cockpitOpen?.()) host.closeCockpit?.()
-      else host.settingsOpen() ? host.closeSettings() : host.mind()?.closeHelp()
+      else if (host.settingsOpen()) host.closeSettings()
+      else if (host.shortcutsOpen?.()) host.closeShortcuts?.()
+      else host.mind()?.closeHelp()
     }
     return
   }
   const key = event.key
+  if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && !isEditingTarget(event.target)) {
+    const nextView = viewByDigit[event.code] ?? (key >= '1' && key <= '5' ? viewByDigit['Digit' + key] : undefined)
+    if (nextView && host.switchView) {
+      event.preventDefault()
+      if (!event.repeat) host.switchView(nextView)
+      return
+    }
+  }
   if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && key.toLowerCase() === 'f' && host.hasSelected() && !isEditingTarget(event.target)) {
     event.preventDefault()
-    host.startFocus?.()
+    if (!event.repeat) host.startFocus?.()
     return
   }
-  if ((key === '?' || key === 'F1') && host.mind() && !isEditingTarget(event.target)) {
+  if ((key === '?' || key === 'F1') && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditingTarget(event.target)) {
     event.preventDefault()
-    host.openHelp()
+    if (!event.repeat) host.openHelp()
+    return
   }
   if (key === 'Escape') {
     if (host.projectMenuOpen()) host.closeProjectMenu()
@@ -131,7 +169,6 @@ export function handleWorkspaceKey(event: KeyboardEvent, host: WorkspaceKeyHost)
     else if (host.optionsOpen()) host.closeOptions(true)
     else if (host.searchActive()) host.closeSearch()
     else if (host.showInspector()) host.closeInspector()
-    else if (host.inLeaves()) host.toggleTerminalView()
     else if (host.hasBranch()) host.returnToMap()
     else if (host.hasSelected()) host.clearSelection()
   }

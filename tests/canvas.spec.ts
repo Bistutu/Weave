@@ -1,4 +1,4 @@
-import { goBackPage, goForwardPage, gotoPage, reloadPage, newCoveredPage, openOptions, openZoomControls, artifact, closeCoveredPage, expect, followDependencyLink, inspectSelected, measureCanvasReveal, openMap, openMind, openTopicActions, openWorkspace, requestJSON, test } from './fixture'
+import { goBackPage, goForwardPage, gotoPage, reloadPage, newCoveredPage, openOptions, openZoomControls, artifact, closeCoveredPage, expect, inspectSelected, measureCanvasReveal, openMap, openMind, openTopicActions, openWorkspace, requestJSON, test } from './fixture'
 import type { APIRequestContext, Page } from '@playwright/test'
 import { frameTiming } from './frame-pacing'
 import { workspaceNotice } from '../web/src/workspaceChanges'
@@ -123,9 +123,9 @@ async function seedDenseConnections(app: string, request: APIRequestContext) {
   const { projects: [{ id: projectId }] } = await requestJSON<{ projects: { id: number }[] }>(request, app, '/api/projects',
     { name: '连线滚动复评', color: 'blue' })
   const { tasks: [{ id: prerequisite }] } = await requestJSON<{ tasks: { id: number }[] }>(request, app, '/api/tasks',
-    { projectId, status: 'done', titles: ['准备工作'] })
+    { projectId, status: 'doing', titles: ['准备工作'] })
   for (let batch = 0; batch < 3; batch++) await requestJSON(request, app, '/api/tasks', {
-    projectId, status: 'todo', dependsOn: [prerequisite],
+    projectId, parentId: prerequisite, status: 'todo',
     titles: Array.from({ length: 100 }, (_, index) => '并行工作 ' + (batch * 100 + index + 1)),
   })
   return { projectId, prerequisite }
@@ -1227,7 +1227,7 @@ test('anchors a completed column near the end of a canvas with reduced motion', 
   const original = (await card.boundingBox())!
   const top = await view.evaluate(el => el.scrollTop)
   await openTopicActions(page)
-  await page.getByRole('button', { name: '收起同级已完成', exact: true }).click()
+  await page.getByRole('menuitem', { name: '收起同级已完成', exact: true }).click()
   const folded = view.getByRole('treeitem', { name: '展开 2 项已完成' })
   await expect(folded).toBeFocused()
   expect(await viewportModuleLoaded()).toBe(true)
@@ -1264,7 +1264,7 @@ test('folds completed cards together with their descendants and restores everyth
     })
     observer.observe(element, { childList: true, subtree: true })
   })
-  await page.getByRole('button', { name: '收起同级已完成', exact: true }).click()
+  await page.getByRole('menuitem', { name: '收起同级已完成', exact: true }).click()
   const summary = page.getByRole('treeitem', { name: '展开 4 项已完成' })
   await expect(summary).toBeFocused()
   await expect(completed).toHaveCount(0)
@@ -1295,7 +1295,7 @@ test('restores completed groups and working position after leaving or relaunchin
 
   await selection.click()
   await openTopicActions(page)
-  await page.getByRole('button', { name: '收起同级已完成', exact: true }).click()
+  await page.getByRole('menuitem', { name: '收起同级已完成', exact: true }).click()
   await expect(summary).toBeVisible()
   await expect(selection).toHaveCount(0)
   await (await openWorkspace(page)).getByRole('button', { name: '看板', exact: true }).click()
@@ -1788,11 +1788,10 @@ test('keeps quiet bottom-right zoom HUD accessible and handles keyboard, wheel, 
   await expect(presets).toHaveCount(0)
   await picker.press('Enter')
   await expect(presets).toBeVisible()
-  await picker.press('Tab')
   await expect(presets.getByRole('button', { name: '25%', exact: true })).toBeFocused()
-  await page.keyboard.press('Tab')
+  await page.keyboard.press('ArrowDown')
   await expect(presets.getByRole('button', { name: '50%', exact: true })).toBeFocused()
-  await page.keyboard.press('Tab')
+  await page.keyboard.press('ArrowDown')
   await expect(presets.getByRole('button', { name: '75%', exact: true })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(percent).toHaveText('75%')
@@ -1803,7 +1802,7 @@ test('keeps quiet bottom-right zoom HUD accessible and handles keyboard, wheel, 
   await expect(presets.getByRole('button', { name: '75%', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(presets).toHaveCSS('opacity', '1')
   await artifact(info, 'zoom-presets.png', await page.screenshot({ animations: 'disabled', scale: 'css' }), 'image/png')
-  await picker.press('Escape')
+  await page.keyboard.press('Escape')
   await expect(presets).toHaveCount(0)
   await expect(picker).toBeFocused()
   await picker.press('Escape')
@@ -2228,23 +2227,6 @@ test('remembers separate project positions through navigation, history, search a
   await (await openWorkspace(page)).getByRole('button', { name: '任务导图', exact: true }).click()
   await expect.poll(() => canvasPosition(page)).toEqual(reading)
 
-  const switchLayout = async (layout: 'map' | 'mind') => {
-    if (layout === 'map') await followDependencyLink(page)
-    else await (await openWorkspace(page)).getByRole('button', { name: '任务导图', exact: true }).click()
-    await expect(view).toHaveAttribute('data-layout', layout)
-  }
-  await switchLayout('map')
-  await zoom('缩小导图', '100%')
-  await view.evaluate(el => el.scrollTo(0, 500))
-  const dependencyView = await canvasPosition(page)
-  expect(dependencyView.top).toBe(500)
-  await switchLayout('mind')
-  await expect.poll(() => canvasPosition(page)).toEqual(reading)
-  await switchLayout('map')
-  await expect.poll(() => canvasPosition(page)).toEqual(dependencyView)
-  await switchLayout('mind')
-  await expect.poll(() => canvasPosition(page)).toEqual(reading)
-
   await page.keyboard.press(mod + '+f')
   const search = page.getByRole('searchbox', { name: '搜索任务' })
   await search.fill('确认翻译')
@@ -2380,7 +2362,7 @@ test('wraps mixed-length titles within aligned cards in both diagrams', async ({
   const view = page.getByTestId('mind-scroll')
   const short = view.getByRole('treeitem', { name: '订车票', exact: true })
   const long = view.getByRole('treeitem', { name: title, exact: true })
-  for (const [name, open] of [['hierarchy', openMind], ['dependencies', openMap]] as const) {
+  for (const [name, open] of [['hierarchy', openMind]] as const) {
     await open(page, app, '?project=' + projectId)
     await expect(long).toBeInViewport()
     await expect.poll(() => view.locator('[data-task]').evaluateAll(cards =>
@@ -2493,6 +2475,7 @@ test('applies settings from a separate window immediately and can reopen the las
     await settings.getByLabel('固定侧栏').uncheck()
     await expect(navigation).toHaveCount(0)
     await settings.getByRole('button', { name: '恢复默认设置' }).click()
+    await settings.getByRole('button', { name: '确认恢复' }).click()
     await expect(settings.getByLabel('固定侧栏')).toBeChecked()
     await expect(navigation.getByRole('button', { name: '取消固定侧栏' })).toBeVisible()
     await settings.getByRole('tab', { name: '画布' }).click()

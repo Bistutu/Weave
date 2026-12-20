@@ -21,14 +21,14 @@ A calm, keyboard-first, local-first visual task workspace and AI Agent review co
 
 ---
 
-Weave turns everyday todos, travel plans, and multi-step engineering projects into one clear visual map. Powered by an embedded Go local core, WAL single-file SQLite storage, and a lightweight Vue/TypeScript hybrid DOM + Canvas 2D renderer, it projects one local workspace live across **7 synced views** — **Task Map**, **Dependency Graph**, **Terminal Leaves**, **Kanban Board**, **Outline View**, **Today Focus**, and **Weekly Review** — with zero accounts, zero telemetry, optional serverless E2EE sync, an opt-in **MCP v2 HITL Review Cockpit**, and locked **60 FPS** even at **5,000 tasks** and **25% overview zoom**.
+Weave turns everyday todos, travel plans, and multi-step engineering projects into one clear visual map. Powered by an embedded Go local core, WAL single-file SQLite storage, and a lightweight Vue/TypeScript hybrid DOM + Canvas 2D renderer, it projects one local workspace live across **5 synced views** — **Task Map**, **Outline View**, **Kanban Board**, **Timeline**, and **Today Focus** (with integrated **Weekly Review**) — with zero accounts, zero telemetry, optional serverless E2EE sync, an opt-in **MCP v2 HITL Review Cockpit**, and locked **60 FPS** even at **5,000 tasks** and **25% overview zoom**.
 
 <div align="center">
   <a href="./site/dist/assets/overview.png">
     <img src="./site/dist/assets/overview.png" alt="Weave Desktop Workspace Overview" width="880" />
   </a>
   <br />
-  <sub><em>Seven synced views on the left, calm paper canvas at the center — <a href="https://bistutu.github.io/Weave/#preview">try the interactive canvas demo in your browser →</a></em></sub>
+  <sub><em>Five synced views on the left, calm paper canvas at the center — <a href="https://bistutu.github.io/Weave/#preview">try the interactive canvas demo in your browser →</a></em></sub>
 </div>
 
 ## Product Showcase
@@ -64,7 +64,7 @@ Weave turns everyday todos, travel plans, and multi-step engineering projects in
 
 | Capability | What makes Weave different |
 | --- | --- |
-| **7 Synced Views & Multi-Layouts** | Switch seamlessly across **Task Map** (Flextree compact centered / top-aligned, plus lazy-loaded **Two-Sided** & **Org-Chart** layouts), **Dependency Graph** (`G`, Sugiyama layered layout), **Terminal Leaves** (`L`), **Kanban Board** (hide empty columns & within-column drag reorder), **Outline View**, **Today Focus**, and **Weekly Review**. |
+| **5 Synced Views & Multi-Layouts** | Switch seamlessly across **Task Map** (Flextree compact centered / top-aligned, plus lazy-loaded **Two-Sided** & **Org-Chart** layouts), **Outline View**, **Kanban Board** (hide empty columns & within-column drag reorder), **Timeline**, and **Today Focus** (with integrated **Weekly Review** & Saved Views), while tracking prerequisite dependencies & blocked status directly in the Inspector. |
 | **Calm Visual Flow & Hybrid LOD** | Paper-clean whitespace, decluttered default `To Do` cards, parent `done/total` progress rollups, dual Light/Dark themes, and **Hybrid `< 0.55` Canvas 2D LOD** that unlocks **25% overview zoom** at **60 FPS** for **5,000 tasks** inside a `< 65 KiB` gzip startup bundle. |
 | **Keyboard Velocity, Search & Notes** | **`⌘K` Command Palette**, **`⌘F` CJK Hybrid FTS5 Full-Text Search** (including notes), **Markdown notes** with interactive `- [ ]` checklists, dates (`due` / `defer` / recurrence), tags, multi-links, marquee multi-select, branch clone (`⌘D`), **Quick Capture (`⇧⌘N`)**, and `weave://` deep links. |
 | **MCP v2 & HITL Review Cockpit** | Opt-in local stdio MCP with persistent **`0600` local auth** (never stored in `workspace.db`), cross-platform **`runtime.json` port discovery**, **9 `core` `weave_*` tools** (`weave_ready_leaves`, TTL-leased `weave_claim_task`, `weave_submit_for_review`, `weave_report_discovered_task`, `weave_batch_mutate`) + optional `media` tools, `task_runs` one-click **Approve / Reject** unlocking downstream tasks, and a **256-step SSE ring buffer**. |
@@ -76,7 +76,7 @@ Weave turns everyday todos, travel plans, and multi-step engineering projects in
 ```mermaid
 flowchart LR
   UI["Native Desktop Shell<br/>WKWebView · WebView2 · WebKitGTK<br/>Quick Capture (⇧⌘N) · weave:// Deep Links"]
-  Web["Vue 3 + Hybrid DOM / Canvas 2D LOD<br/>7 Synced Views · <65 KiB Startup · 60 FPS"]
+  Web["Vue 3 + Hybrid DOM / Canvas 2D LOD<br/>5 Synced Views · <65 KiB Startup · 60 FPS"]
   Core["Embedded Go Core (127.0.0.1)<br/>256-Step SSE Ring · FTS5 CJK Search<br/>Open Formats · Op-Log Sync Engine"]
   DB[("Local SQLite (WAL Dual Pool)<br/>workspace.db · tasks_fts · task_runs<br/>op_log · Images · Trash · History")]
   Sync["Serverless BYO Sync & Exports<br/>LocalDir · WebDAV · S3 (AES-256-GCM)<br/>Git JSONL · .parallel · SVG/PNG/HTML"]

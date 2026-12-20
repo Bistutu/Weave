@@ -6,13 +6,9 @@ import { t } from './locale'
 import type { Project, Task } from './model'
 import type { TaskFormValues } from './taskDraft'
 
-const props = defineProps<{
-  form: TaskFormValues
-  taskId?: number
-  tasks: Task[]
-  projects: Project[]
-}>()
+const props = defineProps<{ form: TaskFormValues; taskId?: number; tasks: Task[]; projects: Project[] }>()
 const query = ref('')
+const active = ref(0)
 const byId = computed(() => new Map(props.tasks.map(task => [task.id, task])))
 const candidates = computed(() => {
   const text = query.value.trim().toLowerCase()
@@ -31,13 +27,42 @@ const candidates = computed(() => {
 function add(id: number) {
   props.form.dependsOn = [...props.form.dependsOn, id]
   query.value = ''
+  active.value = 0
+}
+
+function onInput(event: Event) {
+  query.value = (event.target as HTMLInputElement).value
+  active.value = 0
+}
+
+function onKey(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  const key = event.key
+  if (key === 'Escape' && query.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    query.value = ''
+    active.value = 0
+    return
+  }
+  const list = candidates.value
+  const n = list.length
+  if (!n) return
+  if (key === 'ArrowDown' || key === 'ArrowUp') {
+    event.preventDefault()
+    active.value = (active.value + n + (key === 'ArrowDown' ? 1 : -1)) % n
+  } else if (key === 'Enter') {
+    event.preventDefault()
+    const picked = list[active.value] ?? list[0]
+    if (picked) add(picked.id)
+  }
 }
 </script>
 
 <template>
   <div class="dependencies-field">
     <label class="field"><span>{{ t('前置任务') }}</span>
-      <input :value="query" type="search" maxlength="140" :placeholder="t('搜索标题或 #任务编号')" @input="query = ($event.target as HTMLInputElement).value">
+      <input :value="query" type="search" maxlength="140" :placeholder="t('搜索标题或 #任务编号')" @input="onInput" @keydown="onKey">
     </label>
     <ul v-if="form.dependsOn.length" class="dependency-tags" :aria-label="t('已选前置任务')">
       <li v-for="id in form.dependsOn" :key="id">
@@ -47,8 +72,9 @@ function add(id: number) {
       </li>
     </ul>
     <ul v-if="candidates.length" class="dependency-choices" :aria-label="t('可选前置任务')">
-      <li v-for="candidate in candidates" :key="candidate.id">
-        <button type="button" @click="add(candidate.id)">
+      <li v-for="(candidate, idx) in candidates" :key="candidate.id">
+        <button type="button" :data-active="idx === Math.min(active, candidates.length - 1) || undefined"
+          @pointerenter="active = idx" @click="add(candidate.id)">
           <Icon name="plus" :size="15" /><span>{{ candidate.title }}</span>
           <small>{{ projects.find(project => project.id === candidate.projectId)?.name }} · #{{ candidate.id }}</small>
         </button>
@@ -57,3 +83,7 @@ function add(id: number) {
     <small v-else-if="query.trim()" class="field-hint">{{ t('没有匹配任务') }}</small>
   </div>
 </template>
+
+<style>
+.dependency-choices button[data-active] { background: var(--ui-selection); color: var(--ui-brand); }
+</style>

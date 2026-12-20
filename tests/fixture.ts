@@ -162,17 +162,17 @@ export async function requestJSON<T>(request: APIRequestContext, app: string, pa
   return await response.json() as T
 }
 
-async function openDiagram(page: Page, app: string, view: 'map' | 'mind', query: string) {
+async function openDiagram(page: Page, app: string, query: string) {
   const search = new URLSearchParams(query)
-  search.set('view', view)
+  search.set('view', 'mind')
   await gotoPage(page, app + '/' + (search.size ? '?' + search : ''))
   const diagram = page.getByTestId('mind-scroll')
   await expect(diagram).toHaveAttribute('data-ready', 'true')
-  await expect(diagram).toHaveAttribute('data-layout', view)
+  await expect(diagram).toHaveAttribute('data-layout', 'mind')
 }
 
-export function openMap(page: Page, app: string, query = '') { return openDiagram(page, app, 'map', query) }
-export function openMind(page: Page, app: string, query = '') { return openDiagram(page, app, 'mind', query) }
+export function openMap(page: Page, app: string, query = '') { return openDiagram(page, app, query) }
+export function openMind(page: Page, app: string, query = '') { return openDiagram(page, app, query) }
 
 export function followDependencyLink(page: Page) {
   return page.evaluate(() => {
@@ -223,7 +223,7 @@ export async function openZoomControls(page: Page) {
 export async function inspectSelected(page: Page) {
   await expect(page.locator('.mind-node[data-task][aria-selected="true"]')).toBeVisible()
   await openTopicActions(page)
-  await page.getByRole('button', { name: '打开任务详情', exact: true }).click()
+  await page.getByRole('menuitem', { name: '打开任务详情', exact: true }).click()
   await expect(page.getByRole('complementary', { name: '任务详情' })).toBeVisible()
 }
 
@@ -235,7 +235,7 @@ export async function openTopicActions(page: Page) {
 
 export async function changeCardStatus(page: Page, card: Locator, status: string) {
   await card.getByRole('button', { name: /^更改状态 / }).click()
-  await page.getByRole('group', { name: '任务状态', exact: true }).getByRole('button', { name: status, exact: true }).click()
+  await page.getByRole('menu', { name: '任务状态', exact: true }).getByRole('menuitemradio', { name: status, exact: true }).click()
 }
 
 export async function artifact(info: TestInfo,

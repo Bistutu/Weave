@@ -15,22 +15,21 @@ test('Local-First Sync settings supports LocalDir AES-256-GCM E2EE sync round-tr
     await settings.getByRole('tab', { name: '同步' }).click()
     const pane = settings.getByRole('tabpanel', { name: '同步' })
 
-    // Verify 0600 credential safety note and no-live-db sync messaging
-    await expect(pane).toContainText('0600')
-    await expect(pane).toContainText('workspace.db')
-    await expect(pane).toContainText('.parallel')
+    // Verify private local credential safety note
+    await expect(pane).toContainText('私密配置')
+    await expect(pane).toContainText('绝不写入工作区数据或备份文件')
 
     // Verify all 3 providers exist in selector
     const providerSelect = pane.getByLabel('同步方式')
     await expect(providerSelect.locator('option')).toHaveCount(3)
 
-    // Configure Local Folder + AES-256-GCM E2EE
+    // Configure Local Folder + E2E encryption
     await providerSelect.selectOption('local')
     await pane.getByLabel('本地同步目录').fill(syncDir)
-    await pane.getByRole('switch', { name: 'AES-256-GCM 端到端加密' }).check()
+    await pane.getByRole('switch', { name: '端到端加密' }).check()
     await pane.getByLabel('加密口令').fill('weave-e2ee-test-passphrase-2026')
     await pane.getByRole('button', { name: '保存同步配置' }).click()
-    await expect(pane).toContainText('0600 凭证文件')
+    await expect(pane).toContainText('同步配置已安全保存到本机')
 
     // Passphrase input is cleared after save and shows saved placeholder
     await expect(pane.getByLabel('加密口令')).toHaveValue('')
@@ -50,8 +49,9 @@ test('Local-First Sync settings supports LocalDir AES-256-GCM E2EE sync round-tr
     const opsFiles = readdirSync(join(syncDir, 'ops'))
     expect(opsFiles.length).toBeGreaterThan(0)
 
-    // Git-Friendly JSONL export to directory & re-import round-trip
+    // Git-Friendly JSONL export to directory & re-import round-trip (inside collapsible disclosure)
     const jsonlSection = pane.getByTestId('sync-jsonl-section')
+    await jsonlSection.locator('summary').click()
     await jsonlSection.getByLabel('JSONL 目录路径（可选）').fill(jsonlDir)
     await jsonlSection.getByRole('button', { name: '导出 JSONL' }).click()
     await expect(jsonlSection).toContainText('已导出 JSONL 到目录')
@@ -82,7 +82,7 @@ test('Async multi-layout modes switch cleanly between right, two-sided, and org-
   const settings = page.getByRole('dialog', { name: '设置' })
   await settings.getByRole('tab', { name: '画布' }).click()
   await settings.getByLabel('导图结构').selectOption('two-sided')
-  await settings.getByRole('button', { name: '完成', exact: true }).click()
+  await settings.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(scroll).toHaveAttribute('data-mind-layout', 'two-sided')
 
   // Verify cards appear on both left and right sides
@@ -201,7 +201,7 @@ test('Quick Capture dialog, weave:// deep link bridge, startup deep link params,
 
   // TopicMenu Copy weave:// Link
   await page.locator('[data-task="2"]').click({ button: 'right' })
-  await page.getByRole('button', { name: '复制 weave:// 链接' }).click()
+  await page.getByRole('menuitem', { name: '复制 weave:// 链接' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied.length)).toBe(2)
 
   // 3. Test live weave:deeplink CustomEvent for project, task (switching project), and capture
@@ -254,7 +254,7 @@ test('P3 Sync settings and Quick Capture render cleanly in English with zero unt
   await expect(pane.getByRole('button', { name: 'Save sync config' })).toBeVisible()
   const syncCjk = await pane.evaluate(el => (el.textContent ?? '').match(/[\u4e00-\u9fff]/g) ?? [])
   expect(syncCjk).toEqual([])
-  await enSettings.getByRole('button', { name: 'Done' }).click()
+  await enSettings.getByRole('button', { name: 'Close' }).click()
 
   await page.keyboard.press(`${mod}+Shift+N`)
   const dialog = page.getByTestId('quick-capture-dialog')

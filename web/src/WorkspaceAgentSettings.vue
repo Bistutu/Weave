@@ -1,18 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue'
-import Icon from './Icon.vue'
-import { agentClientTabs, formatAgentConfig, formatAgentPrompt, formatMcpInstallCommand, selectedAgentProjects } from './agentConnection'
-import type { AgentAccess, AgentClientConfigResponse, AgentClientName, AgentConfigFormat, AgentSetup } from './agentConnection'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { agentClientTabs, formatAgentConfig, formatAgentPrompt, formatMcpInstallCommand } from './agentConnection'
+import type { AgentAccess, AgentClientConfigResponse, AgentClientName, AgentSetup } from './agentConnection'
 import { message, send } from './api'
-import { shortcutLabel } from './shortcuts'
 
 const props = defineProps<{ t: (text: string, vars?: Record<string, string | number>) => string }>()
-type CopyKind = 'prompt' | 'config' | 'client' | 'cli'
+type CopyKind = 'prompt' | 'client' | 'cli'
+type ActiveTab = AgentClientName | 'json'
 
 const connection = shallowRef<AgentSetup>()
-const format = ref<AgentConfigFormat>('codex')
-const projectId = ref<number | ''>('')
-const extraProjectIds = ref<number[]>([])
+const selectedProjectIds = ref<number[]>([])
 const allowWrite = ref(false)
 const allowImages = ref(false)
 const remember = ref(false)
@@ -22,47 +19,31 @@ const saving = ref(false)
 const accessError = ref('')
 const notice = ref('')
 const copying = ref(false)
-const detail = ref<'prompt' | 'config'>()
-const detailId = useId()
-const detailToggle = ref<HTMLButtonElement>()
-const detailField = ref<HTMLTextAreaElement>()
-const activeClient = ref<AgentClientName>('claude')
+const activeTab = ref<ActiveTab>('claude')
 const clientConfig = shallowRef<AgentClientConfigResponse>()
 const clientLoading = ref(false)
 const clientError = ref('')
 const clientNotice = ref('')
-const config = computed(() => connection.value ? formatAgentConfig(connection.value, format.value) : '')
-const prompt = computed(() => connection.value ? formatAgentPrompt(connection.value, props.t) : '')
-const cliCommand = computed(() => formatMcpInstallCommand(activeClient.value, {
-  projectId: authorizedProjectIds.value[0],
-  allowWrite: allowWrite.value,
-  allowImages: allowImages.value,
-}))
 
 const validProjectIds = computed(() => new Set((connection.value?.projects ?? []).map(p => p.id)))
-const authorizedProjectIds = computed(() => selectedAgentProjects(projectId.value, extraProjectIds.value, validProjectIds.value))
-const authorizedProjectNames = computed(() => {
-  const byId = new Map((connection.value?.projects ?? []).map(p => [p.id, p.name]))
-  return authorizedProjectIds.value.map(id => byId.get(id)).filter((name): name is string => Boolean(name))
-})
+const authorizedProjectIds = computed(() => selectedProjectIds.value.filter(id => validProjectIds.value.has(id)))
+const jsonSnippet = computed(() => connection.value ? formatAgentConfig(connection.value, 'json') : '')
+const prompt = computed(() => connection.value ? formatAgentPrompt(connection.value, props.t) : '')
+const cliCommand = computed(() => activeTab.value === 'json'
+  ? ''
+  : formatMcpInstallCommand(activeTab.value, {
+      projectId: authorizedProjectIds.value[0],
+      allowWrite: allowWrite.value,
+      allowImages: allowImages.value,
+    }))
+const activeSnippet = computed(() => activeTab.value === 'json' ? jsonSnippet.value : (clientConfig.value?.snippet ?? ''))
+const activeFilename = computed(() => activeTab.value === 'json' ? 'mcp.json' : (clientConfig.value?.filename ?? ''))
 
-function selectProject(event: Event) {
-  const id = Number((event.target as HTMLSelectElement).value)
-  projectId.value = connection.value?.projects.find(project => project.id === id)?.id ?? ''
-  if (typeof projectId.value === 'number') {
-    extraProjectIds.value = extraProjectIds.value.filter(pid => pid !== projectId.value)
-  }
-}
-
-function toggleExtraProject(id: number, checked: boolean) {
+function toggleProject(id: number, checked: boolean) {
   if (checked) {
-    if (projectId.value === '') {
-      projectId.value = id
-      return
-    }
-    if (!extraProjectIds.value.includes(id)) extraProjectIds.value = [...extraProjectIds.value, id]
+    if (!selectedProjectIds.value.includes(id)) selectedProjectIds.value = [...selectedProjectIds.value, id]
   } else {
-    extraProjectIds.value = extraProjectIds.value.filter(pid => pid !== id)
+    selectedProjectIds.value = selectedProjectIds.value.filter(pid => pid !== id)
   }
 }
 
@@ -79,8 +60,7 @@ function applyAccessState(prev: AgentSetup, access: AgentAccess) {
   }
   if (access.enabled) {
     const ids = access.projectIds?.length ? access.projectIds : (access.projectId ? [access.projectId] : [])
-    projectId.value = ids[0] ?? ''
-    extraProjectIds.value = ids.slice(1)
+    selectedProjectIds.value = ids
     allowWrite.value = Boolean(access.allowWrite)
     allowImages.value = Boolean(access.allowImages)
     remember.value = Boolean(access.remember)
@@ -107,14 +87,12 @@ watch(retry, async (_, __, onCleanup) => {
     connection.value = data
     if (data.enabled) {
       const ids = data.projectIds?.length ? data.projectIds : (data.projectId ? [data.projectId] : [])
-      projectId.value = ids[0] ?? ''
-      extraProjectIds.value = ids.slice(1)
+      selectedProjectIds.value = ids
       allowWrite.value = Boolean(data.allowWrite)
       allowImages.value = Boolean(data.allowImages)
       remember.value = Boolean(data.remember)
-    } else if (!data.projects.some(project => project.id === projectId.value)) {
-      projectId.value = ''
-      extraProjectIds.value = []
+    } else {
+      selectedProjectIds.value = selectedProjectIds.value.filter(id => data.projects.some(p => p.id === id))
     }
   } catch (error) {
     if (active) failure.value = message(error)
@@ -123,16 +101,11 @@ watch(retry, async (_, __, onCleanup) => {
   }
 }, { immediate: true })
 
-watch([config, () => connection.value?.enabled], ([, enabled]) => {
-  notice.value = ''
-  if (!enabled || detail.value === 'prompt') detail.value = undefined
-})
-
-watch([() => connection.value?.enabled, () => connection.value?.token, activeClient], async ([enabled, , client], _, onCleanup) => {
+watch([() => connection.value?.enabled, () => connection.value?.token, activeTab], async ([enabled, , tab], _, onCleanup) => {
   clientNotice.value = ''
   clientError.value = ''
-  if (!enabled) {
-    clientConfig.value = undefined
+  if (!enabled || tab === 'json') {
+    if (!enabled) clientConfig.value = undefined
     return
   }
   let active = true
@@ -140,7 +113,7 @@ watch([() => connection.value?.enabled, () => connection.value?.token, activeCli
   onCleanup(() => { active = false; controller.abort() })
   clientLoading.value = true
   try {
-    const data = await send<AgentClientConfigResponse>(`agent/v1/client-config?client=${client}`, 'GET', undefined, controller.signal)
+    const data = await send<AgentClientConfigResponse>(`agent/v1/client-config?client=${tab}`, 'GET', undefined, controller.signal)
     if (active) clientConfig.value = data
   } catch (error) {
     if (active) clientError.value = message(error)
@@ -157,6 +130,7 @@ async function setAccess(event: Event) {
   toggle.checked = previous.enabled
   saving.value = true
   accessError.value = ''
+  notice.value = ''
   try {
     const ids = authorizedProjectIds.value
     const input = enabled
@@ -213,49 +187,23 @@ async function revokeAccess() {
   }
 }
 
-function closeDetails() {
-  if (copying.value) return
-  detail.value = undefined
-  notice.value = ''
-  detailToggle.value?.focus({ preventScroll: true })
-}
-
-function toggleDetails() {
-  if (copying.value) return
-  if (detail.value) closeDetails()
-  else detail.value = 'config'
-}
-
 async function copy(kind: CopyKind) {
   const source = connection.value
   if ((!source?.enabled && kind !== 'cli') || saving.value || copying.value) return
   copying.value = true
   if (kind === 'client' || kind === 'cli') clientNotice.value = ''
   else notice.value = ''
-  const label = props.t(kind === 'prompt' ? '接入提示词' : kind === 'client' ? '客户端配置' : kind === 'cli' ? 'CLI 命令' : '配置')
-  const text = kind === 'prompt' ? prompt.value : kind === 'client' ? (clientConfig.value?.snippet ?? '') : kind === 'cli' ? cliCommand.value : config.value
+  const label = props.t(kind === 'prompt' ? '接入提示词' : kind === 'client' ? '客户端配置' : 'CLI 命令')
+  const text = kind === 'prompt' ? prompt.value : kind === 'client' ? activeSnippet.value : cliCommand.value
   try {
     await navigator.clipboard.writeText(text)
     if (connection.value !== source) return
-    if (kind === 'client' || kind === 'cli') {
-      clientNotice.value = props.t('已复制{label}', { label })
-    } else {
-      if (detail.value === 'prompt') detail.value = undefined
-      notice.value = props.t('已复制{label}', { label })
-    }
+    if (kind === 'client' || kind === 'cli') clientNotice.value = props.t('已复制{label}', { label })
+    else notice.value = props.t('已复制{label}', { label })
   } catch {
     if (connection.value !== source) return
-    if (kind === 'client' || kind === 'cli') {
-      clientNotice.value = props.t('请手动选中下方配置并复制')
-    } else {
-      detail.value = kind
-      await nextTick()
-      const field = detailField.value
-      if (connection.value !== source || !field) return
-      field.focus()
-      field.select()
-      notice.value = props.t('已选中{label}，按 {shortcut} 复制', { label, shortcut: shortcutLabel('CmdOrCtrl', 'C') })
-    }
+    if (kind === 'client' || kind === 'cli') clientNotice.value = props.t('请手动选中下方配置并复制')
+    else notice.value = props.t('请手动选中下方配置并复制')
   } finally {
     copying.value = false
   }
@@ -263,193 +211,205 @@ async function copy(kind: CopyKind) {
 </script>
 
 <template>
-  <p class="agent-intro">{{ t('只向 Agent 开放你选中的项目。默认只读。') }}</p>
+  <p class="settings-intro">{{ t('允许 Claude Code、Cursor 等本地 AI 助手读取或协作你授权的项目，默认只读。') }}</p>
+
   <template v-if="connection">
-    <label class="settings-field">
-      <span>{{ t('授权项目') }}</span>
-      <select :value="projectId" :disabled="connection.enabled || saving" @change="selectProject">
-        <option value="" disabled>{{ t('选择项目') }}</option>
-        <option v-for="project in connection.projects" :key="project.id" :value="project.id">{{ project.name }}</option>
-      </select>
-    </label>
-    <div v-if="connection.projects.length > 1 && !connection.enabled" class="agent-allowlist" role="group" :aria-label="t('多项目白名单')">
-      <span class="agent-allowlist-label">{{ t('附加授权项目') }}</span>
-      <div class="agent-allowlist-chips">
-        <label v-for="project in connection.projects" :key="project.id" class="agent-project-check"
-          :class="{ checked: authorizedProjectIds.includes(project.id), disabled: connection.enabled || saving || project.id === projectId }">
-          <input type="checkbox" :checked="authorizedProjectIds.includes(project.id)"
-            :disabled="connection.enabled || saving || project.id === projectId"
-            @change="toggleExtraProject(project.id, ($event.target as HTMLInputElement).checked)">
-          <span>{{ project.name }}</span>
+    <div class="settings-section-group">
+      <div class="agent-group-head">
+        <h3 class="settings-group-title">{{ t('本地 MCP 服务') }}</h3>
+        <span class="settings-pill" :data-tone="connection.enabled ? 'active' : 'muted'">
+          {{ t(connection.enabled ? '运行中' : '已停用') }}
+        </span>
+      </div>
+
+      <div class="settings-card">
+        <label class="settings-field settings-row">
+          <span class="settings-row-copy">
+            <span class="settings-row-title">{{ t('启用 MCP') }}</span>
+            <span class="settings-row-desc">
+              {{ t(connection.enabled ? '停用 MCP 后可修改授权项目与权限。' : '先选择至少一个授权项目，再开启本地接入。') }}
+            </span>
+          </span>
+          <input type="checkbox" role="switch" :checked="connection.enabled"
+            :disabled="saving || (!connection.enabled && authorizedProjectIds.length === 0)" @change="setAccess">
         </label>
+
+        <div class="agent-projects-block" role="group" :aria-label="t('授权项目')">
+          <div class="agent-projects-head">
+            <span class="settings-row-title">{{ t('授权项目') }}</span>
+            <span class="agent-projects-count">
+              {{ authorizedProjectIds.length
+                ? t('已选 {count} 个项目', { count: authorizedProjectIds.length })
+                : t('请选择要开放的项目') }}
+            </span>
+          </div>
+          <div v-if="connection.projects.length" class="agent-allowlist-chips">
+            <label v-for="project in connection.projects" :key="project.id" class="agent-project-check"
+              :class="{ checked: authorizedProjectIds.includes(project.id), disabled: connection.enabled || saving }">
+              <input type="checkbox" :checked="authorizedProjectIds.includes(project.id)"
+                :disabled="connection.enabled || saving"
+                @change="toggleProject(project.id, ($event.target as HTMLInputElement).checked)">
+              <span>{{ project.name }}</span>
+            </label>
+          </div>
+          <p v-else class="agent-empty-projects">{{ t('先在工作区创建一个项目。') }}</p>
+        </div>
+
+        <label class="settings-field settings-row">
+          <span class="settings-row-copy">
+            <span class="settings-row-title">{{ t('允许创建和修改') }}</span>
+            <span class="settings-row-desc">{{ t('关闭时 Agent 仅能查询任务，无法写入变更。') }}</span>
+          </span>
+          <input :checked="allowWrite" type="checkbox" role="switch"
+            :disabled="connection.enabled || saving || authorizedProjectIds.length === 0"
+            @change="allowWrite = ($event.target as HTMLInputElement).checked">
+        </label>
+
+        <label class="settings-field settings-row">
+          <span class="settings-row-copy">
+            <span class="settings-row-title">{{ t('允许读取与附加图片') }}</span>
+            <span class="settings-row-desc">{{ t('允许 Agent 查看任务图片或上传结果截图。') }}</span>
+          </span>
+          <input :checked="allowImages" type="checkbox" role="switch"
+            :disabled="connection.enabled || saving || authorizedProjectIds.length === 0"
+            @change="allowImages = ($event.target as HTMLInputElement).checked">
+        </label>
+
+        <label class="settings-field settings-row">
+          <span class="settings-row-copy">
+            <span class="settings-row-title">{{ t('记住本机 MCP 授权') }}</span>
+            <span class="settings-row-desc">{{ t('重启 Weave 后保留授权；停用或撤销时立即清除。') }}</span>
+          </span>
+          <input :checked="remember" type="checkbox" role="switch"
+            :disabled="connection.enabled || saving || authorizedProjectIds.length === 0"
+            @change="remember = ($event.target as HTMLInputElement).checked">
+        </label>
+
+        <div class="agent-security-footer">
+          <p>{{ t('访问令牌仅保存在本机私密凭证中，绝不写入工作区数据或备份文件。') }}</p>
+        </div>
+      </div>
+
+      <p v-if="accessError" class="settings-note settings-data-error" role="alert">{{ accessError }}</p>
+    </div>
+
+    <div v-if="connection.enabled && !saving" class="settings-section-group">
+      <h3 class="settings-group-title">{{ t('客户端接入') }}</h3>
+      <div class="settings-card agent-client-box" data-testid="agent-client-configs">
+        <div class="agent-client-header">
+          <div class="agent-client-tabs" role="tablist" :aria-label="t('客户端配置')">
+            <button v-for="tab in agentClientTabs" :key="tab.id" type="button" role="tab"
+              :aria-selected="activeTab === tab.id" @click="activeTab = tab.id">{{ tab.label }}</button>
+            <button type="button" role="tab" :aria-selected="activeTab === 'json'" @click="activeTab = 'json'">
+              {{ t('通用 JSON') }}
+            </button>
+          </div>
+          <button type="button" class="button quiet settings-btn"
+            :disabled="(activeTab !== 'json' && clientLoading) || !activeSnippet || copying"
+            @click="copy('client')">{{ t('复制客户端配置') }}</button>
+        </div>
+
+        <div v-if="activeTab !== 'json'" class="agent-cli-box" data-testid="agent-cli-install">
+          <div class="agent-client-meta">
+            <span>{{ t('一行命令自动安装 MCP') }}</span>
+            <button type="button" class="button quiet settings-btn-xs" :disabled="copying" @click="copy('cli')">
+              {{ t('复制命令') }}
+            </button>
+          </div>
+          <pre class="agent-client-snippet"><code>{{ cliCommand }}</code></pre>
+        </div>
+
+        <div class="agent-snippet-block">
+          <div v-if="activeFilename" class="agent-client-meta">
+            <code>{{ activeFilename }}</code>
+            <span v-if="clientNotice" class="agent-config-status" role="status">{{ clientNotice }}</span>
+          </div>
+          <pre v-if="activeSnippet" class="agent-client-snippet" data-testid="agent-client-snippet"><code>{{ activeSnippet }}</code></pre>
+          <p v-else-if="clientLoading" class="settings-note">{{ t('正在生成客户端配置…') }}</p>
+          <p v-else-if="clientError" class="settings-data-error" role="alert">{{ clientError }}</p>
+        </div>
+
+        <div class="agent-card-actions">
+          <button type="button" class="button primary settings-btn" :disabled="copying" @click="copy('prompt')">
+            {{ t('复制接入提示词') }}
+          </button>
+          <button type="button" class="button quiet settings-btn" :disabled="saving" @click="rotateToken">
+            {{ t('轮换令牌') }}
+          </button>
+          <button type="button" class="button ghost danger-text settings-btn agent-revoke-btn" :disabled="saving" @click="revokeAccess">
+            {{ t('撤销授权') }}
+          </button>
+          <span v-if="notice" class="agent-config-status" role="status">{{ notice }}</span>
+        </div>
       </div>
     </div>
-    <label class="settings-field">
-      <span>{{ t('允许创建和修改') }}</span>
-      <input :checked="allowWrite" type="checkbox" role="switch"
-        :disabled="connection.enabled || saving || authorizedProjectIds.length === 0"
-        @change="allowWrite = ($event.target as HTMLInputElement).checked">
-    </label>
-    <template v-if="!connection.enabled">
-      <label class="settings-field">
-        <span>{{ t('允许读取与附加图片') }}</span>
-        <input :checked="allowImages" type="checkbox" role="switch"
-          :disabled="saving || authorizedProjectIds.length === 0"
-          @change="allowImages = ($event.target as HTMLInputElement).checked">
-      </label>
-      <label class="settings-field">
-        <span>{{ t('记住本机 MCP 授权') }}</span>
-        <input :checked="remember" type="checkbox" role="switch"
-          :disabled="saving || authorizedProjectIds.length === 0"
-          @change="remember = ($event.target as HTMLInputElement).checked">
-      </label>
-    </template>
-    <label class="settings-field">
-      <span>{{ t('启用 MCP') }}</span>
-      <input type="checkbox" role="switch" :checked="connection.enabled"
-        :disabled="saving || (!connection.enabled && authorizedProjectIds.length === 0)" @change="setAccess">
-    </label>
-    <p v-if="!connection.enabled" class="settings-note agent-security-note">{{ t('令牌仅保存在本机 0600 独立凭证文件中，绝不写入 workspace.db 或备份文件。') }}</p>
-    <p v-if="!connection.projects.length" class="settings-note">{{ t('先在工作区创建一个项目。') }}</p>
-    <p v-if="accessError" class="settings-data-error" role="alert">{{ accessError }}</p>
   </template>
-  <template v-if="connection?.enabled && !saving">
-    <label class="settings-field">
-      <span>{{ t('配置格式') }}</span>
-      <select :value="format" :disabled="copying" @change="format = ($event.target as HTMLSelectElement).value as AgentConfigFormat">
-        <option value="codex">Codex · TOML</option>
-        <option value="json">MCP · JSON</option>
-      </select>
-    </label>
-    <div class="agent-config-actions">
-      <button type="button" class="button primary" :aria-disabled="copying || undefined"
-        @click="copy('prompt')">{{ t('复制接入提示词') }}</button>
-      <button ref="detailToggle" type="button" class="button ghost" :aria-controls="detailId"
-        :aria-expanded="Boolean(detail)" :aria-disabled="copying || undefined" @click="toggleDetails">
-        {{ t(detail === 'prompt' ? '收起提示词' : detail ? '收起配置' : '查看配置') }}
-        <Icon name="down" :size="13" class="agent-chevron" />
-      </button>
-      <span class="agent-config-status" role="status">{{ notice }}</span>
-    </div>
-    <Transition name="agent-details" @before-leave="el => el.setAttribute('inert', '')">
-      <div v-if="detail" :id="detailId" class="agent-details" @keydown.esc.prevent.stop="closeDetails">
-        <div v-if="detail === 'config'" class="agent-config-toolbar">
-          <p class="settings-note agent-config-help">
-            {{ t(format === 'codex' ? '仅添加到本机 Codex 的 config.toml。' : '仅添加到本机客户端的 MCP 配置。') }}
-          </p>
-          <button type="button" class="settings-data-button" :aria-disabled="copying || undefined"
-            @click="copy('config')">{{ t('复制配置') }}</button>
-        </div>
-        <textarea ref="detailField" class="agent-config" :aria-label="t(detail === 'prompt' ? '接入提示词' : 'MCP 配置')"
-          :rows="detail === 'config' && format === 'codex' ? 7 : 9"
-          :value="detail === 'prompt' ? prompt : config" readonly spellcheck="false"></textarea>
-      </div>
-    </Transition>
-    <div v-if="authorizedProjectNames.length > 1" class="agent-active-scope">
-      <span>{{ t('当前已授权 {count} 个项目：', { count: authorizedProjectNames.length }) }}{{ authorizedProjectNames.join(' · ') }}</span>
-    </div>
-    <p class="settings-note agent-security-note">
-      {{ t(connection.remember ? '关闭 MCP 或点击撤销后将立即删除本机持久化凭证。' : '关闭 MCP 后可修改项目与权限，退出后凭证将失效。') }}
-      {{ t('令牌仅保存在本机 0600 独立凭证文件中，绝不写入 workspace.db 或备份文件。') }}
-    </p>
-    <div class="agent-token-controls">
-      <button type="button" class="settings-data-button" :disabled="saving" @click="rotateToken">{{ t('轮换令牌') }}</button>
-      <button type="button" class="settings-data-button agent-revoke-btn" :disabled="saving" @click="revokeAccess">{{ t('撤销授权') }}</button>
-    </div>
-    <div class="agent-client-box" data-testid="agent-client-configs">
-      <div class="agent-client-header">
-        <div class="agent-client-tabs" role="tablist" :aria-label="t('客户端配置')">
-          <button v-for="tab in agentClientTabs" :key="tab.id" type="button" role="tab"
-            :aria-selected="activeClient === tab.id" @click="activeClient = tab.id">{{ tab.label }}</button>
-        </div>
-        <button type="button" class="settings-data-button" :disabled="clientLoading || !clientConfig?.snippet || copying"
-          @click="copy('client')">{{ t('复制客户端配置') }}</button>
-      </div>
-      <div class="agent-cli-box" data-testid="agent-cli-install">
-        <div class="agent-client-meta">
-          <span>{{ t('一行命令自动安装 MCP') }}</span>
-          <button type="button" class="settings-data-button" :disabled="copying" @click="copy('cli')">{{ t('复制命令') }}</button>
-        </div>
-        <pre class="agent-client-snippet"><code>{{ cliCommand }}</code></pre>
-      </div>
-      <div v-if="clientConfig" class="agent-client-meta">
-        <code>{{ clientConfig.filename }}</code>
-        <span v-if="clientNotice" class="agent-config-status" role="status">{{ clientNotice }}</span>
-      </div>
-      <pre v-if="clientConfig?.snippet" class="agent-client-snippet" data-testid="agent-client-snippet"><code>{{ clientConfig.snippet }}</code></pre>
-      <p v-else-if="clientLoading" class="settings-note">{{ t('正在生成客户端配置…') }}</p>
-      <p v-else-if="clientError" class="settings-data-error" role="alert">{{ clientError }}</p>
-    </div>
-  </template>
+
   <div v-else-if="failure" class="settings-note">
     <p class="settings-data-error" role="alert">{{ failure }}</p>
-    <button type="button" class="settings-data-button agent-retry" @click="retry++">{{ t('重试') }}</button>
+    <button type="button" class="button quiet settings-btn agent-retry" @click="retry++">{{ t('重试') }}</button>
   </div>
-  <p v-else-if="!connection" class="settings-note" role="status">{{ t('正在读取连接信息…') }}</p>
+  <p v-else class="settings-note" role="status">{{ t('正在读取连接信息…') }}</p>
 </template>
 
 <style scoped>
-.agent-intro { margin: 0 0 12px; font-size: 13px; line-height: 1.6; color: var(--ui-muted); }
-.agent-allowlist { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
-.agent-allowlist-label { font-size: 12px; color: var(--ui-muted); }
+.agent-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.agent-group-head .settings-group-title { margin: 0; }
+.agent-projects-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px;
+  border-top: 1px solid var(--ui-line-subtle);
+}
+.agent-projects-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.agent-projects-count { font-size: 11.5px; color: var(--ui-muted); }
 .agent-allowlist-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .agent-project-check {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
+  gap: 6px;
+  padding: 5px 10px;
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-subtle);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-paper);
   color: var(--ui-ink-secondary);
   font-size: 12px;
   cursor: pointer;
+  transition: border-color .14s ease, background-color .14s ease, color .14s ease;
 }
-.agent-project-check.checked { border-color: var(--ui-brand); background: var(--ui-brand-wash); color: var(--ui-brand); }
-.agent-project-check.disabled { opacity: .65; cursor: default; }
+.agent-project-check:hover:not(.disabled) { border-color: var(--ui-focus); }
+.agent-project-check.checked {
+  border-color: var(--ui-brand);
+  background: var(--ui-brand-wash);
+  color: var(--ui-brand);
+  font-weight: 560;
+}
+.agent-project-check.disabled { opacity: .58; cursor: not-allowed; }
 .agent-project-check input { margin: 0; accent-color: var(--ui-brand); }
-.agent-security-note { margin: 2px 0 8px; font-size: 11.5px; }
-.agent-active-scope { margin: 8px 0 6px; font-size: 12px; color: var(--ui-muted); }
-.agent-token-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
-.agent-revoke-btn { color: var(--ui-danger); }
-.agent-config-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-block-end: 8px; }
-.agent-config-help { margin: 0; }
-.agent-config {
-  display: block;
-  inline-size: 100%;
-  padding: 9px 10px;
-  border: 0;
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-control);
-  color: var(--ui-ink);
-  font: 11px/1.5 ui-monospace, monospace;
-  overflow-wrap: anywhere;
-  resize: none;
-}
-.agent-config-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 8px;
-  margin-block-start: 12px;
-}
-.agent-chevron { transition: transform var(--status-time) var(--motion-ease); }
-[aria-expanded="true"] > .agent-chevron { transform: rotate(180deg); }
-.agent-config-status { color: var(--ui-muted); font-size: 12px; }
-.agent-config-status:empty { position: absolute; }
-.agent-details { margin-block-start: 10px; }
-.agent-details-enter-active { transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease); }
-.agent-details-leave-active { transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease; }
-.agent-details-enter-from, .agent-details-leave-to { opacity: 0; transform: translateY(5px); }
-.agent-config-actions button[aria-disabled="true"], .agent-details button[aria-disabled="true"] { opacity: .55; cursor: default; }
-.agent-retry { margin-block-start: 10px; }
-.agent-client-box {
-  margin-top: 14px;
-  padding-top: 12px;
+.agent-empty-projects { margin: 0; font-size: 12px; color: var(--ui-muted); }
+.agent-security-footer {
+  padding: 9px 14px;
   border-top: 1px solid var(--ui-line-subtle);
+  background: color-mix(in srgb, var(--ui-control) 42%, var(--ui-surface-subtle));
+}
+.agent-security-footer p { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--ui-muted); }
+.agent-client-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+  padding: 12px 14px;
 }
 .agent-client-header {
   display: flex;
@@ -460,29 +420,32 @@ async function copy(kind: CopyKind) {
 }
 .agent-client-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   padding: 2px;
   border-radius: var(--ui-radius-control);
   background: var(--ui-control);
   gap: 2px;
 }
 .agent-client-tabs button {
-  padding: 4px 10px;
+  padding: 5px 10px;
   border: 0;
   border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-muted);
   font-size: 12px;
   cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
 }
 .agent-client-tabs button[aria-selected="true"] {
   background: var(--ui-paper);
   color: var(--ui-ink);
   font-weight: 600;
 }
-.agent-cli-box {
+.agent-cli-box,
+.agent-snippet-block {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 .agent-client-meta {
   display: flex;
@@ -494,13 +457,28 @@ async function copy(kind: CopyKind) {
 }
 .agent-client-snippet {
   margin: 0;
-  padding: 9px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
   background: var(--ui-control);
   color: var(--ui-ink);
-  font: 11px/1.5 ui-monospace, monospace;
+  font: 11.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.agent-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-line-subtle);
+}
+.agent-revoke-btn { margin-inline-start: auto; }
+.agent-config-status { color: var(--ui-done); font-size: 12px; font-weight: 550; }
+.agent-retry { margin-top: 10px; }
+@media (max-width: 540px) {
+  .agent-revoke-btn { margin-inline-start: 0; }
 }
 </style>

@@ -1,7 +1,7 @@
 import { isComposing, isMac } from './shortcuts.ts'
 
 export const workspaceCommands = {
-  settings: ',', newTask: 'n', quickCapture: 'N', search: 'f', palette: 'k', fit: '0', zoomActual: '1', zoomIn: '+', zoomOut: '-', undo: 'z', redo: 'y',
+  settings: ',', newTask: 'n', quickCapture: 'N', search: 'f', palette: 'k', toggleSidebar: '\\', fit: '0', zoomActual: '1', zoomIn: '+', zoomOut: '-', undo: 'z', redo: 'y',
 } as const
 
 export type WorkspaceCommand = keyof typeof workspaceCommands

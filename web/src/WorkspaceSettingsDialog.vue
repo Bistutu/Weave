@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import EditorDialog from './EditorDialog.vue'
+import { onMounted, ref } from 'vue'
 import WorkspaceSettings from './WorkspaceSettings.vue'
 import { t } from './locale'
 import type { MotionStyle, Preferences } from './preferences'
@@ -7,10 +7,28 @@ import './settings.css'
 
 defineProps<{ preferences: Preferences; motion: MotionStyle; systemReduced: boolean }>()
 const emit = defineEmits<{ close: []; change: [patch: Partial<Preferences>] }>()
+const dialog = ref<HTMLDialogElement>()
+const settings = ref<InstanceType<typeof WorkspaceSettings>>()
+
+onMounted(() => dialog.value?.showModal())
+
+function cancel(event: Event) {
+  event.preventDefault()
+  if (settings.value?.cancelReset()) return
+  emit('close')
+}
+
+function onBackdropPointerDown(event: PointerEvent) {
+  if (event.target === dialog.value) emit('close')
+}
 </script>
 
 <template>
-  <EditorDialog :title="t('设置')" class="workspace-settings" :busy="false" close-only :cancel-label="t('完成')" @close="emit('close')">
-    <WorkspaceSettings :preferences :motion :system-reduced="systemReduced" @change="emit('change', $event)" />
-  </EditorDialog>
+  <dialog ref="dialog" class="settings-dialog" :aria-label="t('设置')" :data-motion="motion"
+    @cancel="cancel" @pointerdown="onBackdropPointerDown">
+    <div class="settings-dialog-frame">
+      <WorkspaceSettings ref="settings" :preferences :motion :system-reduced="systemReduced" closable
+        @change="emit('change', $event)" @close="emit('close')" />
+    </div>
+  </dialog>
 </template>

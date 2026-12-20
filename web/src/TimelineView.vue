@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import { api, message } from './api'
-import { buildRescheduleDetails, projectTimelineTasks, shiftIsoDate, toIsoDate } from './timelineLayout'
+import { buildRescheduleDetails, localTodayIso, projectTimelineTasks, shiftIsoDate } from './timelineLayout'
 import type { TimelineSpan } from './timelineLayout'
 import { toDateInputValue } from './dailyViews'
 import type { Project, Task, TaskIndex } from './model'
@@ -24,7 +24,7 @@ const emit = defineEmits<{
 }>()
 
 const weekdayLabels = ['日', '一', '二', '三', '四', '五', '六'] as const
-const todayIso = toIsoDate(new Date())
+const todayIso = localTodayIso()
 const span = ref<TimelineSpan>(14)
 const anchorDate = ref(shiftIsoDate(todayIso, -2))
 const savingId = ref<number | null>(null)
@@ -36,8 +36,15 @@ const projection = computed(() =>
 const rangeLabel = computed(() => {
   const first = projection.value.days[0]
   const last = projection.value.days[projection.value.days.length - 1]
-  return first && last ? `${first.date} – ${last.date}` : ''
+  if (!first || !last) return ''
+  const start = first.date.replace(/-/g, '/')
+  const end = first.date.slice(0, 4) === last.date.slice(0, 4)
+    ? last.date.slice(5).replace('-', '/')
+    : last.date.replace(/-/g, '/')
+  return `${start} – ${end}`
 })
+
+const atToday = computed(() => anchorDate.value === shiftIsoDate(todayIso, -2))
 
 function moveWindow(deltaDays: number) {
   anchorDate.value = shiftIsoDate(anchorDate.value, deltaDays)
@@ -96,7 +103,7 @@ function pickDate(task: Task, nextDate: string) {
           <button type="button" class="button quiet" :aria-label="t('上一周期')" @click="moveWindow(-Math.floor(span / 2))">
             <Icon name="back" :size="13" />
           </button>
-          <button type="button" class="button quiet" @click="jumpToday">{{ t('今天') }}</button>
+          <button type="button" class="button quiet" :class="{ 'is-active': atToday }" @click="jumpToday">{{ t('今天') }}</button>
           <button type="button" class="button quiet" :aria-label="t('下一周期')" @click="moveWindow(Math.floor(span / 2))">
             <Icon name="chevron" :size="13" />
           </button>
@@ -110,6 +117,7 @@ function pickDate(task: Task, nextDate: string) {
 
     <div v-if="error" class="workspace-error" role="alert">
       <Icon name="blocked" :size="15" /><span>{{ error }}</span>
+      <button type="button" class="icon-button" :aria-label="t('关闭提示')" @click="error = ''"><Icon name="close" :size="14" /></button>
     </div>
 
     <section v-if="projection.overdue.length" class="timeline-overdue" data-testid="timeline-overdue" :aria-label="t('已逾期')">
@@ -120,8 +128,8 @@ function pickDate(task: Task, nextDate: string) {
         <div v-for="item in projection.overdue" :key="item.task.id" class="timeline-overdue-chip"
           :class="{ selected: selected === item.task.id }" :data-task="item.task.id" @click="emit('select', item.task.id)">
           <Icon :name="item.state" :size="14" />
-          <span class="timeline-overdue-title">{{ item.task.title }}</span>
-          <small class="timeline-overdue-date">{{ item.dueDate.slice(5) }}</small>
+          <span class="timeline-overdue-title" :title="item.task.title">{{ item.task.title }}</span>
+          <small class="timeline-overdue-date" :title="item.dueDate">{{ t('逾期 {count} 天', { count: item.overdueDays }) }}</small>
           <button type="button" class="timeline-quick-btn" data-testid="timeline-move-today"
             :disabled="busy || savingId === item.task.id"
             @click.stop="reschedule(item.task, { dueAt: todayIso })">{{ t('移至今日') }}</button>
@@ -156,10 +164,14 @@ function pickDate(task: Task, nextDate: string) {
               <div class="timeline-task-top">
                 <span class="task-state" :data-state="bar.state"><Icon :name="bar.state" :size="14" /></span>
                 <span class="timeline-task-title" :title="bar.task.title">{{ bar.task.title }}</span>
+                <button type="button" class="icon-button timeline-locate" :aria-label="t('在导图中定位')"
+                  :title="t('在导图中定位')" @click.stop="emit('locate', bar.task.id)">
+                  <Icon name="focus" :size="13" />
+                </button>
               </div>
               <div class="timeline-task-actions" @click.stop>
-                <span v-if="projects.get(bar.task.projectId)" class="inline-project">
-                  <i :data-color="projects.get(bar.task.projectId)!.color"></i>{{ projects.get(bar.task.projectId)!.name }}
+                <span v-if="projects.get(bar.task.projectId)" class="inline-project" :title="projects.get(bar.task.projectId)!.name">
+                  <i :data-color="projects.get(bar.task.projectId)!.color"></i><span>{{ projects.get(bar.task.projectId)!.name }}</span>
                 </span>
                 <div class="timeline-shift-group">
                   <button type="button" class="timeline-quick-btn" data-testid="timeline-shift-prev"
@@ -189,9 +201,10 @@ function pickDate(task: Task, nextDate: string) {
             </div>
           </div>
 
-          <p v-if="!projection.bars.length" class="timeline-empty" data-testid="timeline-empty">
-            {{ t('当前时间区间内暂无排期任务。在任务详情设置截止日期或延后日期后将自动显示。') }}
-          </p>
+          <div v-if="!projection.bars.length" class="timeline-empty" data-testid="timeline-empty">
+            <span class="timeline-empty-icon" aria-hidden="true"><Icon name="timeline" :size="20" /></span>
+            <p>{{ t('当前时间区间内暂无排期任务。在任务详情设置截止日期或延后日期后将自动显示。') }}</p>
+          </div>
         </div>
       </div>
     </div>
@@ -200,11 +213,12 @@ function pickDate(task: Task, nextDate: string) {
 
 <style>
 .timeline-shell {
+  --tl-label-w: 268px;
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  padding: 58px 20px 18px;
+  padding: 4px 0 18px;
   gap: 12px;
   height: 100%;
 }
@@ -235,15 +249,26 @@ function pickDate(task: Task, nextDate: string) {
   font-size: 12px;
   font-weight: 560;
   cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
 }
+.timeline-span-btn:hover { color: var(--ui-ink); }
 .timeline-span-btn[aria-pressed="true"] {
   background: var(--ui-paper);
   color: var(--ui-brand);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ui-ink) 7%, transparent);
 }
 .timeline-nav { display: inline-flex; align-items: center; gap: 4px; }
 .timeline-nav .button { min-height: 28px; padding: 0 9px; font-size: 12px; }
+.timeline-nav .button.is-active { background: var(--ui-selection); color: var(--ui-brand); }
 .timeline-range { font-size: 12px; color: var(--ui-muted); font-variant-numeric: tabular-nums; }
-.timeline-unscheduled { font-size: 12px; color: var(--ui-muted); }
+.timeline-unscheduled {
+  padding: 2px 8px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-control);
+  font-size: 11.5px;
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+}
 .timeline-overdue {
   display: flex;
   flex-direction: column;
@@ -272,10 +297,12 @@ function pickDate(task: Task, nextDate: string) {
   color: var(--ui-ink);
   font-size: 12px;
   cursor: pointer;
+  transition: border-color .14s ease, background-color .14s ease;
 }
+.timeline-overdue-chip:hover { border-color: color-mix(in srgb, var(--ui-blocked) 45%, var(--ui-line)); background: var(--ui-surface-subtle); }
 .timeline-overdue-chip.selected { border-color: var(--ui-brand); background: var(--ui-selection); }
 .timeline-overdue-title { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 540; }
-.timeline-overdue-date { color: var(--ui-blocked); font-variant-numeric: tabular-nums; }
+.timeline-overdue-date { color: var(--ui-blocked); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .timeline-scroll {
   flex: 1;
   min-height: 0;
@@ -286,20 +313,26 @@ function pickDate(task: Task, nextDate: string) {
   scrollbar-width: thin;
 }
 .timeline-table {
-  min-width: calc(260px + var(--tl-days) * 52px);
+  min-width: calc(var(--tl-label-w) + var(--tl-days) * 52px);
   display: flex;
   flex-direction: column;
 }
 .timeline-grid-head {
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 4;
   display: grid;
-  grid-template-columns: 260px 1fr;
+  grid-template-columns: var(--tl-label-w) 1fr;
   border-bottom: 1px solid var(--ui-line);
   background: var(--ui-surface-subtle);
 }
+.timeline-label-col {
+  position: sticky;
+  left: 0;
+  background: var(--ui-paper);
+}
 .timeline-head-cell {
+  z-index: 5;
   display: flex;
   align-items: center;
   padding: 8px 12px;
@@ -307,6 +340,7 @@ function pickDate(task: Task, nextDate: string) {
   font-weight: 640;
   color: var(--ui-muted);
   border-right: 1px solid var(--ui-line);
+  background: var(--ui-surface-subtle);
 }
 .timeline-days-head {
   display: grid;
@@ -335,21 +369,25 @@ function pickDate(task: Task, nextDate: string) {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(260px + (100% - 260px) * (var(--tl-today) + 0.5) / var(--tl-days));
+  left: calc(var(--tl-label-w) + (100% - var(--tl-label-w)) * (var(--tl-today) + 0.5) / var(--tl-days));
   width: 1.5px;
   background: var(--ui-brand);
-  opacity: .55;
+  opacity: .5;
   pointer-events: none;
-  z-index: 2;
+  z-index: 1;
 }
 .timeline-row {
   display: grid;
-  grid-template-columns: 260px 1fr;
+  grid-template-columns: var(--tl-label-w) 1fr;
   border-bottom: 1px solid var(--ui-line-subtle);
-  min-height: 56px;
+  min-height: 58px;
 }
+.timeline-row:hover:not(.selected) { background: color-mix(in srgb, var(--ui-hover) 40%, transparent); }
+.timeline-row:hover:not(.selected) .timeline-task-cell { background: var(--ui-surface-subtle); }
 .timeline-row.selected { background: var(--ui-selection); }
+.timeline-row.selected .timeline-task-cell { background: var(--ui-selection); }
 .timeline-task-cell {
+  z-index: 3;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -358,6 +396,7 @@ function pickDate(task: Task, nextDate: string) {
   border-right: 1px solid var(--ui-line);
   min-width: 0;
   cursor: pointer;
+  transition: background-color .12s ease;
 }
 .timeline-task-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .timeline-task-title {
@@ -370,35 +409,89 @@ function pickDate(task: Task, nextDate: string) {
   font-weight: 560;
   color: var(--ui-ink);
 }
+.timeline-locate {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ui-radius-xs);
+  color: var(--ui-muted);
+  opacity: 0;
+  transition: opacity .12s ease, background-color .12s ease, color .12s ease;
+}
+.timeline-row:hover .timeline-locate,
+.timeline-row.selected .timeline-locate,
+.timeline-row:focus-within .timeline-locate { opacity: 1; }
+.timeline-locate:hover { background: var(--ui-hover); color: var(--ui-brand); }
 .timeline-task-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
   font-size: 11px;
   color: var(--ui-muted);
 }
-.timeline-shift-group { display: inline-flex; align-items: center; gap: 3px; }
+.timeline-task-actions .inline-project {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 96px;
+  white-space: nowrap;
+  overflow: hidden;
+  overflow-wrap: normal;
+  gap: 5px;
+}
+.timeline-task-actions .inline-project > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timeline-shift-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  margin-inline-start: auto;
+  opacity: .78;
+  transition: opacity .12s ease;
+}
+.timeline-row:hover .timeline-shift-group,
+.timeline-row.selected .timeline-shift-group,
+.timeline-row:focus-within .timeline-shift-group { opacity: 1; }
 .timeline-quick-btn {
   height: 22px;
-  padding: 0 6px;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-xs);
-  background: var(--ui-paper);
-  color: var(--ui-ink-secondary);
-  font-size: 11px;
-  cursor: pointer;
-}
-.timeline-quick-btn:hover:not(:disabled) { background: var(--ui-hover); color: var(--ui-brand); }
-.timeline-date-input {
-  height: 22px;
-  width: 108px;
-  padding: 0 4px;
-  border: 1px solid var(--ui-line);
+  padding: 0 5px;
+  border: 1px solid var(--ui-line-subtle);
   border-radius: var(--ui-radius-xs);
   background: var(--ui-surface-subtle);
-  color: var(--ui-ink);
+  color: var(--ui-ink-secondary);
   font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.timeline-row:hover .timeline-quick-btn,
+.timeline-overdue-chip .timeline-quick-btn {
+  border-color: var(--ui-line);
+  background: var(--ui-paper);
+}
+.timeline-quick-btn:hover:not(:disabled) { background: var(--ui-hover); border-color: var(--ui-line); color: var(--ui-brand); }
+.timeline-date-input {
+  height: 22px;
+  width: 104px;
+  padding: 0 4px;
+  border: 1px solid var(--ui-line-subtle);
+  border-radius: var(--ui-radius-xs);
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.timeline-row:hover .timeline-date-input,
+.timeline-row.selected .timeline-date-input,
+.timeline-date-input:focus {
+  border-color: var(--ui-line);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink);
 }
 .timeline-track {
   position: relative;
@@ -415,34 +508,59 @@ function pickDate(task: Task, nextDate: string) {
 .timeline-track-cell[data-weekend="true"] { background: color-mix(in srgb, var(--ui-control) 55%, transparent); }
 .timeline-track-cell[data-today="true"] { background: color-mix(in srgb, var(--ui-brand-wash) 45%, transparent); }
 .timeline-bar {
+  position: relative;
   grid-row: 1;
-  z-index: 1;
+  z-index: 2;
   margin: 0 3px;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--state-color) 28%, transparent);
+  border: 1px solid color-mix(in srgb, var(--state-color) 32%, var(--ui-line));
+  border-left: 3px solid var(--state-color);
   border-radius: var(--ui-radius-sm);
-  background: var(--state-card, var(--ui-card-todo));
+  background: var(--card-surface, var(--ui-card-todo));
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ui-ink) 6%, transparent);
   color: var(--ui-ink);
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 560;
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+  transition: border-color .14s ease, box-shadow .14s ease;
 }
 .timeline-bar:hover { border-color: var(--state-color); }
-.timeline-bar.clipped-left { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.timeline-row.selected .timeline-bar {
+  box-shadow: 0 0 0 1.5px var(--ui-brand);
+}
+.timeline-bar.clipped-left { border-left-width: 1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .timeline-bar.clipped-right { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .timeline-empty {
-  margin: 0;
-  padding: 36px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 40px 16px;
   text-align: center;
   color: var(--ui-muted);
   font-size: 13px;
 }
+.timeline-empty p { max-width: 380px; line-height: 1.55; }
+.timeline-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--ui-radius-panel);
+  background: var(--ui-control);
+  color: var(--ui-brand);
+}
+@media (hover: none) {
+  .timeline-locate { opacity: 1; }
+  .timeline-shift-group { opacity: 1; }
+}
 @media (max-width: 640px) {
-  .timeline-shell { padding: 54px 12px 14px; }
+  .timeline-shell { --tl-label-w: 184px; padding: 2px 0 14px; }
+  .timeline-date-input { width: 88px; }
 }
 </style>

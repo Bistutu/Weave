@@ -215,7 +215,7 @@ function onKeydown(event: KeyboardEvent) {
           <button type="button" class="icon-button" :disabled="loading" :aria-label="t('刷新')" :title="t('刷新')" @click="loadRuns">
             <Icon name="sync" :size="15" />
           </button>
-          <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭')" @click="emit('close')">
+          <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'" @click="emit('close')">
             <Icon name="close" :size="16" />
           </button>
         </div>
@@ -226,7 +226,7 @@ function onKeydown(event: KeyboardEvent) {
 
         <section v-if="running.length" class="cockpit-section" data-testid="cockpit-running-section">
           <div class="cockpit-section-head">
-            <h3>{{ t('运行中租约') }} <small>{{ running.length }}</small></h3>
+            <h3>{{ t('正在执行') }} <small>{{ running.length }}</small></h3>
           </div>
           <div class="cockpit-list">
             <article v-for="item in running" :key="item.run.id" class="cockpit-card" data-testid="cockpit-running-item">
@@ -235,7 +235,7 @@ function onKeydown(event: KeyboardEvent) {
                   <span class="cockpit-dot" data-run-status="running"></span>
                   <span>{{ item.taskTitle }}</span>
                 </button>
-                <span class="cockpit-ttl" :class="{ expired: ttlFor(item).expired }" data-testid="cockpit-lease-ttl">
+                <span class="cockpit-ttl" :class="{ expired: ttlFor(item).expired }" :title="t('剩余认领时间')" data-testid="cockpit-lease-ttl">
                   {{ ttlFor(item).label }}
                 </span>
               </div>
@@ -248,7 +248,7 @@ function onKeydown(event: KeyboardEvent) {
               <div class="cockpit-card-actions">
                 <button type="button" class="button ghost cockpit-release-btn" data-testid="release-lease-btn"
                   :disabled="!!actionBusy || busy" @click="handleRelease(item)">
-                  {{ t(actionBusy === `release:${item.run.id}` ? '正在释放…' : '释放租约') }}
+                  {{ t(actionBusy === `release:${item.run.id}` ? '正在释放…' : '释放认领') }}
                 </button>
               </div>
             </article>
@@ -321,7 +321,8 @@ function onKeydown(event: KeyboardEvent) {
 
         <div v-if="!loading && !running.length && !pendingReview.length" class="cockpit-empty" data-testid="cockpit-empty">
           <Icon name="cockpit" :size="26" />
-          <p>{{ t('当前没有活跃的 Agent 租约或待验收任务。') }}</p>
+          <strong>{{ t('暂无运行中的 Agent 或待验收任务') }}</strong>
+          <p>{{ t('当 AI 助手认领任务或提交结果时，会显示在这里。') }}</p>
         </div>
         <p v-else-if="loading && !data" class="cockpit-empty">{{ t('正在加载…') }}</p>
       </div>
@@ -337,6 +338,7 @@ function onKeydown(event: KeyboardEvent) {
   display: flex;
   justify-content: flex-end;
   background: var(--ui-scrim);
+  animation: cockpit-scrim-in var(--panel-enter-time) ease both;
 }
 .cockpit-drawer {
   width: min(460px, 100vw);
@@ -347,13 +349,21 @@ function onKeydown(event: KeyboardEvent) {
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   outline: none;
+  animation: cockpit-slide-in var(--panel-enter-time) var(--motion-ease) both;
+}
+[data-motion="reduced"] .cockpit-scrim,
+[data-motion="reduced"] .cockpit-drawer { animation: none; }
+@keyframes cockpit-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cockpit-slide-in {
+  from { opacity: .6; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 .cockpit-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 14px 14px 12px 18px;
+  padding: 13px 14px 12px 18px;
   border-bottom: 1px solid var(--ui-line-subtle);
 }
 .cockpit-title-row {
@@ -364,8 +374,8 @@ function onKeydown(event: KeyboardEvent) {
 }
 .cockpit-title-row h2 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 660;
+  font-size: 15.5px;
+  font-weight: 650;
 }
 .cockpit-total {
   padding: 1px 7px;
@@ -542,11 +552,12 @@ function onKeydown(event: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 44px 16px;
   text-align: center;
   color: var(--ui-muted);
-  font-size: 13px;
+  font-size: 12.5px;
 }
-.cockpit-empty p { margin: 0; }
+.cockpit-empty strong { font-size: 13.5px; font-weight: 600; color: var(--ui-ink); }
+.cockpit-empty p { margin: 0; line-height: 1.5; }
 </style>

@@ -258,7 +258,8 @@ test('Focus Timer Pill (Shift+F), Acceptance Criteria, Clickable Backlinks, Week
 
   // 4. Weekly Review tab -> 14-day velocity sparkline + avg cycle + total focus + top tags
   const sidebar = page.getByRole('complementary', { name: '工作区导航' })
-  await sidebar.getByRole('button', { name: '本周回顾', exact: true }).click()
+  await sidebar.getByRole('button', { name: '今日焦点', exact: true }).click()
+  await page.getByRole('tab', { name: '本周回顾' }).click()
   const analytics = page.getByTestId('weekly-analytics')
   await expect(analytics).toBeVisible()
   await expect(analytics.locator('svg.analytics-sparkline path.analytics-line')).toBeVisible()
@@ -274,7 +275,7 @@ test('Focus Timer Pill (Shift+F), Acceptance Criteria, Clickable Backlinks, Week
     }
   })
 
-  await (await openOptions(page)).getByRole('button', { name: /^设置/ }).click()
+  await sidebar.getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '设置' })
   const versionText = settings.getByTestId('system-version-text')
   await expect(versionText).toContainText('v0.9.0 build 41')
@@ -290,7 +291,7 @@ test('Focus Timer Pill (Shift+F), Acceptance Criteria, Clickable Backlinks, Week
   // 6. Settings -> Agent: Antigravity tab (?client=antigravity) + 1-command CLI snippet
   await settings.getByRole('tab', { name: 'Agent' }).click()
   const agentPane = settings.getByRole('tabpanel', { name: 'Agent' })
-  await agentPane.getByLabel('授权项目').selectOption('1')
+  await agentPane.getByRole('group', { name: '授权项目' }).getByRole('checkbox').first().check()
   await agentPane.getByRole('switch', { name: '启用 MCP' }).click()
   const clientBox = agentPane.getByTestId('agent-client-configs')
   await expect(clientBox).toBeVisible()
@@ -299,13 +300,13 @@ test('Focus Timer Pill (Shift+F), Acceptance Criteria, Clickable Backlinks, Week
   await expect(clientBox.getByTestId('agent-client-snippet')).toContainText('mcpServers')
 
   // 7. English i18n parity check across new UI surfaces
-  await settings.getByRole('tab', { name: '通用' }).click()
+  await settings.getByRole('tab', { name: '通用', exact: true }).click()
   await settings.getByLabel('界面语言').selectOption('en')
   const enSettings = page.getByRole('dialog', { name: 'Settings' })
   await expect(enSettings.getByTestId('check-updates-btn')).toHaveText('Check for Updates')
-  await enSettings.getByRole('button', { name: 'Done' }).click()
+  await enSettings.getByRole('button', { name: 'Close' }).click()
 
-  await expect(page.getByTestId('weekly-analytics')).toContainText('14-Day Velocity')
+  await expect(page.getByTestId('weekly-analytics')).toContainText('7-Day Velocity')
   await page.getByRole('complementary', { name: 'Workspace navigation' }).getByRole('button', { name: 'Timeline', exact: true }).click()
   await expect(page.getByTestId('timeline-view')).toContainText('14 Days')
   const timelineCjk = await page.getByTestId('timeline-view').evaluate(el => {

@@ -1,5 +1,6 @@
 import { clampCardHeight, clampCardWidth } from './cardWidths.ts'
-import type { mainWorkspaceViews } from './workspaceViews.ts'
+import { isMainWorkspaceView } from './workspaceViews.ts'
+import type { MainWorkspaceView } from './workspaceViews.ts'
 
 export type Background = 'plain' | 'dots'
 export type CardSize = 'compact' | 'roomy'
@@ -8,6 +9,7 @@ export type MindLayout = 'right' | 'two-sided' | 'org-chart'
 export type MotionStyle = 'expressive' | 'quiet' | 'reduced'
 export type Theme = 'system' | 'light' | 'dark'
 export type Locale = 'zh-CN' | 'en'
+export type StartupView = MainWorkspaceView | 'last'
 export const cardFontSizes = [13, 14, 16, 18] as const
 export type CardFontSize = typeof cardFontSizes[number]
 
@@ -15,7 +17,7 @@ export interface Preferences {
   theme: Theme
   locale: Locale
   background: Background
-  startupView: keyof typeof mainWorkspaceViews | 'last'
+  startupView: StartupView
   motion: MotionStyle
   sidebarPinned: boolean
   cardSize: CardSize
@@ -26,6 +28,7 @@ export interface Preferences {
   showLevels: boolean
   mindAlign: MindAlign
   mindLayout: MindLayout
+  singleKeyShortcuts: boolean
 }
 
 export const preferencesKey = 'parallel.preferences'
@@ -44,6 +47,7 @@ export const defaultPreferences = {
   showLevels: true,
   mindAlign: 'top',
   mindLayout: 'right',
+  singleKeyShortcuts: true,
 } as const satisfies Preferences
 
 type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>
@@ -60,7 +64,7 @@ export function readPreferences(storage: PreferenceStorage): Preferences {
       theme: value?.theme === 'light' || value?.theme === 'dark' ? value.theme : 'system',
       locale: value?.locale === 'en' ? 'en' : 'zh-CN',
       background: background === 'dots' ? 'dots' : 'plain',
-      startupView: startup === 'last' || startup === 'board' || startup === 'map' ? startup : 'mind',
+      startupView: startup === 'last' || isMainWorkspaceView(startup) ? startup : 'mind',
       motion: value?.motion === 'quiet' || value?.motion === 'reduced' || value?.motion === 'expressive'
         ? value.motion : value?.reduceMotion === true ? 'reduced' : 'expressive',
       sidebarPinned: typeof value?.sidebarPinned === 'boolean' ? value.sidebarPinned : true,
@@ -72,6 +76,7 @@ export function readPreferences(storage: PreferenceStorage): Preferences {
       showLevels: value?.showLevels !== false,
       mindAlign: value?.mindAlign === 'compact' ? 'compact' : 'top',
       mindLayout: value?.mindLayout === 'two-sided' || value?.mindLayout === 'org-chart' ? value.mindLayout : 'right',
+      singleKeyShortcuts: typeof value?.singleKeyShortcuts === 'boolean' ? value.singleKeyShortcuts : true,
     }
   } catch { return { ...defaultPreferences } }
 }
