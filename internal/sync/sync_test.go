@@ -436,8 +436,8 @@ func TestEncryptedAdapterAES256GCMRoundTripAndSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(disk1, []byte(encryptedMagic)) || bytes.Contains(disk1, plaintext) {
-		t.Fatalf("ciphertext not properly encrypted")
+	if !bytes.HasPrefix(disk1, []byte(encryptedMagicV2)) || bytes.Contains(disk1, plaintext) {
+		t.Fatalf("ciphertext not properly encrypted with WVENC2")
 	}
 
 	// Writing same plaintext again produces distinct ciphertext (random salt + random nonce).

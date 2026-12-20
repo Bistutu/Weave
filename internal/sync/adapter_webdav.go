@@ -10,8 +10,11 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"time"
 )
+
+const maxSyncReadBytes = 64 * 1024 * 1024
 
 // WebDAVOptions configures a pure-stdlib WebDAV FileAdapter.
 type WebDAVOptions struct {
@@ -24,11 +27,13 @@ type WebDAVOptions struct {
 
 // WebDAVAdapter implements FileAdapter using net/http (GET/PUT/DELETE/MKCOL/PROPFIND).
 type WebDAVAdapter struct {
-	baseURL     *url.URL
-	username    string
-	password    string
-	bearerToken string
-	client      *http.Client
+	baseURL       *url.URL
+	username      string
+	password      string
+	bearerToken   string
+	client        *http.Client
+	dirsMu        sync.Mutex
+	confirmedDirs map[string]bool
 }
 
 // NewWebDAVAdapter validates options and constructs a WebDAVAdapter.
@@ -47,12 +52,31 @@ func NewWebDAVAdapter(opts WebDAVOptions) (*WebDAVAdapter, error) {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	return &WebDAVAdapter{
-		baseURL:     u,
-		username:    opts.Username,
-		password:    opts.Password,
-		bearerToken: strings.TrimSpace(opts.BearerToken),
-		client:      client,
+		baseURL:       u,
+		username:      opts.Username,
+		password:      opts.Password,
+		bearerToken:   strings.TrimSpace(opts.BearerToken),
+		client:        client,
+		confirmedDirs: make(map[string]bool),
 	}, nil
+}
+
+func (a *WebDAVAdapter) isDirConfirmed(dir string) bool {
+	a.dirsMu.Lock()
+	defer a.dirsMu.Unlock()
+	return a.confirmedDirs[dir]
+}
+
+func (a *WebDAVAdapter) markDirConfirmed(dir string) {
+	a.dirsMu.Lock()
+	a.confirmedDirs[dir] = true
+	a.dirsMu.Unlock()
+}
+
+func (a *WebDAVAdapter) clearDirConfirmed(dir string) {
+	a.dirsMu.Lock()
+	delete(a.confirmedDirs, dir)
+	a.dirsMu.Unlock()
 }
 
 func (a *WebDAVAdapter) targetURL(relPath string) (string, error) {
@@ -82,6 +106,21 @@ func (a *WebDAVAdapter) applyAuth(req *http.Request) {
 	}
 }
 
+func drainBody(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, 4096))
+}
+
+func readBounded(body io.Reader, limit int64, label string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s exceeds max sync object size (%d bytes)", label, limit)
+	}
+	return data, nil
+}
+
 func (a *WebDAVAdapter) dirExists(ctx context.Context, target string) (bool, error) {
 	req, err := http.NewRequestWithContext(ctx, "PROPFIND", target, nil)
 	if err != nil {
@@ -94,7 +133,7 @@ func (a *WebDAVAdapter) dirExists(ctx context.Context, target string) (bool, err
 		return false, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	drainBody(resp.Body)
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusMultiStatus, http.StatusNoContent:
 		return true, nil
@@ -116,7 +155,7 @@ func (a *WebDAVAdapter) mkcol(ctx context.Context, target string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	drainBody(resp.Body)
 	switch resp.StatusCode {
 	case http.StatusCreated, http.StatusOK, http.StatusNoContent, http.StatusMethodNotAllowed:
 		return nil
@@ -125,22 +164,35 @@ func (a *WebDAVAdapter) mkcol(ctx context.Context, target string) error {
 	}
 }
 
-// EnsureDir checks relPath with PROPFIND and creates missing directories with MKCOL.
+// EnsureDir checks relPath with PROPFIND and creates missing directories with MKCOL,
+// caching confirmed directories for this adapter session to avoid redundant RTTs.
 func (a *WebDAVAdapter) EnsureDir(ctx context.Context, relPath string) error {
 	if relPath == "" || relPath == "." {
+		if a.isDirConfirmed(".") {
+			return nil
+		}
 		target, err := a.targetURL("")
 		if err != nil {
 			return err
 		}
 		exists, err := a.dirExists(ctx, target)
-		if err != nil || exists {
+		if err != nil {
 			return err
 		}
-		return a.mkcol(ctx, target)
+		if !exists {
+			if err := a.mkcol(ctx, target); err != nil {
+				return err
+			}
+		}
+		a.markDirConfirmed(".")
+		return nil
 	}
 	cleaned, err := cleanRelativePath(relPath)
 	if err != nil {
 		return err
+	}
+	if a.isDirConfirmed(cleaned) {
+		return nil
 	}
 	parts := strings.Split(cleaned, "/")
 	cur := ""
@@ -149,6 +201,9 @@ func (a *WebDAVAdapter) EnsureDir(ctx context.Context, relPath string) error {
 			cur = seg
 		} else {
 			cur = cur + "/" + seg
+		}
+		if a.isDirConfirmed(cur) {
+			continue
 		}
 		target, err := a.targetURL(cur)
 		if err != nil {
@@ -163,6 +218,7 @@ func (a *WebDAVAdapter) EnsureDir(ctx context.Context, relPath string) error {
 				return err
 			}
 		}
+		a.markDirConfirmed(cur)
 	}
 	return nil
 }
@@ -184,45 +240,68 @@ func (a *WebDAVAdapter) ReadFile(ctx context.Context, relPath string) ([]byte, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
+		drainBody(resp.Body)
 		return nil, ErrNotFound
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		drainBody(resp.Body)
 		return nil, fmt.Errorf("webdav GET %s: status %d", target, resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 32*1024*1024))
+	return readBounded(resp.Body, maxSyncReadBytes, "webdav GET "+relPath)
 }
 
-// WriteFile uploads relPath via HTTP PUT, ensuring parent collections exist.
-func (a *WebDAVAdapter) WriteFile(ctx context.Context, relPath string, data []byte) error {
-	cleaned, err := cleanRelativePath(relPath)
-	if err != nil {
-		return err
-	}
-	if dir := path.Dir(cleaned); dir != "." && dir != "" {
-		if err := a.EnsureDir(ctx, dir); err != nil {
-			return err
-		}
-	}
-	target, err := a.targetURL(cleaned)
-	if err != nil {
-		return err
-	}
+func (a *WebDAVAdapter) putOnce(ctx context.Context, target string, data []byte) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	a.applyAuth(req)
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("webdav PUT %s: status %d", target, resp.StatusCode)
+	drainBody(resp.Body)
+	return resp.StatusCode, nil
+}
+
+// WriteFile uploads relPath via HTTP PUT, creating missing parent collections lazily
+// on 404/409 so repeated writes inside an existing collection take only 1 RTT.
+func (a *WebDAVAdapter) WriteFile(ctx context.Context, relPath string, data []byte) error {
+	cleaned, err := cleanRelativePath(relPath)
+	if err != nil {
+		return err
 	}
-	return nil
+	dir := path.Dir(cleaned)
+	target, err := a.targetURL(cleaned)
+	if err != nil {
+		return err
+	}
+	status, err := a.putOnce(ctx, target, data)
+	if err != nil {
+		return err
+	}
+	if status >= 200 && status < 300 {
+		if dir != "." && dir != "" {
+			a.markDirConfirmed(dir)
+		}
+		return nil
+	}
+	if (status == http.StatusNotFound || status == http.StatusConflict) && dir != "." && dir != "" {
+		a.clearDirConfirmed(dir)
+		if err := a.EnsureDir(ctx, dir); err != nil {
+			return err
+		}
+		status, err = a.putOnce(ctx, target, data)
+		if err != nil {
+			return err
+		}
+		if status >= 200 && status < 300 {
+			return nil
+		}
+	}
+	return fmt.Errorf("webdav PUT %s: status %d", target, status)
 }
 
 // DeleteFile deletes relPath via HTTP DELETE.
@@ -241,7 +320,7 @@ func (a *WebDAVAdapter) DeleteFile(ctx context.Context, relPath string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	drainBody(resp.Body)
 	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
 		return nil
 	}

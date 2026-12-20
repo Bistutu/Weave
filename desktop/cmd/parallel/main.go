@@ -93,11 +93,21 @@ func run() error {
 			"--remote-debugging-port=" + strconv.Itoa(debugPort), "--remote-debugging-address=127.0.0.1",
 		}
 	}
+	type bgResult struct {
+		color application.RGBA
+		dark  bool
+	}
+	bgCh := make(chan bgResult, 1)
+	go func() {
+		c, d := windowBackground(*profile)
+		bgCh <- bgResult{color: c, dark: d}
+	}()
 	var diagnostics bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 	active, err := session.Start(ctx, filepath.Join(filepath.Dir(executable), serviceName), args, &diagnostics)
 	cancel()
-	bg, dark := windowBackground(*profile)
+	resolvedBG := <-bgCh
+	bg, dark := resolvedBG.color, resolvedBG.dark
 	if err != nil {
 		startupError := err.Error()
 		if detail := strings.TrimSpace(diagnostics.String()); detail != "" {

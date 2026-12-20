@@ -22,6 +22,13 @@ func SystemDark() bool {
 	var colorScheme, gtkTheme string
 	if gsettings, err := exec.LookPath("gsettings"); err == nil {
 		colorScheme = readCommandOutput(gsettings, "get", "org.gnome.desktop.interface", "color-scheme")
+		scheme := strings.ToLower(strings.Trim(strings.TrimSpace(colorScheme), "'\""))
+		if scheme == "prefer-dark" {
+			return true
+		}
+		if scheme == "prefer-light" {
+			return false
+		}
 		gtkTheme = readCommandOutput(gsettings, "get", "org.gnome.desktop.interface", "gtk-theme")
 	}
 	configDir, _ := os.UserConfigDir()

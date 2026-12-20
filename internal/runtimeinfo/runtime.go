@@ -114,12 +114,6 @@ func writePrivateJSON(dir, filename string, value any) (string, error) {
 		}
 		return "", closeErr
 	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(tmpPath, 0600); err != nil {
-			_ = os.Remove(tmpPath)
-			return "", err
-		}
-	}
 	target := filepath.Join(dir, filename)
 	if err := os.Rename(tmpPath, target); err != nil {
 		_ = os.Remove(tmpPath)

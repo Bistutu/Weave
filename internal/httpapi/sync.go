@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,15 +9,55 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	weavesync "parallel/internal/sync"
 	"parallel/internal/workspace"
 )
 
 type syncStateController struct {
-	mu       sync.Mutex
-	memCfg   *weavesync.Config
-	syncBusy sync.Mutex
+	mu            sync.Mutex
+	memCfg        *weavesync.Config
+	syncBusy      sync.Mutex
+	encPassphrase string
+	encAdapter    *weavesync.EncryptedAdapter
+}
+
+func (c *syncStateController) buildAdapter(cfg weavesync.Config) (weavesync.FileAdapter, error) {
+	rawCfg := cfg
+	rawCfg.Encrypted = false
+	rawCfg.Passphrase = ""
+	rawAdapter, err := weavesync.NewAdapterFromConfig(rawCfg)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.Encrypted {
+		c.mu.Lock()
+		c.encPassphrase = ""
+		c.encAdapter = nil
+		c.mu.Unlock()
+		return rawAdapter, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.encAdapter != nil && c.encPassphrase == cfg.Passphrase {
+		c.encAdapter.SwapInner(rawAdapter)
+		return c.encAdapter, nil
+	}
+	enc, err := weavesync.NewEncryptedAdapter(rawAdapter, cfg.Passphrase)
+	if err != nil {
+		return nil, err
+	}
+	c.encPassphrase = cfg.Passphrase
+	c.encAdapter = enc
+	return enc, nil
+}
+
+func (c *syncStateController) invalidateEncCache() {
+	c.mu.Lock()
+	c.encPassphrase = ""
+	c.encAdapter = nil
+	c.mu.Unlock()
 }
 
 func (c *syncStateController) loadConfig(store *workspace.Store) (*weavesync.Config, error) {
@@ -39,6 +80,10 @@ func (c *syncStateController) loadConfig(store *workspace.Store) (*weavesync.Con
 func (c *syncStateController) saveConfig(store *workspace.Store, cfg weavesync.Config) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !cfg.Encrypted || c.encPassphrase != cfg.Passphrase {
+		c.encPassphrase = ""
+		c.encAdapter = nil
+	}
 	if store.DBPath() == "" {
 		cp := cfg
 		c.memCfg = &cp
@@ -52,6 +97,8 @@ func (c *syncStateController) deleteConfig(store *workspace.Store) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.memCfg = nil
+	c.encPassphrase = ""
+	c.encAdapter = nil
 	if store.DBPath() == "" {
 		return nil
 	}
@@ -108,6 +155,8 @@ type syncNowResponse struct {
 func (a *routes) syncNow(w http.ResponseWriter, r *http.Request) {
 	a.syncState.syncBusy.Lock()
 	defer a.syncState.syncBusy.Unlock()
+	// Remote sync requests allow up to 30s per call; clear the 20s JSON write deadline.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
 	cfg, err := a.syncState.loadConfig(a.store)
 	if err != nil {
@@ -122,7 +171,7 @@ func (a *routes) syncNow(w http.ResponseWriter, r *http.Request) {
 		result(w, http.StatusOK, nil, workspace.InvalidInput("同步当前已关闭，请先启用同步配置。"))
 		return
 	}
-	adapter, err := weavesync.NewAdapterFromConfig(*cfg)
+	adapter, err := a.syncState.buildAdapter(*cfg)
 	if err != nil {
 		_ = a.store.SetSyncState(r.Context(), "last_sync_error", err.Error())
 		result(w, http.StatusOK, nil, err)
@@ -134,7 +183,7 @@ func (a *routes) syncNow(w http.ResponseWriter, r *http.Request) {
 		result(w, http.StatusOK, nil, err)
 		return
 	}
-	res, err := engine.Sync(r.Context())
+	res, status, err := engine.SyncAndStatus(r.Context(), cfg)
 	if err != nil {
 		_ = a.store.SetSyncState(context.WithoutCancel(r.Context()), "last_sync_error", err.Error())
 		writeError(w, http.StatusBadGateway, "同步失败："+err.Error())
@@ -142,11 +191,6 @@ func (a *routes) syncNow(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.AppliedProjects > 0 || res.AppliedTasks > 0 || res.DeletedTasks > 0 || res.DownloadedBlobs > 0 {
 		a.updates.publishImport(res.Revision)
-	}
-	status, statusErr := weavesync.ReadStatus(r.Context(), a.store, cfg)
-	if statusErr != nil {
-		result(w, http.StatusOK, nil, statusErr)
-		return
 	}
 	writeJSON(w, http.StatusOK, syncNowResponse{OK: true, Result: res, Status: status})
 }
@@ -168,8 +212,8 @@ func (a *routes) exportSyncJSONL(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "提交的数据格式不正确。")
 			return
 		}
-		if strings.TrimSpace(string(body)) != "" {
-			dec := json.NewDecoder(strings.NewReader(string(body)))
+		if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 {
+			dec := json.NewDecoder(bytes.NewReader(trimmed))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&req); err != nil {
 				writeError(w, http.StatusBadRequest, "提交的数据格式不正确。")
