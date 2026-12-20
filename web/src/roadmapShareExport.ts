@@ -237,22 +237,24 @@ footer{margin-top:36px;padding-top:14px;border-top:1px solid var(--ui-line);colo
   var tBtn=document.getElementById('theme-toggle');
   if(tBtn){tBtn.addEventListener('click',function(){root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';});}
   var buttons=Array.prototype.slice.call(document.querySelectorAll('.filter-btn'));
-  var rows=Array.prototype.slice.call(document.querySelectorAll('.task-row'));
-  var cards=Array.prototype.slice.call(document.querySelectorAll('[data-branch]'));
+  var cards=Array.prototype.slice.call(document.querySelectorAll('[data-branch]')).map(function(card){
+    return { el: card, rows: Array.prototype.slice.call(card.querySelectorAll('.task-row')) };
+  });
   var empty=document.getElementById('filter-empty');
   buttons.forEach(function(btn){
     btn.addEventListener('click',function(){
       var target=btn.getAttribute('data-filter');
       buttons.forEach(function(b){b.setAttribute('aria-pressed',String(b===btn));});
       var shown=0;
-      rows.forEach(function(row){
-        var ok=target==='all'||row.getAttribute('data-state')===target;
-        row.hidden=!ok;
-        if(ok)shown++;
-      });
       cards.forEach(function(card){
-        var has=card.querySelector('.task-row:not([hidden])');
-        card.hidden=!has;
+        var visibleCount=0;
+        card.rows.forEach(function(row){
+          var ok=target==='all'||row.getAttribute('data-state')===target;
+          row.hidden=!ok;
+          if(ok)visibleCount++;
+        });
+        card.el.hidden=visibleCount===0;
+        shown+=visibleCount;
       });
       if(empty)empty.setAttribute('data-show',String(shown===0));
     });
