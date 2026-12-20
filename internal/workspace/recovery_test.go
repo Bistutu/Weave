@@ -20,7 +20,9 @@ func TestTaskVersionsSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replay, err := store.PatchTask(ctx, original.ID, patch); err != nil || !reflect.DeepEqual(replay, change) {
+	wantReplay := change
+	wantReplay.Replayed = true
+	if replay, err := store.PatchTask(ctx, original.ID, patch); err != nil || !reflect.DeepEqual(replay, wantReplay) {
 		t.Fatalf("retry: %+v, %v", replay, err)
 	}
 	written := change.Tasks[0]

@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   UI["桌面界面<br/>Vue 3 + 混合 Canvas 2D LOD"] <--> Core["本地 Go 核心 (127.0.0.1)<br/>256 步 SSE · FTS5 · 开放格式"]
-  Core <--> DB[("SQLite WAL 双连接池<br/>workspace.db (schema v12)")]
+  Core <--> DB[("SQLite WAL 双连接池<br/>workspace.db (schema v13)")]
   Core <--> Sync["无服务器 Op-Log 同步<br/>本地目录 · WebDAV · S3 (AES-256-GCM)<br/>Git 友好 JSONL"]
   DB --> Snap[".parallel 完整快照 (VACUUM INTO)<br/>Markdown · XMind · OPML · Mermaid · HTML"]
 ```
@@ -16,7 +16,7 @@ flowchart LR
 
 > **重要提示**：切勿直接将运行中的 `workspace.db` 放进 iCloud Drive、Dropbox 或 Syncthing 目录——网盘裸同步活跃 SQLite 数据库会导致损坏。Weave 通过专用的 Op-Log 增量同步引擎安全解决跨设备同步。
 
-- **底层机制**：Schema v12 采用 **Base-62 分数索引（`sort_key`）**（单次同级重排仅改 1 行）、追加式 **`op_log`**、**20 节点向量时钟**、实体级 **LWW / Delete-Wins** 冲突合并与 **SHA-256 图片去重**。
+- **底层机制**：Schema v13 采用 **Base-62 分数索引（`sort_key`）**（单次同级重排仅改 1 行）、追加式 **`op_log`**、**20 节点向量时钟**、实体级 **LWW / Delete-Wins** 冲突合并与 **SHA-256 图片去重**。
 - **自带存储后端（设置 → 数据与同步）**：
   - **本地同步目录（LocalDir）**：指向任意由 **iCloud Drive**、**Syncthing** 或 **Dropbox** 同步的文件夹即可。
   - **WebDAV**：直连 Nextcloud、OwnCloud 或任意标准 WebDAV 服务。
@@ -47,11 +47,11 @@ flowchart LR
 | **Debian 12 安装提示缺少依赖库** | 请使用 `sudo apt update && sudo apt install ./weave_*.deb`（而非裸 `dpkg -i`）自动补齐 GTK 3、WebKitGTK 4.1 与 SQLite 3.40.1+。 |
 | **可以把 `workspace.db` 直接放进 iCloud Drive 或 Dropbox 同步吗？** | 不可以——裸同步活跃 SQLite 数据库会导致损坏。请在 **设置 → 数据与同步** 选择「本地目录」，指向 iCloud Drive / Syncthing / Dropbox 中的同步文件夹，由 Weave 通过安全的 Op-Log 增量交换数据。 |
 | **端口 `47633`（或 `47634` / `47635`）被占用** | 先彻底退出已运行的 Weave 实例（<kbd>⌘</kbd>+<kbd>Q</kbd>）；命令行直接运行时可传入 `-port 0` 自动分配空闲端口。 |
-| **从旧版本（`0.1`–`0.8`）升级** | 首次启动自动迁移数据库至 schema v12，完整保留任务、图片、依赖与顺序；大版本升级前建议先导出 `.parallel` 备份。 |
+| **从旧版本（`0.1`–`0.8`）升级** | 首次启动自动迁移数据库至 schema v13，完整保留任务、图片、依赖与顺序；大版本升级前建议先导出 `.parallel` 备份。 |
 | **Windows / Linux 重启 Weave 后 MCP 客户端断连** | 在 **设置 → Agent** 开启 **记住本机授权**，并在客户端配置中移除硬编码的 `-port` 参数，让 `parallel-core agent` 自动从 `runtime.json` 发现当前活跃端口。 |
 
 自动化发布与 GitHub Pages 官网部署说明请见 [CI/CD 与发版流水线](../release-cicd.md)。更多问题欢迎前往 [GitHub Issues](https://github.com/Bistutu/Weave/issues)。
 
 ---
 
-← [接入 AI Agent（MCP v2）](./agent.md) · [文档中心](../index.md)
+← [接入 AI Agent（Weave Agent Standard v1.0.0）](./agent.md) · [文档中心](../index.md)

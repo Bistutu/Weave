@@ -14,29 +14,58 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"parallel/internal/agentcontract"
 	"parallel/internal/runtimeinfo"
 	"parallel/internal/workspace"
 )
 
-const (
-	mcpClientClaude      = "claude"
-	mcpClientCursor      = "cursor"
-	mcpClientCodex       = "codex"
-	mcpClientAntigravity = "antigravity"
-)
+// int64ListFlag parses repeatable (or comma-separated) positive integer flags.
+type int64ListFlag []int64
 
-var supportedMCPClients = []string{
-	mcpClientClaude,
-	mcpClientCursor,
-	mcpClientCodex,
-	mcpClientAntigravity,
+func (f *int64ListFlag) String() string {
+	parts := make([]string, len(*f))
+	for i, v := range *f {
+		parts[i] = strconv.FormatInt(v, 10)
+	}
+	return strings.Join(parts, ",")
 }
 
-// RunMCP dispatches `weave mcp <install|status>` CLI subcommands.
+func (f *int64ListFlag) Set(raw string) error {
+	for _, part := range strings.Split(raw, ",") {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			return errors.New("--project-id must be a positive integer")
+		}
+		v, err := strconv.ParseInt(trimmed, 10, 64)
+		if err != nil || v <= 0 {
+			return fmt.Errorf("invalid --project-id %q: must be a positive integer", trimmed)
+		}
+		if !slices.Contains(*f, v) {
+			*f = append(*f, v)
+		}
+	}
+	return nil
+}
+
+func supportedClientIDs() []string {
+	clients := agentcontract.Clients()
+	ids := make([]string, len(clients))
+	for i, c := range clients {
+		ids[i] = c.ID
+	}
+	return ids
+}
+
+func supportedClientListText() string {
+	return strings.Join(supportedClientIDs(), "|")
+}
+
+// RunMCP dispatches `weave mcp <install|uninstall|print|status|doctor|schema>` CLI subcommands.
 func RunMCP(ctx context.Context, version string, args []string, stdout io.Writer) error {
 	if stdout == nil {
 		stdout = os.Stdout
@@ -48,111 +77,68 @@ func RunMCP(ctx context.Context, version string, args []string, stdout io.Writer
 	switch args[0] {
 	case "install":
 		return runMCPInstall(ctx, version, args[1:], stdout)
+	case "uninstall":
+		return runMCPUninstall(ctx, version, args[1:], stdout)
+	case "print":
+		return runMCPPrint(ctx, version, args[1:], stdout)
 	case "status":
 		return runMCPStatus(ctx, version, args[1:], stdout)
+	case "doctor":
+		return runMCPDoctor(ctx, version, args[1:], stdout)
+	case "schema":
+		return runMCPSchema(version, args[1:], stdout)
 	default:
-		return fmt.Errorf("unknown mcp subcommand %q (usage: weave mcp <install|status> [flags])", args[0])
+		return fmt.Errorf("unknown mcp subcommand %q (usage: weave mcp <install|uninstall|print|status|doctor|schema> [flags])", args[0])
 	}
 }
 
 func printMCPUsage(w io.Writer) {
+	clients := supportedClientListText()
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  weave mcp install --client claude|cursor|codex|antigravity [--config <path>] [--project-id N] [--write] [--images] [--dry-run] [--db <path>]")
-	fmt.Fprintln(w, "  weave mcp status [--db <path>] [--json]")
+	fmt.Fprintf(w, "  weave mcp install --client %s [--config <path>] [--project-id N ...] [--write] [--images] [--dry-run] [--json] [--db <path>] [--runtime-dir <dir>] [--command <path>] [--demo|--preview]\n", clients)
+	fmt.Fprintf(w, "  weave mcp uninstall --client %s [--config <path>] [--dry-run] [--json] [--demo|--preview]\n", clients)
+	fmt.Fprintf(w, "  weave mcp print --client %s [--db <path>] [--runtime-dir <dir>] [--project-id N ...] [--write] [--images] [--command <path>] [--json] [--demo|--preview]\n", clients)
+	fmt.Fprintln(w, "  weave mcp status [--db <path>] [--runtime-dir <dir>] [--demo|--preview] [--json]")
+	fmt.Fprintln(w, "  weave mcp doctor [--db <path>] [--runtime-dir <dir>] [--demo|--preview] [--json]")
+	fmt.Fprintln(w, "  weave mcp schema [--json]")
 }
 
-type mcpInstallOptions struct {
-	Client     string
-	ConfigPath string
-	DBPath     string
-	RuntimeDir string
-	Command    string
-	ProjectID  int64
-	Write      bool
-	Images     bool
-	DryRun     bool
-	Demo       bool
-	Preview    bool
+func writeJSONIndented(w io.Writer, value any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(value)
 }
 
-type mcpInstallResult struct {
-	Client      string   `json:"client"`
-	ServerName  string   `json:"serverName"`
-	ConfigPath  string   `json:"configPath"`
-	BackupPath  string   `json:"backupPath,omitempty"`
-	GrantPath   string   `json:"grantPath"`
-	ProjectIDs  []int64  `json:"projectIds"`
-	AllowWrite  bool     `json:"allowWrite"`
-	AllowImages bool     `json:"allowImages"`
-	DryRun      bool     `json:"dryRun"`
-	Preview     string   `json:"preview,omitempty"`
-	Command     string   `json:"command"`
-	Args        []string `json:"args"`
-}
-
-func runMCPInstall(ctx context.Context, _ string, args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("weave mcp install", flag.ContinueOnError)
-	fs.SetOutput(stdout)
-	var opts mcpInstallOptions
-	fs.StringVar(&opts.Client, "client", "", "target MCP client: claude, cursor, codex, or antigravity")
-	fs.StringVar(&opts.ConfigPath, "config", "", "explicit path to the client's MCP config file")
-	fs.StringVar(&opts.DBPath, "db", "", "path to workspace SQLite database")
-	fs.StringVar(&opts.RuntimeDir, "runtime-dir", "", "explicit runtime directory for agent-grant.json and runtime.json")
-	fs.StringVar(&opts.Command, "command", "", "explicit path to the weave binary")
-	fs.Int64Var(&opts.ProjectID, "project-id", 0, "project ID to grant access to")
-	fs.BoolVar(&opts.Write, "write", false, "grant write permissions (claim, update, submit, batch-mutate)")
-	fs.BoolVar(&opts.Images, "images", false, "grant task image read/attach permissions")
-	fs.BoolVar(&opts.DryRun, "dry-run", false, "print planned grant and merged config without modifying files")
-	fs.BoolVar(&opts.Demo, "demo", false, "target the isolated Weave Demo workspace")
-	fs.BoolVar(&opts.Preview, "preview", false, "target the isolated Weave Preview workspace")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if fs.NArg() != 0 {
-		return errors.New("unexpected positional arguments (usage: weave mcp install --client claude|cursor|codex|antigravity [flags])")
-	}
-	res, err := executeMCPInstall(ctx, opts)
-	if err != nil {
-		return err
-	}
+func permissionModeText(allowWrite, allowImages bool) string {
 	mode := "read-only"
-	if res.AllowWrite {
+	if allowWrite {
 		mode = "read-write"
 	}
-	if res.AllowImages {
+	if allowImages {
 		mode += "+images"
 	}
-	if res.DryRun {
-		fmt.Fprintf(stdout, "[dry-run] Weave MCP install for %s\n", res.Client)
-		fmt.Fprintf(stdout, "  Server:     %s\n", res.ServerName)
-		fmt.Fprintf(stdout, "  Grant:      %s (projects=%v, permissions=%s)\n", res.GrantPath, res.ProjectIDs, mode)
-		fmt.Fprintf(stdout, "  Config:     %s\n", res.ConfigPath)
-		fmt.Fprintf(stdout, "\n--- Merged Config Preview ---\n%s", res.Preview)
-		if !strings.HasSuffix(res.Preview, "\n") {
-			fmt.Fprintln(stdout)
-		}
-		return nil
+	return mode
+}
+
+func sanitizeSecretText(text, secret string) string {
+	if secret == "" || text == "" {
+		return text
 	}
-	fmt.Fprintf(stdout, "Installed Weave MCP server for %s\n", res.Client)
-	fmt.Fprintf(stdout, "  Server:     %s\n", res.ServerName)
-	fmt.Fprintf(stdout, "  Grant:      %s (0600, projects=%v, permissions=%s)\n", res.GrantPath, res.ProjectIDs, mode)
-	fmt.Fprintf(stdout, "  Config:     %s\n", res.ConfigPath)
-	if res.BackupPath != "" {
-		fmt.Fprintf(stdout, "  Backup:     %s\n", res.BackupPath)
-	}
-	return nil
+	return strings.ReplaceAll(text, secret, redactToken(secret))
 }
 
 func isValidMCPClient(client string) bool {
-	switch client {
-	case mcpClientClaude, mcpClientCursor, mcpClientCodex, mcpClientAntigravity:
-		return true
-	default:
-		return false
+	_, ok := agentcontract.LookupClient(client)
+	return ok
+}
+
+func resolveClientSpec(raw string) (agentcontract.ClientSpec, error) {
+	spec, ok := agentcontract.LookupClient(raw)
+	if !ok {
+		return agentcontract.ClientSpec{}, fmt.Errorf("invalid --client %q: must be one of %s", raw, strings.Join(supportedClientIDs(), ", "))
 	}
+	return spec, nil
 }
 
 func serverNameForProfile(demo, preview bool) string {
@@ -162,8 +148,39 @@ func serverNameForProfile(demo, preview bool) string {
 	case demo:
 		return "parallel-demo"
 	default:
-		return "weave"
+		return agentcontract.ServerName
 	}
+}
+
+func buildLaunchArgs(demo, preview, customRuntime bool, runtimeDir string, allowWrite, allowImages bool) []string {
+	mcpArgs := []string{"agent"}
+	switch {
+	case preview:
+		mcpArgs = append(mcpArgs, "-preview")
+	case demo:
+		mcpArgs = append(mcpArgs, "-demo")
+	}
+	if customRuntime && runtimeDir != "" {
+		mcpArgs = append(mcpArgs, "-runtime-dir", runtimeDir)
+	}
+	if !allowWrite {
+		mcpArgs = append(mcpArgs, "-read-only")
+	}
+	if allowImages {
+		mcpArgs = append(mcpArgs, "-allow-images")
+	}
+	return mcpArgs
+}
+
+func resolveWeaveCommand(explicit string) string {
+	command := strings.TrimSpace(explicit)
+	if command != "" {
+		return command
+	}
+	if exe, exeErr := os.Executable(); exeErr == nil && exe != "" {
+		return exe
+	}
+	return "weave"
 }
 
 func resolveWorkspaceAndRuntime(dbFlag, runtimeDirFlag string, demo, preview bool) (dbPath, runtimeDir string, customRuntime bool, err error) {
@@ -229,12 +246,16 @@ func expandUserPath(raw string) string {
 }
 
 func defaultClientConfigPath(clientName string) (string, error) {
+	spec, ok := agentcontract.LookupClient(clientName)
+	if !ok {
+		return "", fmt.Errorf("unsupported MCP client %q (choose %s)", clientName, strings.Join(supportedClientIDs(), ", "))
+	}
 	home, err := os.UserHomeDir()
-	if err != nil {
+	if err != nil && spec.ID != "vscode" {
 		return "", err
 	}
-	switch clientName {
-	case mcpClientClaude:
+	switch spec.ID {
+	case "claude":
 		switch runtime.GOOS {
 		case "darwin":
 			return filepath.Join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"), nil
@@ -251,14 +272,18 @@ func defaultClientConfigPath(clientName string) (string, error) {
 			}
 			return filepath.Join(cfgDir, "Claude", "claude_desktop_config.json"), nil
 		}
-	case mcpClientCursor:
+	case "claude-code":
+		return filepath.Join(home, ".claude.json"), nil
+	case "cursor":
 		return filepath.Join(home, ".cursor", "mcp.json"), nil
-	case mcpClientAntigravity:
-		return filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), nil
-	case mcpClientCodex:
+	case "codex":
 		return filepath.Join(home, ".codex", "config.toml"), nil
+	case "vscode":
+		return filepath.Abs(filepath.Join(".vscode", "mcp.json"))
+	case "antigravity":
+		return filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), nil
 	default:
-		return "", fmt.Errorf("unsupported MCP client %q (choose claude, cursor, codex, or antigravity)", clientName)
+		return "", fmt.Errorf("unsupported MCP client %q (choose %s)", clientName, strings.Join(supportedClientIDs(), ", "))
 	}
 }
 
@@ -278,25 +303,46 @@ func isValidGrantToken(token string) bool {
 	return err == nil
 }
 
-func resolveInstallProjectIDs(ctx context.Context, dbPath string, requestedID int64, existing runtimeinfo.PersistedGrant, existingFound bool) ([]int64, error) {
+func mergeRequestedProjectIDs(single int64, list []int64) ([]int64, error) {
+	var out []int64
+	if single < 0 {
+		return nil, errors.New("--project-id must be a positive integer")
+	}
+	if single > 0 {
+		out = append(out, single)
+	}
+	for _, id := range list {
+		if id <= 0 {
+			return nil, errors.New("--project-id must be a positive integer")
+		}
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func resolveInstallProjectIDs(ctx context.Context, dbPath string, requestedIDs []int64, existing runtimeinfo.PersistedGrant, existingFound bool) ([]int64, error) {
 	dbExists := false
 	if dbPath != "" {
 		if st, err := os.Stat(dbPath); err == nil && !st.IsDir() {
 			dbExists = true
 		}
 	}
-	if requestedID > 0 {
+	if len(requestedIDs) > 0 {
 		if dbExists {
 			store, err := workspace.Open(ctx, dbPath)
 			if err != nil {
 				return nil, fmt.Errorf("open workspace database %s: %w", dbPath, err)
 			}
 			defer store.Close()
-			if _, err := store.AgentProject(ctx, requestedID); err != nil {
-				return nil, fmt.Errorf("project %d not found in %s: %w", requestedID, dbPath, err)
+			for _, id := range requestedIDs {
+				if _, err := store.AgentProject(ctx, id); err != nil {
+					return nil, fmt.Errorf("project %d not found in %s: %w", id, dbPath, err)
+				}
 			}
 		}
-		return []int64{requestedID}, nil
+		return slices.Clone(requestedIDs), nil
 	}
 
 	var existingIDs []int64
@@ -340,13 +386,103 @@ func resolveInstallProjectIDs(ctx context.Context, dbPath string, requestedID in
 	return []int64{1}, nil
 }
 
-func executeMCPInstall(ctx context.Context, opts mcpInstallOptions) (mcpInstallResult, error) {
-	clientName := strings.ToLower(strings.TrimSpace(opts.Client))
-	if !isValidMCPClient(clientName) {
-		return mcpInstallResult{}, fmt.Errorf("invalid --client %q: must be one of claude, cursor, codex, antigravity", opts.Client)
+// --- weave mcp install ---
+
+type mcpInstallOptions struct {
+	Client     string
+	ConfigPath string
+	DBPath     string
+	RuntimeDir string
+	Command    string
+	ProjectID  int64
+	ProjectIDs []int64
+	Write      bool
+	Images     bool
+	DryRun     bool
+	JSONOutput bool
+	Demo       bool
+	Preview    bool
+}
+
+type mcpInstallResult struct {
+	Client      string   `json:"client"`
+	ServerName  string   `json:"serverName"`
+	ConfigPath  string   `json:"configPath"`
+	BackupPath  string   `json:"backupPath,omitempty"`
+	GrantPath   string   `json:"grantPath"`
+	ProjectIDs  []int64  `json:"projectIds"`
+	AllowWrite  bool     `json:"allowWrite"`
+	AllowImages bool     `json:"allowImages"`
+	DryRun      bool     `json:"dryRun"`
+	Preview     string   `json:"preview,omitempty"`
+	Command     string   `json:"command"`
+	Args        []string `json:"args"`
+}
+
+func runMCPInstall(ctx context.Context, _ string, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("weave mcp install", flag.ContinueOnError)
+	fs.SetOutput(stdout)
+	var opts mcpInstallOptions
+	var projectIDs int64ListFlag
+	fs.StringVar(&opts.Client, "client", "", fmt.Sprintf("target MCP client: %s", strings.Join(supportedClientIDs(), ", ")))
+	fs.StringVar(&opts.ConfigPath, "config", "", "explicit path to the client's MCP config file")
+	fs.StringVar(&opts.DBPath, "db", "", "path to workspace SQLite database")
+	fs.StringVar(&opts.RuntimeDir, "runtime-dir", "", "explicit runtime directory for agent-grant.json and runtime.json")
+	fs.StringVar(&opts.Command, "command", "", "explicit path to the weave binary")
+	fs.Var(&projectIDs, "project-id", "project ID to grant access to (repeatable)")
+	fs.BoolVar(&opts.Write, "write", false, "grant write permissions (claim, update, release, focus, submit, batch-mutate)")
+	fs.BoolVar(&opts.Images, "images", false, "grant task image read/attach permissions")
+	fs.BoolVar(&opts.DryRun, "dry-run", false, "print planned grant and merged config without modifying files")
+	fs.BoolVar(&opts.JSONOutput, "json", false, "output result as JSON")
+	fs.BoolVar(&opts.Demo, "demo", false, "target the isolated Weave Demo workspace")
+	fs.BoolVar(&opts.Preview, "preview", false, "target the isolated Weave Preview workspace")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
 	}
-	if opts.ProjectID < 0 {
-		return mcpInstallResult{}, errors.New("--project-id must be a positive integer")
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments (usage: weave mcp install --client %s [flags])", supportedClientListText())
+	}
+	opts.ProjectIDs = []int64(projectIDs)
+	res, err := executeMCPInstall(ctx, opts)
+	if err != nil {
+		return err
+	}
+	if opts.JSONOutput {
+		return writeJSONIndented(stdout, res)
+	}
+	mode := permissionModeText(res.AllowWrite, res.AllowImages)
+	if res.DryRun {
+		fmt.Fprintf(stdout, "[dry-run] Weave MCP install for %s\n", res.Client)
+		fmt.Fprintf(stdout, "  Server:     %s\n", res.ServerName)
+		fmt.Fprintf(stdout, "  Grant:      %s (projects=%v, permissions=%s)\n", res.GrantPath, res.ProjectIDs, mode)
+		fmt.Fprintf(stdout, "  Config:     %s\n", res.ConfigPath)
+		fmt.Fprintf(stdout, "\n--- Merged Config Preview ---\n%s", res.Preview)
+		if !strings.HasSuffix(res.Preview, "\n") {
+			fmt.Fprintln(stdout)
+		}
+		return nil
+	}
+	fmt.Fprintf(stdout, "Installed Weave MCP server for %s\n", res.Client)
+	fmt.Fprintf(stdout, "  Server:     %s\n", res.ServerName)
+	fmt.Fprintf(stdout, "  Grant:      %s (0600, projects=%v, permissions=%s)\n", res.GrantPath, res.ProjectIDs, mode)
+	fmt.Fprintf(stdout, "  Config:     %s\n", res.ConfigPath)
+	if res.BackupPath != "" {
+		fmt.Fprintf(stdout, "  Backup:     %s\n", res.BackupPath)
+	}
+	return nil
+}
+
+func executeMCPInstall(ctx context.Context, opts mcpInstallOptions) (mcpInstallResult, error) {
+	spec, err := resolveClientSpec(opts.Client)
+	if err != nil {
+		return mcpInstallResult{}, err
+	}
+	requestedIDs, err := mergeRequestedProjectIDs(opts.ProjectID, opts.ProjectIDs)
+	if err != nil {
+		return mcpInstallResult{}, err
 	}
 
 	dbPath, runtimeDir, customRuntime, err := resolveWorkspaceAndRuntime(opts.DBPath, opts.RuntimeDir, opts.Demo, opts.Preview)
@@ -359,7 +495,7 @@ func executeMCPInstall(ctx context.Context, opts mcpInstallOptions) (mcpInstallR
 
 	configPath := expandUserPath(strings.TrimSpace(opts.ConfigPath))
 	if configPath == "" {
-		configPath, err = defaultClientConfigPath(clientName)
+		configPath, err = defaultClientConfigPath(spec.ID)
 		if err != nil {
 			return mcpInstallResult{}, err
 		}
@@ -374,7 +510,7 @@ func executeMCPInstall(ctx context.Context, opts mcpInstallOptions) (mcpInstallR
 	if err != nil {
 		return mcpInstallResult{}, fmt.Errorf("read existing agent grant: %w", err)
 	}
-	projectIDs, err := resolveInstallProjectIDs(ctx, dbPath, opts.ProjectID, existingGrant, existingFound)
+	projectIDs, err := resolveInstallProjectIDs(ctx, dbPath, requestedIDs, existingGrant, existingFound)
 	if err != nil {
 		return mcpInstallResult{}, err
 	}
@@ -389,32 +525,9 @@ func executeMCPInstall(ctx context.Context, opts mcpInstallOptions) (mcpInstallR
 		}
 	}
 
-	command := strings.TrimSpace(opts.Command)
-	if command == "" {
-		if exe, exeErr := os.Executable(); exeErr == nil && exe != "" {
-			command = exe
-		} else {
-			command = "weave"
-		}
-	}
-
+	command := resolveWeaveCommand(opts.Command)
 	serverName := serverNameForProfile(opts.Demo, opts.Preview)
-	mcpArgs := []string{"agent"}
-	switch {
-	case opts.Preview:
-		mcpArgs = append(mcpArgs, "-preview")
-	case opts.Demo:
-		mcpArgs = append(mcpArgs, "-demo")
-	}
-	if customRuntime {
-		mcpArgs = append(mcpArgs, "-runtime-dir", runtimeDir)
-	}
-	if !opts.Write {
-		mcpArgs = append(mcpArgs, "-read-only")
-	}
-	if opts.Images {
-		mcpArgs = append(mcpArgs, "-allow-images")
-	}
+	mcpArgs := buildLaunchArgs(opts.Demo, opts.Preview, customRuntime, runtimeDir, opts.Write, opts.Images)
 	env := map[string]string{
 		"WEAVE_AGENT_TOKEN": token,
 	}
@@ -429,18 +542,18 @@ func executeMCPInstall(ctx context.Context, opts mcpInstallOptions) (mcpInstallR
 	}
 
 	var merged []byte
-	if clientName == mcpClientCodex {
+	if spec.Format == "toml" {
 		merged, err = mergeCodexTOMLConfig(existingConfig, serverName, command, mcpArgs, env)
 	} else {
-		merged, err = mergeJSONMCPConfig(existingConfig, serverName, command, mcpArgs, env)
+		merged, err = mergeJSONMCPConfigForRoot(existingConfig, spec.RootKey, serverName, command, mcpArgs, env)
 	}
 	if err != nil {
-		return mcpInstallResult{}, fmt.Errorf("merge %s config %s: %w", clientName, configPath, err)
+		return mcpInstallResult{}, fmt.Errorf("merge %s config %s: %w", spec.ID, configPath, err)
 	}
 
 	grantPath := filepath.Join(runtimeDir, runtimeinfo.GrantFileName)
 	res := mcpInstallResult{
-		Client:      clientName,
+		Client:      spec.ID,
 		ServerName:  serverName,
 		ConfigPath:  configPath,
 		GrantPath:   grantPath,
@@ -485,6 +598,572 @@ func executeMCPInstall(ctx context.Context, opts mcpInstallOptions) (mcpInstallR
 	return res, nil
 }
 
+// --- weave mcp uninstall ---
+
+type mcpUninstallOptions struct {
+	Client     string
+	ConfigPath string
+	DryRun     bool
+	JSONOutput bool
+	Demo       bool
+	Preview    bool
+}
+
+type mcpUninstallResult struct {
+	Client     string `json:"client"`
+	ServerName string `json:"serverName"`
+	ConfigPath string `json:"configPath"`
+	BackupPath string `json:"backupPath,omitempty"`
+	Removed    bool   `json:"removed"`
+	DryRun     bool   `json:"dryRun"`
+	Preview    string `json:"preview,omitempty"`
+}
+
+func runMCPUninstall(_ context.Context, _ string, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("weave mcp uninstall", flag.ContinueOnError)
+	fs.SetOutput(stdout)
+	var opts mcpUninstallOptions
+	fs.StringVar(&opts.Client, "client", "", fmt.Sprintf("target MCP client: %s", strings.Join(supportedClientIDs(), ", ")))
+	fs.StringVar(&opts.ConfigPath, "config", "", "explicit path to the client's MCP config file")
+	fs.BoolVar(&opts.DryRun, "dry-run", false, "preview config removal without modifying files")
+	fs.BoolVar(&opts.JSONOutput, "json", false, "output result as JSON")
+	fs.BoolVar(&opts.Demo, "demo", false, "target the isolated Weave Demo workspace")
+	fs.BoolVar(&opts.Preview, "preview", false, "target the isolated Weave Preview workspace")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments (usage: weave mcp uninstall --client %s [flags])", supportedClientListText())
+	}
+	res, err := executeMCPUninstall(opts)
+	if err != nil {
+		return err
+	}
+	if opts.JSONOutput {
+		return writeJSONIndented(stdout, res)
+	}
+	if !res.Removed {
+		fmt.Fprintf(stdout, "Weave MCP server %q is not registered in %s (%s)\n", res.ServerName, res.Client, res.ConfigPath)
+		return nil
+	}
+	if res.DryRun {
+		fmt.Fprintf(stdout, "[dry-run] Would remove %q from %s (%s)\n", res.ServerName, res.Client, res.ConfigPath)
+		fmt.Fprintf(stdout, "\n--- Updated Config Preview ---\n%s", res.Preview)
+		if !strings.HasSuffix(res.Preview, "\n") {
+			fmt.Fprintln(stdout)
+		}
+		return nil
+	}
+	fmt.Fprintf(stdout, "Removed Weave MCP server %q from %s\n", res.ServerName, res.Client)
+	fmt.Fprintf(stdout, "  Config:     %s\n", res.ConfigPath)
+	if res.BackupPath != "" {
+		fmt.Fprintf(stdout, "  Backup:     %s\n", res.BackupPath)
+	}
+	fmt.Fprintln(stdout, "  Note:       agent-grant.json was left intact (other clients may share it).")
+	return nil
+}
+
+func executeMCPUninstall(opts mcpUninstallOptions) (mcpUninstallResult, error) {
+	if opts.Demo && opts.Preview {
+		return mcpUninstallResult{}, errors.New("--demo and --preview use separate workspaces")
+	}
+	spec, err := resolveClientSpec(opts.Client)
+	if err != nil {
+		return mcpUninstallResult{}, err
+	}
+	configPath := expandUserPath(strings.TrimSpace(opts.ConfigPath))
+	if configPath == "" {
+		configPath, err = defaultClientConfigPath(spec.ID)
+		if err != nil {
+			return mcpUninstallResult{}, err
+		}
+	} else {
+		configPath, err = filepath.Abs(configPath)
+		if err != nil {
+			return mcpUninstallResult{}, err
+		}
+	}
+	serverName := serverNameForProfile(opts.Demo, opts.Preview)
+	res := mcpUninstallResult{
+		Client:     spec.ID,
+		ServerName: serverName,
+		ConfigPath: configPath,
+		DryRun:     opts.DryRun,
+	}
+
+	existing, err := os.ReadFile(configPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return res, nil
+	}
+	if err != nil {
+		return mcpUninstallResult{}, fmt.Errorf("read target config %s: %w", configPath, err)
+	}
+
+	var updated []byte
+	var removed bool
+	if spec.Format == "toml" {
+		updated, removed = removeCodexTOMLConfig(existing, serverName)
+	} else {
+		updated, removed, err = removeJSONMCPConfigForRoot(existing, spec.RootKey, serverName)
+		if err != nil {
+			return mcpUninstallResult{}, fmt.Errorf("update %s config %s: %w", spec.ID, configPath, err)
+		}
+	}
+	res.Removed = removed
+	if !removed {
+		return res, nil
+	}
+	if opts.DryRun {
+		res.Preview = string(updated)
+		return res, nil
+	}
+	backupPath := configPath + ".bak"
+	if err := writeFileAtomically(backupPath, existing, 0600); err != nil {
+		return mcpUninstallResult{}, fmt.Errorf("write config backup %s: %w", backupPath, err)
+	}
+	res.BackupPath = backupPath
+	if err := writeFileAtomically(configPath, updated, 0600); err != nil {
+		return mcpUninstallResult{}, fmt.Errorf("write client config %s: %w", configPath, err)
+	}
+	return res, nil
+}
+
+// --- weave mcp print ---
+
+type mcpPrintOptions struct {
+	Client     string
+	DBPath     string
+	RuntimeDir string
+	Command    string
+	ProjectIDs []int64
+	Write      bool
+	Images     bool
+	Demo       bool
+	Preview    bool
+	JSONOutput bool
+}
+
+type mcpPrintResult struct {
+	Client       string   `json:"client"`
+	Format       string   `json:"format"`
+	RootKey      string   `json:"rootKey"`
+	ServerName   string   `json:"serverName"`
+	ConfigPath   string   `json:"configPath"`
+	Command      string   `json:"command"`
+	Args         []string `json:"args"`
+	ProjectIDs   []int64  `json:"projectIds,omitempty"`
+	AllowWrite   bool     `json:"allowWrite"`
+	AllowImages  bool     `json:"allowImages"`
+	TokenPreview string   `json:"tokenPreview,omitempty"`
+	TokenWarning string   `json:"tokenWarning,omitempty"`
+	HasLiveToken bool     `json:"hasLiveToken"`
+	Snippet      string   `json:"snippet"`
+}
+
+func runMCPPrint(_ context.Context, _ string, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("weave mcp print", flag.ContinueOnError)
+	fs.SetOutput(stdout)
+	var opts mcpPrintOptions
+	var projectIDs int64ListFlag
+	fs.StringVar(&opts.Client, "client", "", fmt.Sprintf("target MCP client: %s", strings.Join(supportedClientIDs(), ", ")))
+	fs.StringVar(&opts.DBPath, "db", "", "path to workspace SQLite database")
+	fs.StringVar(&opts.RuntimeDir, "runtime-dir", "", "explicit runtime directory")
+	fs.StringVar(&opts.Command, "command", "", "explicit path to the weave binary")
+	fs.Var(&projectIDs, "project-id", "project ID context (repeatable)")
+	fs.BoolVar(&opts.Write, "write", false, "omit -read-only in printed launch args")
+	fs.BoolVar(&opts.Images, "images", false, "include -allow-images in printed launch args")
+	fs.BoolVar(&opts.Demo, "demo", false, "target the isolated Weave Demo workspace")
+	fs.BoolVar(&opts.Preview, "preview", false, "target the isolated Weave Preview workspace")
+	fs.BoolVar(&opts.JSONOutput, "json", false, "output snippet and metadata as JSON")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments (usage: weave mcp print --client %s [flags])", supportedClientListText())
+	}
+	opts.ProjectIDs = []int64(projectIDs)
+	res, err := buildMCPPrintResult(opts)
+	if err != nil {
+		return err
+	}
+	if opts.JSONOutput {
+		return writeJSONIndented(stdout, res)
+	}
+	if res.TokenWarning != "" {
+		fmt.Fprintf(stdout, "# %s (token=%s)\n", res.TokenWarning, res.TokenPreview)
+	}
+	fmt.Fprintf(stdout, "# Target: %s (%s)\n", res.Client, res.ConfigPath)
+	fmt.Fprint(stdout, res.Snippet)
+	if !strings.HasSuffix(res.Snippet, "\n") {
+		fmt.Fprintln(stdout)
+	}
+	return nil
+}
+
+func buildMCPPrintResult(opts mcpPrintOptions) (mcpPrintResult, error) {
+	spec, err := resolveClientSpec(opts.Client)
+	if err != nil {
+		return mcpPrintResult{}, err
+	}
+	_, runtimeDir, customRuntime, err := resolveWorkspaceAndRuntime(opts.DBPath, opts.RuntimeDir, opts.Demo, opts.Preview)
+	if err != nil {
+		return mcpPrintResult{}, err
+	}
+	configPath, err := defaultClientConfigPath(spec.ID)
+	if err != nil {
+		return mcpPrintResult{}, err
+	}
+	command := resolveWeaveCommand(opts.Command)
+	serverName := serverNameForProfile(opts.Demo, opts.Preview)
+	mcpArgs := buildLaunchArgs(opts.Demo, opts.Preview, customRuntime, runtimeDir, opts.Write, opts.Images)
+
+	tokenValue := "<ENABLE_MCP_IN_WEAVE_SETTINGS>"
+	hasLiveToken := false
+	tokenPreview := ""
+	tokenWarning := "Placeholder token shown; enable MCP in Weave settings or run `weave mcp install` to generate agent-grant.json."
+	if grant, found, gerr := runtimeinfo.ReadGrant(runtimeDir); gerr == nil && found && grant.Enabled && isValidGrantToken(grant.Token) {
+		tokenValue = grant.Token
+		hasLiveToken = true
+		tokenPreview = redactToken(grant.Token)
+		tokenWarning = "Snippet contains live WEAVE_AGENT_TOKEN from agent-grant.json; do not commit this config to source control."
+	}
+	env := map[string]string{"WEAVE_AGENT_TOKEN": tokenValue}
+
+	var snippet []byte
+	if spec.Format == "toml" {
+		snippet = []byte(formatCodexServerTOML(serverName, command, mcpArgs, env))
+	} else {
+		snippet, err = mergeJSONMCPConfigForRoot(nil, spec.RootKey, serverName, command, mcpArgs, env)
+		if err != nil {
+			return mcpPrintResult{}, err
+		}
+	}
+
+	return mcpPrintResult{
+		Client:       spec.ID,
+		Format:       spec.Format,
+		RootKey:      spec.RootKey,
+		ServerName:   serverName,
+		ConfigPath:   configPath,
+		Command:      command,
+		Args:         mcpArgs,
+		ProjectIDs:   slices.Clone(opts.ProjectIDs),
+		AllowWrite:   opts.Write,
+		AllowImages:  opts.Images,
+		TokenPreview: tokenPreview,
+		TokenWarning: tokenWarning,
+		HasLiveToken: hasLiveToken,
+		Snippet:      string(snippet),
+	}, nil
+}
+
+// --- weave mcp schema ---
+
+func runMCPSchema(version string, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("weave mcp schema", flag.ContinueOnError)
+	fs.SetOutput(stdout)
+	jsonFlag := fs.Bool("json", true, "output Weave Agent Standard manifest as JSON")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("unexpected positional arguments (usage: weave mcp schema [--json])")
+	}
+	_ = jsonFlag
+	manifest := agentcontract.BuildManifest(version, 0, false)
+	return writeJSONIndented(stdout, manifest)
+}
+
+// --- weave mcp doctor ---
+
+type mcpDoctorCheck struct {
+	Name    string `json:"name"`
+	Status  string `json:"status"` // pass | warn | fail
+	Message string `json:"message"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+type mcpDoctorReport struct {
+	OK              bool             `json:"ok"`
+	Status          string           `json:"status"` // pass | warn | fail
+	ServerName      string           `json:"serverName"`
+	StandardVersion string           `json:"standardVersion"`
+	SchemaVersion   int              `json:"schemaVersion"`
+	RuntimeDir      string           `json:"runtimeDir"`
+	TokenPreview    string           `json:"tokenPreview,omitempty"`
+	Checks          []mcpDoctorCheck `json:"checks"`
+}
+
+type mcpDoctorOptions struct {
+	DBPath      string
+	RuntimeDir  string
+	Demo        bool
+	Preview     bool
+	JSONOutput  bool
+	ClientPaths map[string]string
+}
+
+func runMCPDoctor(ctx context.Context, _ string, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("weave mcp doctor", flag.ContinueOnError)
+	fs.SetOutput(stdout)
+	var opts mcpDoctorOptions
+	fs.StringVar(&opts.DBPath, "db", "", "path to workspace SQLite database")
+	fs.StringVar(&opts.RuntimeDir, "runtime-dir", "", "explicit runtime directory")
+	fs.BoolVar(&opts.Demo, "demo", false, "diagnose the isolated Weave Demo workspace")
+	fs.BoolVar(&opts.Preview, "preview", false, "diagnose the isolated Weave Preview workspace")
+	fs.BoolVar(&opts.JSONOutput, "json", false, "output diagnostics as JSON")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("unexpected positional arguments (usage: weave mcp doctor [--db <path>] [--runtime-dir <dir>] [--demo|--preview] [--json])")
+	}
+	report, err := collectMCPDoctor(ctx, opts)
+	if err != nil {
+		return err
+	}
+	if opts.JSONOutput {
+		return writeJSONIndented(stdout, report)
+	}
+	writeMCPDoctorHuman(stdout, report)
+	return nil
+}
+
+func checkPrivateFilePerm(path string, expected os.FileMode) (status, msg string) {
+	if runtime.GOOS == "windows" {
+		return "pass", "permissions check skipped on Windows"
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return "fail", err.Error()
+	}
+	perm := st.Mode().Perm()
+	if perm != expected {
+		return "warn", fmt.Sprintf("permissions are %04o (expected %04o)", perm, expected)
+	}
+	return "pass", fmt.Sprintf("permissions %04o", perm)
+}
+
+func probeLocalCapabilities(ctx context.Context, port int, token string) (capabilitiesResponse, int, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+apiPrefix+"/capabilities", nil)
+	if err != nil {
+		return capabilitiesResponse{}, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	c := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := c.Do(req)
+	if err != nil {
+		return capabilitiesResponse{}, 0, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return capabilitiesResponse{}, resp.StatusCode, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		apiErr := parseAPIErrorBody(resp.StatusCode, raw)
+		return capabilitiesResponse{}, resp.StatusCode, errors.New(sanitizeSecretText(apiErr.Error(), token))
+	}
+	var caps capabilitiesResponse
+	if err := json.Unmarshal(raw, &caps); err != nil {
+		return capabilitiesResponse{}, resp.StatusCode, err
+	}
+	return caps, resp.StatusCode, nil
+}
+
+func collectMCPDoctor(ctx context.Context, opts mcpDoctorOptions) (mcpDoctorReport, error) {
+	_, runtimeDir, _, err := resolveWorkspaceAndRuntime(opts.DBPath, opts.RuntimeDir, opts.Demo, opts.Preview)
+	if err != nil {
+		return mcpDoctorReport{}, err
+	}
+	report := mcpDoctorReport{
+		OK:              true,
+		Status:          "pass",
+		ServerName:      serverNameForProfile(opts.Demo, opts.Preview),
+		StandardVersion: agentcontract.StandardVersion,
+		SchemaVersion:   agentcontract.SchemaVersion,
+		RuntimeDir:      runtimeDir,
+	}
+	add := func(name, status, message, detail string) {
+		report.Checks = append(report.Checks, mcpDoctorCheck{
+			Name:    name,
+			Status:  status,
+			Message: message,
+			Detail:  detail,
+		})
+		if status == "fail" {
+			report.OK = false
+			report.Status = "fail"
+		} else if status == "warn" && report.Status == "pass" {
+			report.Status = "warn"
+		}
+	}
+
+	// 1. Runtime directory permissions.
+	if st, serr := os.Stat(runtimeDir); serr != nil {
+		if errors.Is(serr, os.ErrNotExist) {
+			add("runtime_dir", "warn", "runtime directory does not exist yet", runtimeDir)
+		} else {
+			add("runtime_dir", "fail", "cannot access runtime directory", serr.Error())
+		}
+	} else if !st.IsDir() {
+		add("runtime_dir", "fail", "runtime path is not a directory", runtimeDir)
+	} else {
+		pStatus, pMsg := checkPrivateFilePerm(runtimeDir, 0700)
+		add("runtime_dir", pStatus, "runtime directory "+pMsg, runtimeDir)
+	}
+
+	// 2. runtime.json check.
+	rtPath := filepath.Join(runtimeDir, runtimeinfo.RuntimeFileName)
+	var rtInfo runtimeinfo.RuntimeInfo
+	rtOK := false
+	rt, rerr := runtimeinfo.ReadRuntime(runtimeDir)
+	if rerr != nil {
+		if errors.Is(rerr, os.ErrNotExist) {
+			add("runtime_file", "fail", "runtime.json not found (is Weave running?)", rtPath)
+		} else {
+			add("runtime_file", "fail", "invalid runtime.json: "+rerr.Error(), rtPath)
+		}
+	} else {
+		rtInfo = rt
+		rtOK = true
+		pStatus, pMsg := checkPrivateFilePerm(rtPath, 0600)
+		detail := fmt.Sprintf("%s (127.0.0.1:%d, pid=%d, protocol=v%s)", rtPath, rt.Port, rt.PID, rt.ProtocolVersion)
+		if pStatus == "warn" {
+			add("runtime_file", "warn", "runtime.json readable, "+pMsg, detail)
+		} else {
+			add("runtime_file", "pass", "runtime.json valid, "+pMsg, detail)
+		}
+	}
+
+	// 3. agent-grant.json check.
+	grantPath := filepath.Join(runtimeDir, runtimeinfo.GrantFileName)
+	var activeToken string
+	grant, found, gerr := runtimeinfo.ReadGrant(runtimeDir)
+	if gerr != nil {
+		add("grant_file", "fail", "invalid agent-grant.json: "+sanitizeSecretText(gerr.Error(), grant.Token), grantPath)
+	} else if !found {
+		add("grant_file", "fail", "agent-grant.json not found (enable MCP in Weave settings or run `weave mcp install`)", grantPath)
+	} else {
+		report.TokenPreview = redactToken(grant.Token)
+		pStatus, pMsg := checkPrivateFilePerm(grantPath, 0600)
+		if !grant.Enabled {
+			add("grant_file", "fail", "agent grant is disabled", grantPath)
+		} else if !isValidGrantToken(grant.Token) {
+			add("grant_file", "fail", "agent grant token is missing or invalid", grantPath)
+		} else {
+			activeToken = grant.Token
+			mode := permissionModeText(grant.AllowWrite, grant.AllowImages)
+			detail := fmt.Sprintf("%s (projects=%v, permissions=%s, token=%s)", grantPath, grantProjectIDs(grant), mode, report.TokenPreview)
+			if pStatus == "warn" {
+				add("grant_file", "warn", "agent-grant.json active, "+pMsg, detail)
+			} else {
+				add("grant_file", "pass", "agent-grant.json active, "+pMsg, detail)
+			}
+		}
+	}
+
+	// 4. Local /api/agent/v1/capabilities reachability & version match.
+	if rtOK && activeToken != "" {
+		caps, statusCode, cerr := probeLocalCapabilities(ctx, rtInfo.Port, activeToken)
+		if cerr != nil {
+			detail := sanitizeSecretText(cerr.Error(), activeToken)
+			if statusCode > 0 {
+				add("capabilities", "fail", fmt.Sprintf("capabilities endpoint returned HTTP %d", statusCode), detail)
+			} else {
+				add("capabilities", "fail", "capabilities endpoint unreachable", detail)
+			}
+			// Fall back to /api/health to pinpoint backend vs token issue.
+			if healthy, herr := probeLocalHealth(ctx, rtInfo.Port); healthy {
+				add("health", "pass", "local /api/health reachable (token or scope mismatch likely)", fmt.Sprintf("http://127.0.0.1:%d/api/health", rtInfo.Port))
+			} else {
+				add("health", "fail", "local /api/health unreachable", herr)
+			}
+		} else {
+			mode := permissionModeText(caps.AllowWrite, caps.AllowImages)
+			detail := fmt.Sprintf("protocol=v%s, standard=%s, schema=v%d, projects=%v, permissions=%s, fts5=%t",
+				caps.ProtocolVersion, caps.StandardVersion, caps.SchemaVersion, caps.ProjectIDs, mode, caps.FTS5)
+			add("capabilities", "pass", "agent capabilities endpoint reachable", detail)
+
+			if caps.ProtocolVersion != agentcontract.HTTPProtocolVersion {
+				add("protocol_version", "warn", fmt.Sprintf("HTTP protocol version mismatch (got %q, expected %q)", caps.ProtocolVersion, agentcontract.HTTPProtocolVersion), detail)
+			}
+			if caps.StandardVersion != "" && caps.StandardVersion != agentcontract.StandardVersion {
+				add("standard_version", "warn", fmt.Sprintf("standard version mismatch (got %q, expected %q)", caps.StandardVersion, agentcontract.StandardVersion), detail)
+			}
+			if caps.SchemaVersion != 0 && caps.SchemaVersion != agentcontract.SchemaVersion {
+				add("schema_version", "warn", fmt.Sprintf("schema version mismatch (got v%d, expected v%d)", caps.SchemaVersion, agentcontract.SchemaVersion), detail)
+			}
+		}
+	} else if rtOK {
+		if healthy, herr := probeLocalHealth(ctx, rtInfo.Port); healthy {
+			add("health", "pass", "local /api/health reachable", fmt.Sprintf("http://127.0.0.1:%d/api/health", rtInfo.Port))
+		} else {
+			add("health", "fail", "local /api/health unreachable", herr)
+		}
+		add("capabilities", "warn", "skipped capabilities probe because no active valid grant was found", grantPath)
+	}
+
+	// 5. Client installation scan.
+	installed := []string{}
+	for _, spec := range agentcontract.Clients() {
+		cfgPath := ""
+		if opts.ClientPaths != nil && opts.ClientPaths[spec.ID] != "" {
+			cfgPath = opts.ClientPaths[spec.ID]
+		} else {
+			cfgPath, _ = defaultClientConfigPath(spec.ID)
+		}
+		if _, found := inspectClientConfigInstalled(spec.ID, cfgPath, report.ServerName); found {
+			installed = append(installed, spec.ID)
+		}
+	}
+	if len(installed) > 0 {
+		add("clients", "pass", fmt.Sprintf("registered in %d client(s): %s", len(installed), strings.Join(installed, ", ")), "")
+	} else {
+		add("clients", "warn", "no MCP client registrations detected in default config paths", "run `weave mcp install --client <id>` to register")
+	}
+	return report, nil
+}
+
+func grantProjectIDs(grant runtimeinfo.PersistedGrant) []int64 {
+	if len(grant.ProjectIDs) > 0 {
+		return grant.ProjectIDs
+	}
+	if grant.ProjectID > 0 {
+		return []int64{grant.ProjectID}
+	}
+	return nil
+}
+
+func writeMCPDoctorHuman(w io.Writer, r mcpDoctorReport) {
+	fmt.Fprintf(w, "Weave MCP Doctor (server: %s, standard: v%s, status: %s)\n", r.ServerName, r.StandardVersion, strings.ToUpper(r.Status))
+	fmt.Fprintf(w, "  Runtime dir: %s\n", r.RuntimeDir)
+	for _, c := range r.Checks {
+		label := strings.ToUpper(c.Status)
+		if c.Detail != "" {
+			fmt.Fprintf(w, "  [%-4s] %-16s %s — %s\n", label, c.Name, c.Message, c.Detail)
+		} else {
+			fmt.Fprintf(w, "  [%-4s] %-16s %s\n", label, c.Name, c.Message)
+		}
+	}
+}
+
+// --- File atomic writes & JSON/TOML config helpers ---
+
 func writeFileAtomically(targetPath string, content []byte, perm os.FileMode) error {
 	dir := filepath.Dir(targetPath)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -522,6 +1201,24 @@ func writeFileAtomically(targetPath string, content []byte, perm os.FileMode) er
 }
 
 func mergeJSONMCPConfig(existing []byte, serverName, command string, args []string, env map[string]string) ([]byte, error) {
+	return mergeJSONMCPConfigForRoot(existing, "mcpServers", serverName, command, args, env)
+}
+
+func marshalJSONUnescaped(root map[string]any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(root); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func mergeJSONMCPConfigForRoot(existing []byte, rootKey, serverName, command string, args []string, env map[string]string) ([]byte, error) {
+	if rootKey == "" {
+		rootKey = "mcpServers"
+	}
 	root := make(map[string]any)
 	trimmed := bytes.TrimSpace(existing)
 	if len(trimmed) > 0 {
@@ -533,26 +1230,58 @@ func mergeJSONMCPConfig(existing []byte, serverName, command string, args []stri
 		}
 	}
 	var servers map[string]any
-	if rawServers, exists := root["mcpServers"]; exists && rawServers != nil {
+	if rawServers, exists := root[rootKey]; exists && rawServers != nil {
 		asMap, ok := rawServers.(map[string]any)
 		if !ok {
-			return nil, errors.New(`existing "mcpServers" field is not a JSON object`)
+			return nil, fmt.Errorf("existing %q field is not a JSON object", rootKey)
 		}
 		servers = asMap
 	} else {
 		servers = make(map[string]any)
 	}
-	servers[serverName] = map[string]any{
+	entry := map[string]any{
 		"command": command,
 		"args":    args,
 		"env":     env,
 	}
-	root["mcpServers"] = servers
-	encoded, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return nil, err
+	if rootKey == "servers" {
+		entry["type"] = "stdio"
 	}
-	return append(encoded, '\n'), nil
+	servers[serverName] = entry
+	root[rootKey] = servers
+	return marshalJSONUnescaped(root)
+}
+
+func removeJSONMCPConfigForRoot(existing []byte, rootKey, serverName string) ([]byte, bool, error) {
+	if rootKey == "" {
+		rootKey = "mcpServers"
+	}
+	trimmed := bytes.TrimSpace(existing)
+	if len(trimmed) == 0 {
+		return existing, false, nil
+	}
+	var root map[string]any
+	if err := json.Unmarshal(trimmed, &root); err != nil {
+		return nil, false, fmt.Errorf("existing JSON is invalid: %w", err)
+	}
+	rawServers, exists := root[rootKey]
+	if !exists || rawServers == nil {
+		return existing, false, nil
+	}
+	servers, ok := rawServers.(map[string]any)
+	if !ok {
+		return nil, false, fmt.Errorf("existing %q field is not a JSON object", rootKey)
+	}
+	if _, found := servers[serverName]; !found {
+		return existing, false, nil
+	}
+	delete(servers, serverName)
+	root[rootKey] = servers
+	encoded, err := marshalJSONUnescaped(root)
+	if err != nil {
+		return nil, false, err
+	}
+	return encoded, true, nil
 }
 
 // parseTOMLSectionHeader extracts the normalized table path if a line is a TOML
@@ -592,10 +1321,7 @@ func isMatchingCodexServerTable(header, serverName string) bool {
 		}
 		parts[i] = p
 	}
-	if len(parts) < 2 || parts[0] != "mcp_servers" || parts[1] != serverName {
-		return false
-	}
-	return len(parts) == 2 || (len(parts) == 3 && parts[2] == "env")
+	return len(parts) >= 2 && parts[0] == "mcp_servers" && parts[1] == serverName
 }
 
 func formatCodexServerTOML(serverName, command string, args []string, env map[string]string) string {
@@ -616,26 +1342,31 @@ func formatCodexServerTOML(serverName, command string, args []string, env map[st
 	return b.String()
 }
 
-func mergeCodexTOMLConfig(existing []byte, serverName, command string, args []string, env map[string]string) ([]byte, error) {
+func stripCodexServerTables(existing []byte, serverName string) (kept []string, removed bool) {
 	normalized := strings.ReplaceAll(string(existing), "\r\n", "\n")
-	var kept []string
-	if strings.TrimSpace(normalized) != "" {
-		lines := strings.Split(normalized, "\n")
-		skip := false
-		for _, line := range lines {
-			if header, ok := parseTOMLSectionHeader(line); ok {
-				skip = isMatchingCodexServerTable(header, serverName)
-			}
-			if !skip {
-				kept = append(kept, line)
+	if strings.TrimSpace(normalized) == "" {
+		return nil, false
+	}
+	skip := false
+	for _, line := range strings.Split(normalized, "\n") {
+		if header, ok := parseTOMLSectionHeader(line); ok {
+			skip = isMatchingCodexServerTable(header, serverName)
+			if skip {
+				removed = true
 			}
 		}
+		if !skip {
+			kept = append(kept, line)
+		}
 	}
-	// Trim trailing blank lines so repeated merges stay clean and deterministic.
 	for len(kept) > 0 && strings.TrimSpace(kept[len(kept)-1]) == "" {
 		kept = kept[:len(kept)-1]
 	}
+	return kept, removed
+}
 
+func mergeCodexTOMLConfig(existing []byte, serverName, command string, args []string, env map[string]string) ([]byte, error) {
+	kept, _ := stripCodexServerTables(existing, serverName)
 	var out strings.Builder
 	if len(kept) > 0 {
 		out.WriteString(strings.Join(kept, "\n"))
@@ -643,6 +1374,17 @@ func mergeCodexTOMLConfig(existing []byte, serverName, command string, args []st
 	}
 	out.WriteString(formatCodexServerTOML(serverName, command, args, env))
 	return []byte(out.String()), nil
+}
+
+func removeCodexTOMLConfig(existing []byte, serverName string) ([]byte, bool) {
+	kept, removed := stripCodexServerTables(existing, serverName)
+	if !removed {
+		return existing, false
+	}
+	if len(kept) == 0 {
+		return []byte{}, true
+	}
+	return []byte(strings.Join(kept, "\n") + "\n"), true
 }
 
 // --- weave mcp status ---
@@ -710,7 +1452,7 @@ func runMCPStatus(ctx context.Context, _ string, args []string, stdout io.Writer
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("unexpected positional arguments (usage: weave mcp status [--db <path>] [--json])")
+		return errors.New("unexpected positional arguments (usage: weave mcp status [--db <path>] [--runtime-dir <dir>] [--demo|--preview] [--json])")
 	}
 
 	report, err := collectMCPStatus(ctx, opts)
@@ -718,9 +1460,7 @@ func runMCPStatus(ctx context.Context, _ string, args []string, stdout io.Writer
 		return err
 	}
 	if opts.JSONOutput {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(report)
+		return writeJSONIndented(stdout, report)
 	}
 	writeMCPStatusHuman(stdout, report)
 	return nil
@@ -756,11 +1496,15 @@ func probeLocalHealth(ctx context.Context, port int) (bool, string) {
 }
 
 func inspectClientConfigInstalled(clientName, configPath, serverName string) (exists bool, installed bool) {
+	spec, ok := agentcontract.LookupClient(clientName)
+	if !ok {
+		return false, false
+	}
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		return false, false
 	}
-	if clientName == mcpClientCodex {
+	if spec.Format == "toml" {
 		normalized := strings.ReplaceAll(string(raw), "\r\n", "\n")
 		for _, line := range strings.Split(normalized, "\n") {
 			if header, ok := parseTOMLSectionHeader(line); ok && isMatchingCodexServerTable(header, serverName) {
@@ -773,7 +1517,7 @@ func inspectClientConfigInstalled(clientName, configPath, serverName string) (ex
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return true, false
 	}
-	servers, ok := doc["mcpServers"].(map[string]any)
+	servers, ok := doc[spec.RootKey].(map[string]any)
 	if !ok {
 		return true, false
 	}
@@ -787,6 +1531,7 @@ func collectMCPStatus(ctx context.Context, opts mcpStatusOptions) (mcpStatusRepo
 		return mcpStatusReport{}, err
 	}
 	serverName := serverNameForProfile(opts.Demo, opts.Preview)
+	clients := agentcontract.Clients()
 	report := mcpStatusReport{
 		ServerName: serverName,
 		DBPath:     dbPath,
@@ -797,17 +1542,13 @@ func collectMCPStatus(ctx context.Context, opts mcpStatusOptions) (mcpStatusRepo
 		Runtime: mcpRuntimeStatus{
 			Path: filepath.Join(runtimeDir, runtimeinfo.RuntimeFileName),
 		},
-		Clients: make([]mcpClientStatus, 0, len(supportedMCPClients)),
+		Clients: make([]mcpClientStatus, 0, len(clients)),
 	}
 
 	if grant, found, gerr := runtimeinfo.ReadGrant(runtimeDir); gerr == nil && found {
-		ids := grant.ProjectIDs
-		if len(ids) == 0 && grant.ProjectID > 0 {
-			ids = []int64{grant.ProjectID}
-		}
 		report.Grant.Configured = true
 		report.Grant.Enabled = grant.Enabled
-		report.Grant.ProjectIDs = ids
+		report.Grant.ProjectIDs = grantProjectIDs(grant)
 		report.Grant.AllowWrite = grant.AllowWrite
 		report.Grant.AllowImages = grant.AllowImages
 		report.Grant.TokenPreview = redactToken(grant.Token)
@@ -823,16 +1564,16 @@ func collectMCPStatus(ctx context.Context, opts mcpStatusOptions) (mcpStatusRepo
 		report.Runtime.Healthy, report.Runtime.HealthError = probeLocalHealth(ctx, rt.Port)
 	}
 
-	for _, clientName := range supportedMCPClients {
+	for _, spec := range clients {
 		cfgPath := ""
-		if opts.ClientPaths != nil && opts.ClientPaths[clientName] != "" {
-			cfgPath = opts.ClientPaths[clientName]
+		if opts.ClientPaths != nil && opts.ClientPaths[spec.ID] != "" {
+			cfgPath = opts.ClientPaths[spec.ID]
 		} else {
-			cfgPath, _ = defaultClientConfigPath(clientName)
+			cfgPath, _ = defaultClientConfigPath(spec.ID)
 		}
-		exists, installed := inspectClientConfigInstalled(clientName, cfgPath, serverName)
+		exists, installed := inspectClientConfigInstalled(spec.ID, cfgPath, serverName)
 		report.Clients = append(report.Clients, mcpClientStatus{
-			Client:       clientName,
+			Client:       spec.ID,
 			ConfigPath:   cfgPath,
 			ConfigExists: exists,
 			Installed:    installed,
@@ -846,13 +1587,7 @@ func writeMCPStatusHuman(w io.Writer, r mcpStatusReport) {
 	fmt.Fprintf(w, "  Runtime dir: %s\n", r.RuntimeDir)
 
 	if r.Grant.Configured && r.Grant.Enabled {
-		mode := "read-only"
-		if r.Grant.AllowWrite {
-			mode = "read-write"
-		}
-		if r.Grant.AllowImages {
-			mode += "+images"
-		}
+		mode := permissionModeText(r.Grant.AllowWrite, r.Grant.AllowImages)
 		fmt.Fprintf(w, "  Grant:       active (projects=%v, permissions=%s, token=%s)\n", r.Grant.ProjectIDs, mode, r.Grant.TokenPreview)
 	} else {
 		fmt.Fprintf(w, "  Grant:       not configured (%s)\n", r.Grant.Path)

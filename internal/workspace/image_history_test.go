@@ -28,7 +28,9 @@ func TestTrackedImageBatchKeepsTheOriginalsAndTaskVersion(t *testing.T) {
 		}
 		ids = append(ids, change.ImageChange.ImageIDs[0])
 		same, err := store.AddTaskImageWithReceipt(ctx, item.ID, fmt.Sprintf("%d.png", i), original, req)
-		if err != nil || !reflect.DeepEqual(change, same) {
+		wantSame := change
+		wantSame.Replayed = true
+		if err != nil || !reflect.DeepEqual(wantSame, same) {
 			t.Fatalf("retry changed the result: %+v %v", same, err)
 		}
 		if _, err := store.AddTaskImageWithReceipt(ctx, item.ID, "另一个文件.png", original, req); !errors.Is(err, ErrTaskWriteConflict) {
@@ -72,8 +74,10 @@ func TestTrackedImageBatchKeepsTheOriginalsAndTaskVersion(t *testing.T) {
 			t.Fatalf("restored image %d changed: %v", id, err)
 		}
 	}
+	wantAgain := restored
+	wantAgain.Replayed = true
 	again, err := store.ReplayTaskImages(ctx, item.ID, restore)
-	if err != nil || !reflect.DeepEqual(again, restored) {
+	if err != nil || !reflect.DeepEqual(again, wantAgain) {
 		t.Fatalf("retry changed restoration: %+v %v", again, err)
 	}
 }

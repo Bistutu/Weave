@@ -1,19 +1,51 @@
 (() => {
   // Interactive HTML Showcase & Documentation Visual Components for Weave
-  // Zero external dependencies, 100% ui-tokens.css theme-aware, bilingual zh/en, accessible.
+  // Zero external dependencies, 100% XSS-safe (createElement/textContent),
+  // theme-token aware, bilingual zh/en, accessible, reduced-motion compliant.
 
   const getLang = () => (document.documentElement.dataset.lang === 'en' ? 'en' : 'zh')
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  const darkScheme = matchMedia('(prefers-color-scheme: dark)')
 
-  const STATUS_META = {
-    todo: { zh: '待开始', en: 'To Do', descZh: '默认态保持纸面安静：标题旁以语义圆圈按钮呈现，悬停或选中时展开状态选单；父卡片自动汇总子孙进度。', descEn: 'Decluttered calm default: shows a quiet semantic circle beside the title and reveals the full status menu on hover or focus; parent cards roll up progress.' },
-    doing: { zh: '进行中', en: 'In Progress', descZh: '当前正在推进的重点步骤，以清透海蓝标示；被 AI Agent 租约认领时附加克制运行圆点。', descEn: 'Active work highlighted in calm slate blue, with a quiet live dot when claimed by an AI Agent lease.' },
-    waiting: { zh: '等待中', en: 'Waiting', descZh: '等待外部确认、回复或延后日期（defer_until），以柔和暖琥珀提示。', descEn: 'Paused on an external reply or defer date, tinted in warm amber.' },
-    review: { zh: '待验收', en: 'In Review', descZh: '已完成主体工作或由 Agent 通过 MCP v2 提交 Diff/测试证据，支持一键「通过解锁下游 / 打回修改」。', descEn: 'Ready for QA or HITL Agent review (with branch, commit, and diff/test summaries) — approve in one click to unblock downstream tasks.' },
-    blocked: { zh: '受阻', en: 'Blocked', descZh: '存在未完成的前置依赖（blocks）时自动标记为受阻，前置通过或完成后自动解除。', descEn: 'Auto-flagged whenever an upstream prerequisite is incomplete; clears automatically once resolved.' },
-    done: { zh: '已完成', en: 'Done', descZh: '保持清晰可读的轻绿状态与清晰选中描边，不使用删除线破坏阅读体验。', descEn: 'Soft sage green with crisp selection outline and clean typography (no strikethrough clutter).' },
+  function isDarkMode() {
+    const explicit = document.documentElement.dataset.theme
+    if (explicit === 'dark') return true
+    if (explicit === 'light') return false
+    return darkScheme.matches
   }
 
-  const STATE_ORDER = ['todo', 'doing', 'waiting', 'review', 'done']
+  const STATUS_META = {
+    todo: {
+      zh: '待开始', en: 'To Do', criteria: '0/3', criteriaDone: 0, criteriaTotal: 3,
+      descZh: '默认态保持纸面安静：标题旁以语义圆圈按钮呈现，悬停或选中时展开状态选单；父卡片自动汇总子孙进度。',
+      descEn: 'Decluttered calm default: shows a quiet semantic circle beside the title and reveals the full status menu on hover or focus; parent cards roll up progress.',
+    },
+    doing: {
+      zh: '进行中', en: 'In Progress', criteria: '2/3', criteriaDone: 2, criteriaTotal: 3,
+      descZh: '当前推进的重点步骤，以清透海蓝标示；被 AI Agent 租约认领时附加克制运行圆点，支持 ⇧F 专注计时与验收清单进度（2/3）。',
+      descEn: 'Active work tinted in calm slate blue, with a quiet live dot when claimed by an AI Agent lease, ⇧F Focus Timer logging, and acceptance criteria progress (2/3).',
+    },
+    waiting: {
+      zh: '等待中', en: 'Waiting', criteria: '1/3', criteriaDone: 1, criteriaTotal: 3,
+      descZh: '等待外部确认、回复或延后日期（defer_until），以柔和暖琥珀提示。',
+      descEn: 'Paused on an external reply or defer date, tinted in warm amber.',
+    },
+    review: {
+      zh: '待验收', en: 'In Review', criteria: '3/3', criteriaDone: 3, criteriaTotal: 3,
+      descZh: '已完成主体工作或由 Agent 经 15 个核心 weave_* 工具提交 Diff/测试与验收证据，在 Agent 指挥台按 J/K/A/R 一键验收解锁下游。',
+      descEn: 'Ready for QA or HITL Agent review (with branch, commit, diff/tests, and criteria) — triage in Agent Cockpit with J/K/A/R to unblock downstream tasks.',
+    },
+    blocked: {
+      zh: '受阻', en: 'Blocked', criteria: '1/3', criteriaDone: 1, criteriaTotal: 3,
+      descZh: '存在未完成的前置依赖（blocks）时自动标记为受阻，前置通过或完成后自动解除并高亮提醒。',
+      descEn: 'Auto-flagged whenever an upstream prerequisite is incomplete; clears automatically once resolved with a brief unlock highlight.',
+    },
+    done: {
+      zh: '已完成', en: 'Done', criteria: '3/3', criteriaDone: 3, criteriaTotal: 3,
+      descZh: '保持清晰可读的轻绿状态与清晰选中描边，不使用删除线破坏阅读体验；同步计入 14 天推进节奏统计。',
+      descEn: 'Soft sage green with crisp selection outline and clean typography (no strikethrough clutter), logged into 14-day velocity stats.',
+    },
+  }
 
   const IS_MAC = (navigator.platform || navigator.userAgent || '').toLowerCase().includes('mac')
 
@@ -24,28 +56,186 @@
     return node
   }
 
+  // Shared sliding segmented pill helper (smoothly animates across re-renders & wraps)
+  function attachSlidingThumb(tablist, activeSelector, thumbState) {
+    if (!tablist) return
+    const activeBtn = tablist.querySelector(activeSelector)
+    if (!activeBtn) return
+
+    tablist.style.position = 'relative'
+    const buttons = [...tablist.querySelectorAll('button')]
+    for (const btn of buttons) {
+      btn.style.position = 'relative'
+      btn.style.zIndex = '1'
+    }
+
+    let thumb = tablist.querySelector('.wv-seg-thumb')
+    if (!thumb) {
+      thumb = el('span', 'wv-seg-thumb')
+      thumb.setAttribute('aria-hidden', 'true')
+      thumb.style.position = 'absolute'
+      thumb.style.top = '0'
+      thumb.style.left = '0'
+      thumb.style.pointerEvents = 'none'
+      thumb.style.zIndex = '0'
+      thumb.style.borderRadius = 'var(--ui-radius-sm, 6px)'
+      thumb.style.background = 'var(--surface-elevated, var(--ui-paper, #ffffff))'
+      thumb.style.boxShadow = 'var(--ui-switch-shadow, 0 1px 2px rgba(25, 38, 60, 0.08))'
+      thumb.style.willChange = 'transform, width, height'
+      tablist.prepend(thumb)
+    }
+
+    function applyGeometry(instant) {
+      if (!activeBtn.isConnected || !tablist.isConnected) return
+      const w = activeBtn.offsetWidth
+      const h = activeBtn.offsetHeight
+      if (w === 0 || h === 0) {
+        thumb.style.opacity = '0'
+        return
+      }
+      const next = { x: activeBtn.offsetLeft, y: activeBtn.offsetTop, w, h }
+      const prev = thumbState.rect
+
+      if (!instant && !reducedMotion.matches && prev && (prev.x !== next.x || prev.y !== next.y || prev.w !== next.w)) {
+        thumb.style.transition = 'none'
+        thumb.style.opacity = '1'
+        thumb.style.width = `${prev.w}px`
+        thumb.style.height = `${prev.h}px`
+        thumb.style.transform = `translate3d(${prev.x}px, ${prev.y}px, 0)`
+        // Force style flush so transition glides cleanly from previous button
+        void thumb.offsetWidth
+        thumb.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), width 240ms cubic-bezier(0.22, 1, 0.36, 1), height 240ms cubic-bezier(0.22, 1, 0.36, 1)'
+      } else {
+        thumb.style.transition = 'none'
+      }
+
+      thumb.style.opacity = '1'
+      thumb.style.width = `${next.w}px`
+      thumb.style.height = `${next.h}px`
+      thumb.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`
+      thumbState.rect = next
+      tablist.dataset.hasThumb = 'true'
+      for (const btn of buttons) {
+        if (btn === activeBtn) {
+          btn.dataset.segActive = 'true'
+          btn.style.background = 'transparent'
+          btn.style.boxShadow = 'none'
+        } else {
+          delete btn.dataset.segActive
+        }
+      }
+    }
+
+    requestAnimationFrame(() => applyGeometry(false))
+    if (typeof ResizeObserver === 'function') {
+      if (thumbState.ro) thumbState.ro.disconnect()
+      const ro = new ResizeObserver(() => applyGeometry(true))
+      ro.observe(tablist)
+      thumbState.ro = ro
+    }
+  }
+
+  function animateStageEnter(elNode) {
+    if (!elNode || reducedMotion.matches) return
+    elNode.classList.add('wv-stage-enter')
+    elNode.animate(
+      [
+        { opacity: 0.78, transform: 'translateY(5px)' },
+        { opacity: 1, transform: 'translateY(0)' },
+      ],
+      { duration: 210, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+    )
+  }
+
+  function createCriteriaIndicator(done, total, zh) {
+    const wrap = el('span', 'wv-card-criteria')
+    wrap.dataset.criteria = `${done}/${total}`
+    wrap.setAttribute('aria-label', zh ? `验收清单 ${done}/${total}` : `Acceptance criteria ${done}/${total}`)
+    wrap.style.display = 'inline-flex'
+    wrap.style.alignItems = 'center'
+    wrap.style.gap = '6px'
+    wrap.style.marginTop = '2px'
+    wrap.style.fontSize = '0.7rem'
+    wrap.style.fontWeight = '600'
+    wrap.style.fontVariantNumeric = 'tabular-nums'
+    wrap.style.color = 'var(--page-muted, #5c6870)'
+
+    const track = el('span', 'wv-criteria-track')
+    track.setAttribute('aria-hidden', 'true')
+    track.style.display = 'inline-flex'
+    track.style.gap = '2px'
+    for (let i = 0; i < total; i++) {
+      const seg = el('span', 'wv-criteria-seg')
+      seg.style.width = '10px'
+      seg.style.height = '3px'
+      seg.style.borderRadius = '999px'
+      seg.style.background = i < done
+        ? 'var(--card-fg, var(--page-accent, #324e78))'
+        : (isDarkMode() ? 'rgba(255, 255, 255, 0.14)' : 'rgba(35, 42, 46, 0.12)')
+      track.append(seg)
+    }
+
+    const label = el('span', 'wv-criteria-count', `${done}/${total}`)
+    wrap.append(track, label)
+    return wrap
+  }
+
+  // Bind keyboard ArrowLeft/ArrowRight navigation for accessible tablists
+  function bindTablistArrows(tablist, onMove) {
+    tablist.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return
+      const btns = [...tablist.querySelectorAll('[role="tab"]')]
+      const curIdx = btns.indexOf(document.activeElement)
+      if (curIdx < 0 || btns.length < 2) return
+      event.preventDefault()
+      let nextIdx = curIdx
+      if (event.key === 'ArrowRight') nextIdx = (curIdx + 1) % btns.length
+      else if (event.key === 'ArrowLeft') nextIdx = (curIdx - 1 + btns.length) % btns.length
+      else if (event.key === 'Home') nextIdx = 0
+      else if (event.key === 'End') nextIdx = btns.length - 1
+      onMove(nextIdx)
+    })
+  }
+
   // =========================================================================
-  // 1. FOUR-VIEW SYNCED WORKSPACE SHOWCASE (used on homepage & docs)
-  //    v0.9.0 Interactive Superpowers:
-  //    - Flextree Compact / Two-Sided / Org-Chart layout toggle
-  //    - Live HITL Agent Review (Approve -> real-time downstream Blocked unlock)
+  // 1. SYNCED WORKSPACE SHOWCASE (used on homepage & docs)
+  //    v0.9.0 + mainline capabilities:
+  //    - Map (Flextree / Two-Sided / Org-Chart), Dependency Graph, Leaves,
+  //      Kanban Board, AND 14-day interactive Timeline (overdue + unscheduled)
+  //    - Live HITL Agent Review (Approve -> real-time downstream unlock pulse)
   //    - ⌘K / Ctrl+K Quick Command Bar
   // =========================================================================
   const viewsDemoControllers = new WeakMap()
 
   function createInitialTasks() {
     return [
-      { id: 'spec', zh: '确认接口与数据结构', en: 'Confirm schema & API', branchZh: '核心开发', branchEn: 'Core Build', owner: 'Me', status: 'done', leaf: false, deps: [], priority: 1 },
       {
-        id: 'api', zh: '实现本地 SQLite 存储层', en: 'Implement SQLite store', branchZh: '核心开发', branchEn: 'Core Build', owner: 'Codex', status: 'doing', leaf: true, deps: ['spec'], priority: 1,
-        agentRun: { agent: 'Codex', branch: 'feat/wal-pool', commit: '8f2c10a', diff: '+214 -41', tests: '36/36 PASS' },
+        id: 'spec', zh: '确认接口与数据结构', en: 'Confirm schema & API',
+        branchZh: '核心开发', branchEn: 'Core Build', owner: 'Me', status: 'done', leaf: false, deps: [], priority: 1,
+        criteria: [3, 3], startDay: 1, endDay: 3, overdue: false, unscheduled: false,
       },
       {
-        id: 'ui', zh: '完善双主题画布动效', en: 'Polish dual-theme canvas', branchZh: '核心开发', branchEn: 'Core Build', owner: 'Claude', status: 'review', leaf: true, deps: ['spec'], priority: 2,
-        agentRun: { agent: 'Claude', branch: 'feat/canvas-lod', commit: 'a4c91e2', diff: '+148 -32', tests: '42/42 PASS' },
+        id: 'api', zh: '实现本地 SQLite 存储层', en: 'Implement SQLite store',
+        branchZh: '核心开发', branchEn: 'Core Build', owner: 'Codex', status: 'doing', leaf: true, deps: ['spec'], priority: 1,
+        criteria: [2, 3], startDay: 3, endDay: 8, overdue: false, unscheduled: false,
+        agentRun: { agent: 'Codex', branch: 'feat/wal-pool', commit: '8f2c10a', diff: '+214 -41', tests: '36/36 PASS', ttl: '14:28' },
       },
-      { id: 'qa', zh: '运行端到端与截图回归', en: 'Run E2E & visual checks', branchZh: '发布验收', branchEn: 'Release QA', owner: 'Me', status: 'todo', leaf: true, deps: ['api', 'ui'], priority: 2 },
-      { id: 'notes', zh: '整理更新日志与文档', en: 'Write changelog & docs', branchZh: '发布验收', branchEn: 'Release QA', owner: 'Me', status: 'waiting', leaf: true, deps: ['ui'], priority: 3 },
+      {
+        id: 'ui', zh: '完善双主题画布动效', en: 'Polish dual-theme canvas',
+        branchZh: '核心开发', branchEn: 'Core Build', owner: 'Claude', status: 'review', leaf: true, deps: ['spec'], priority: 2,
+        criteria: [3, 3], startDay: 2, endDay: 4, overdue: true, unscheduled: false,
+        agentRun: { agent: 'Claude', branch: 'feat/canvas-lod', commit: 'a4c91e2', diff: '+148 -32', tests: '42/42 PASS', ttl: 'Ready' },
+      },
+      {
+        id: 'qa', zh: '运行端到端与截图回归', en: 'Run E2E & visual checks',
+        branchZh: '发布验收', branchEn: 'Release QA', owner: 'Me', status: 'todo', leaf: true, deps: ['api', 'ui'], priority: 2,
+        criteria: [0, 3], startDay: null, endDay: null, overdue: false, unscheduled: true,
+      },
+      {
+        id: 'notes', zh: '整理更新日志与文档', en: 'Write changelog & docs',
+        branchZh: '发布验收', branchEn: 'Release QA', owner: 'Me', status: 'waiting', leaf: true, deps: ['ui'], priority: 3,
+        criteria: [1, 3], startDay: 6, endDay: 10, overdue: false, unscheduled: false,
+      },
     ]
   }
 
@@ -56,11 +246,17 @@
       selectedId: 'ui',
       tasks: createInitialTasks(),
       justUnlockedIds: new Set(),
+      unlockPulseSeq: 0,
+      appliedPulseSeq: 0,
+      viewChangeSeq: 0,
+      appliedViewSeq: 0,
       notice: null,
       dirty: false,
       cmdkOpen: false,
       cmdkQuery: '',
       cmdkIndex: 0,
+      tabThumb: { rect: null, ro: null },
+      layoutThumb: { rect: null, ro: null },
     }
 
     function effectiveStatus(task) {
@@ -93,6 +289,7 @@
       const newlyUnlocked = state.tasks.filter(t => blockedBefore.has(t.id) && effectiveStatus(t) !== 'blocked')
       state.justUnlockedIds = new Set(newlyUnlocked.map(t => t.id))
       if (newlyUnlocked.length > 0) {
+        state.unlockPulseSeq += 1
         const namesZh = newlyUnlocked.map(t => `「${t.zh}」`).join('、')
         const namesEn = newlyUnlocked.map(t => `"${t.en}"`).join(', ')
         state.notice = {
@@ -133,6 +330,22 @@
       applyStatusMutation(task, next, next === 'done' && task.status === 'review' ? 'approve' : 'cycle')
     }
 
+    function switchView(nextView) {
+      if (state.view === nextView) return
+      state.view = nextView
+      state.viewChangeSeq += 1
+      render()
+    }
+
+    function switchLayout(nextLayout) {
+      if (state.layout === nextLayout && state.view === 'map') return
+      state.view = 'map'
+      state.layout = nextLayout
+      state.dirty = true
+      state.viewChangeSeq += 1
+      render()
+    }
+
     function resetDemo() {
       state.tasks = createInitialTasks()
       state.selectedId = 'ui'
@@ -140,6 +353,7 @@
       state.justUnlockedIds = new Set()
       state.notice = null
       state.dirty = false
+      state.viewChangeSeq += 1
       render()
     }
 
@@ -152,7 +366,7 @@
           label: zh ? '切换到任务导图' : 'Switch to Task Map',
           shortcut: '1',
           keywords: 'map mind 导图 视图 view',
-          run: () => { state.view = 'map' },
+          run: () => { state.view = 'map'; state.viewChangeSeq += 1 },
         },
         {
           id: 'view-dep',
@@ -160,7 +374,7 @@
           label: zh ? '切换到 Sugiyama 依赖图' : 'Switch to Dependency Graph',
           shortcut: 'G',
           keywords: 'dep dependency graph sugiyama 依赖 图',
-          run: () => { state.view = 'dep' },
+          run: () => { state.view = 'dep'; state.viewChangeSeq += 1 },
         },
         {
           id: 'view-leaves',
@@ -168,7 +382,7 @@
           label: zh ? '切换到末端可执行任务' : 'Switch to Terminal Leaves',
           shortcut: 'L',
           keywords: 'leaves leaf 末端 叶子 任务',
-          run: () => { state.view = 'leaves' },
+          run: () => { state.view = 'leaves'; state.viewChangeSeq += 1 },
         },
         {
           id: 'view-board',
@@ -176,7 +390,15 @@
           label: zh ? '切换到状态看板' : 'Switch to Kanban Board',
           shortcut: '4',
           keywords: 'board kanban 看板 状态',
-          run: () => { state.view = 'board' },
+          run: () => { state.view = 'board'; state.viewChangeSeq += 1 },
+        },
+        {
+          id: 'view-timeline',
+          cat: zh ? '视图' : 'View',
+          label: zh ? '切换到 14 天时间轴' : 'Switch to 14-Day Timeline',
+          shortcut: '',
+          keywords: 'timeline 14 天 时间轴 排期 逾期 schedule overdue',
+          run: () => { state.view = 'timeline'; state.viewChangeSeq += 1 },
         },
         {
           id: 'layout-flextree',
@@ -184,7 +406,7 @@
           label: zh ? '导图布局：Flextree 紧凑树' : 'Map Layout: Flextree Compact',
           shortcut: '',
           keywords: 'flextree compact layout 布局 紧凑',
-          run: () => { state.view = 'map'; state.layout = 'flextree'; state.dirty = true },
+          run: () => { state.view = 'map'; state.layout = 'flextree'; state.dirty = true; state.viewChangeSeq += 1 },
         },
         {
           id: 'layout-two-sided',
@@ -192,7 +414,7 @@
           label: zh ? '导图布局：双向导图' : 'Map Layout: Two-Sided',
           shortcut: '',
           keywords: 'two-sided balanced layout 双向 布局',
-          run: () => { state.view = 'map'; state.layout = 'two-sided'; state.dirty = true },
+          run: () => { state.view = 'map'; state.layout = 'two-sided'; state.dirty = true; state.viewChangeSeq += 1 },
         },
         {
           id: 'layout-org',
@@ -200,7 +422,7 @@
           label: zh ? '导图布局：组织架构图' : 'Map Layout: Org-Chart',
           shortcut: '',
           keywords: 'org org-chart tree layout 组织 架构 布局',
-          run: () => { state.view = 'map'; state.layout = 'org'; state.dirty = true },
+          run: () => { state.view = 'map'; state.layout = 'org'; state.dirty = true; state.viewChangeSeq += 1 },
         },
       ]
       if (reviewTask) {
@@ -271,7 +493,7 @@
       input.type = 'search'
       input.className = 'wv-cmdk-input'
       input.dataset.demoCmdkInput = 'true'
-      input.placeholder = zh ? '输入视图、布局或 HITL 审批指令…' : 'Jump to a view, layout, or HITL action…'
+      input.placeholder = zh ? '输入视图（看板/时间轴）、布局（org）或审批指令…' : 'Jump to board, timeline, org layout, or HITL action…'
       input.value = state.cmdkQuery
       input.setAttribute('aria-label', zh ? '搜索命令' : 'Filter commands')
       const escHint = el('kbd', 'wv-mini-kbd', 'Esc')
@@ -348,12 +570,376 @@
       paintList()
       dialog.append(head, list)
       backdrop.append(dialog)
+
+      if (!reducedMotion.matches) {
+        requestAnimationFrame(() => {
+          dialog.animate(
+            [
+              { opacity: 0.85, transform: 'translateY(-8px) scale(0.985)' },
+              { opacity: 1, transform: 'translateY(0) scale(1)' },
+            ],
+            { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' },
+          )
+        })
+      }
       return backdrop
+    }
+
+    function applyUnlockPulseIfNeeded(card, taskId, pulsePending) {
+      if (!pulsePending || !state.justUnlockedIds.has(taskId) || reducedMotion.matches) return
+      const ringColor = isDarkMode() ? 'rgba(110, 196, 152, 0.52)' : 'rgba(38, 116, 76, 0.38)'
+      requestAnimationFrame(() => {
+        card.animate(
+          [
+            { boxShadow: `0 0 0 0 ${ringColor}`, transform: 'scale(0.985)' },
+            { boxShadow: `0 0 0 6px ${ringColor}`, transform: 'scale(1.018)' },
+            { boxShadow: '0 0 0 0 transparent', transform: 'scale(1)' },
+          ],
+          { duration: 540, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        )
+      })
+    }
+
+    function renderTaskCard(task, zh, showLeafBar, pulsePending) {
+      const eff = effectiveStatus(task)
+      const unlocked = state.justUnlockedIds.has(task.id)
+      const btn = el('button', unlocked ? 'wv-task-card wv-just-unlocked' : 'wv-task-card')
+      btn.type = 'button'
+      btn.dataset.taskId = task.id
+      btn.dataset.state = eff
+      btn.dataset.selected = String(state.selectedId === task.id)
+      if (showLeafBar && task.leaf) btn.dataset.leaf = 'true'
+      if (unlocked) btn.dataset.justUnlocked = 'true'
+
+      const top = el('span', 'wv-card-top')
+      const stWrap = el('span', 'wv-card-status-wrap')
+      stWrap.append(el('span', 'wv-card-status', STATUS_META[eff][zh ? 'zh' : 'en']))
+      if (unlocked) {
+        const unlockedTag = el('span', 'wv-unlocked-badge', zh ? '已解锁' : 'Unlocked')
+        unlockedTag.dataset.unlockedBadge = task.id
+        stWrap.append(unlockedTag)
+      }
+      const meta = el('span', 'wv-card-owner', `P${task.priority} · ${task.owner}`)
+      top.append(stWrap, meta)
+
+      const title = el('strong', 'wv-card-title', zh ? task.zh : task.en)
+      btn.append(top, title)
+      btn.addEventListener('click', () => cycleTask(task))
+      applyUnlockPulseIfNeeded(btn, task.id, pulsePending)
+      return btn
+    }
+
+    function renderTimelineView(zh, pulsePending) {
+      const dark = isDarkMode()
+      const compact = container.clientWidth > 0 && container.clientWidth < 620
+      const lineSubtle = dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(35, 42, 46, 0.08)'
+      const panelBg = 'var(--surface-canvas-alt, var(--page-surface-soft, #f4f6f9))'
+      const todayCol = 5 // Day 5 of 14
+
+      const wrap = el('div', 'wv-timeline-grid')
+      wrap.dataset.compact = String(compact)
+      wrap.style.display = 'grid'
+      wrap.style.gap = '10px'
+
+      // Header row with 14-day scale
+      const head = el('div', 'wv-tl-header')
+      head.style.display = 'grid'
+      head.style.gridTemplateColumns = compact ? 'minmax(0, 1fr)' : '118px minmax(0, 1fr)'
+      head.style.gap = compact ? '6px' : '10px'
+      head.style.alignItems = 'center'
+
+      const scaleLabel = el('span', 'wv-tl-scale-label', zh ? '14 天窗口' : '14-day window')
+      scaleLabel.style.fontSize = '0.73rem'
+      scaleLabel.style.fontWeight = '660'
+      scaleLabel.style.color = 'var(--page-muted, #5c6870)'
+      scaleLabel.style.fontVariantNumeric = 'tabular-nums'
+
+      const days = el('div', 'wv-tl-days')
+      days.style.display = 'grid'
+      days.style.gridTemplateColumns = 'repeat(14, minmax(0, 1fr))'
+      days.style.gap = '2px'
+      days.style.fontSize = compact ? '0.62rem' : '0.67rem'
+      days.style.fontVariantNumeric = 'tabular-nums'
+      days.style.textAlign = 'center'
+      days.style.color = 'var(--page-muted, #5c6870)'
+
+      for (let d = 1; d <= 14; d++) {
+        const tick = el('span', d === todayCol ? 'wv-tl-day is-today' : 'wv-tl-day', d === todayCol ? (zh ? '今' : 'T') : String(d))
+        tick.style.padding = '2px 0'
+        tick.style.borderRadius = '4px'
+        if (d === todayCol) {
+          tick.style.background = 'var(--page-accent, var(--ui-brand, #324e78))'
+          tick.style.color = 'var(--page-on-accent, #ffffff)'
+          tick.style.fontWeight = '700'
+        }
+        days.append(tick)
+      }
+      head.append(scaleLabel, days)
+      wrap.append(head)
+
+      // Overdue lane
+      const overdueTasks = state.tasks.filter(t => t.overdue && effectiveStatus(t) !== 'done')
+      const overdueLane = el('div', 'wv-tl-lane wv-tl-overdue')
+      overdueLane.style.display = 'grid'
+      overdueLane.style.gridTemplateColumns = compact ? 'minmax(0, 1fr)' : '118px minmax(0, 1fr)'
+      overdueLane.style.gap = compact ? '6px' : '10px'
+      overdueLane.style.alignItems = 'center'
+      overdueLane.style.padding = '8px 10px'
+      overdueLane.style.borderRadius = 'var(--ui-radius-card, 8px)'
+      overdueLane.style.border = overdueTasks.length
+        ? '1px solid color-mix(in srgb, var(--ui-blocked, #b54333) 34%, transparent)'
+        : `1px solid ${lineSubtle}`
+      overdueLane.style.background = overdueTasks.length
+        ? 'var(--ui-card-blocked, #fdf2f0)'
+        : panelBg
+
+      const ovLabel = el('span', 'wv-tl-lane-label', zh ? `已逾期 · ${overdueTasks.length}` : `Overdue · ${overdueTasks.length}`)
+      ovLabel.style.fontSize = '0.74rem'
+      ovLabel.style.fontWeight = '680'
+      ovLabel.style.fontVariantNumeric = 'tabular-nums'
+      ovLabel.style.color = overdueTasks.length ? 'var(--ui-blocked, #b54333)' : 'var(--page-muted, #5c6870)'
+
+      const ovTrack = el('div', 'wv-tl-overdue-items')
+      ovTrack.style.display = 'flex'
+      ovTrack.style.flexWrap = 'wrap'
+      ovTrack.style.gap = '6px'
+      if (overdueTasks.length === 0) {
+        const empty = el('span', 'wv-tl-empty', zh ? '无逾期任务 — 排期状态健康' : 'No overdue tasks — schedule clear')
+        empty.style.fontSize = '0.78rem'
+        empty.style.color = 'var(--ui-done, #26744c)'
+        empty.style.fontWeight = '600'
+        ovTrack.append(empty)
+      } else {
+        for (const task of overdueTasks) {
+          const eff = effectiveStatus(task)
+          const chip = el('button', 'wv-tl-bar wv-task-bar-overdue')
+          chip.type = 'button'
+          chip.dataset.taskId = task.id
+          chip.dataset.state = eff
+          chip.style.display = 'inline-flex'
+          chip.style.alignItems = 'center'
+          chip.style.gap = '6px'
+          chip.style.padding = '5px 10px'
+          chip.style.borderRadius = '6px'
+          chip.style.border = state.selectedId === task.id
+            ? '1px solid var(--ui-brand, #324e78)'
+            : '1px solid color-mix(in srgb, var(--ui-review, #67509d) 36%, transparent)'
+          chip.style.background = `var(--ui-card-${eff}, #f6f3fb)`
+          chip.style.color = 'var(--page-ink, #232a2e)'
+          chip.style.fontSize = '0.78rem'
+          chip.style.fontWeight = '620'
+          chip.style.cursor = 'pointer'
+          const tag = el('span', '', zh ? '逾期 1d' : '1d late')
+          tag.style.color = 'var(--ui-blocked, #b54333)'
+          tag.style.fontSize = '0.68rem'
+          tag.style.fontWeight = '700'
+          chip.append(tag, el('span', '', zh ? task.zh : task.en))
+          chip.addEventListener('click', () => cycleTask(task))
+          ovTrack.append(chip)
+        }
+      }
+      overdueLane.append(ovLabel, ovTrack)
+      wrap.append(overdueLane)
+
+      // Scheduled task bar rows
+      const scheduled = state.tasks.filter(t => !t.unscheduled && t.startDay && t.endDay)
+      const barsPanel = el('div', 'wv-tl-bars-panel')
+      barsPanel.style.display = 'grid'
+      barsPanel.style.gap = compact ? '10px' : '6px'
+      barsPanel.style.padding = '10px'
+      barsPanel.style.borderRadius = 'var(--ui-radius-card, 8px)'
+      barsPanel.style.border = `1px solid ${lineSubtle}`
+      barsPanel.style.background = panelBg
+
+      let prevBranchLabel = ''
+      for (const task of scheduled) {
+        const eff = effectiveStatus(task)
+        const unlocked = state.justUnlockedIds.has(task.id)
+        const taskTitle = zh ? task.zh : task.en
+        const branchLabel = zh ? task.branchZh : task.branchEn
+        const isRepeatBranch = !compact && branchLabel === prevBranchLabel
+        prevBranchLabel = branchLabel
+        const statusText = unlocked ? (zh ? '已解锁' : 'Unlocked') : STATUS_META[eff][zh ? 'zh' : 'en']
+        const row = el('div', 'wv-tl-lane')
+        row.style.display = 'grid'
+        row.style.gridTemplateColumns = compact ? 'minmax(0, 1fr)' : '118px minmax(0, 1fr)'
+        row.style.gap = compact ? '4px' : '10px'
+        row.style.alignItems = 'center'
+
+        const nameCol = el('div', 'wv-tl-lane-label')
+        nameCol.style.display = 'flex'
+        nameCol.style.alignItems = 'center'
+        nameCol.style.justifyContent = compact ? 'space-between' : 'flex-start'
+        nameCol.style.gap = '6px'
+        nameCol.style.minWidth = '0'
+        nameCol.style.fontSize = '0.73rem'
+        nameCol.style.fontWeight = compact ? '620' : (isRepeatBranch ? '500' : '620')
+        nameCol.style.color = compact ? 'var(--page-ink, #232a2e)' : 'var(--page-muted, #5c6870)'
+
+        if (compact) {
+          const tLabel = el('span', '', taskTitle)
+          tLabel.style.whiteSpace = 'nowrap'
+          tLabel.style.overflow = 'hidden'
+          tLabel.style.textOverflow = 'ellipsis'
+          const sLabel = el('span', '', statusText)
+          sLabel.style.fontSize = '0.68rem'
+          sLabel.style.fontWeight = '700'
+          sLabel.style.color = unlocked ? 'var(--ui-done, #26744c)' : `var(--ui-${eff}, #324e78)`
+          sLabel.style.flexShrink = '0'
+          nameCol.append(tLabel, sLabel)
+        } else {
+          const dot = el('span', 'wv-tl-branch-dot')
+          dot.setAttribute('aria-hidden', 'true')
+          dot.style.width = '6px'
+          dot.style.height = '6px'
+          dot.style.borderRadius = '999px'
+          dot.style.flexShrink = '0'
+          dot.style.background = isRepeatBranch
+            ? 'transparent'
+            : (task.branchEn === 'Release QA'
+              ? 'var(--page-link-departure, #6c9d95)'
+              : 'var(--page-thread, #8171b2)')
+          const bText = el('span', '', branchLabel)
+          bText.style.whiteSpace = 'nowrap'
+          bText.style.overflow = 'hidden'
+          bText.style.textOverflow = 'ellipsis'
+          if (isRepeatBranch) bText.style.opacity = '0.38'
+          nameCol.append(dot, bText)
+        }
+
+        const track = el('div', 'wv-tl-track')
+        track.style.position = 'relative'
+        track.style.display = 'grid'
+        track.style.gridTemplateColumns = 'repeat(14, minmax(0, 1fr))'
+        track.style.alignItems = 'center'
+        track.style.minHeight = compact ? '22px' : '32px'
+
+        // Subtle Today vertical line guide
+        const guide = el('span', 'wv-tl-today')
+        guide.setAttribute('aria-hidden', 'true')
+        guide.style.position = 'absolute'
+        guide.style.top = '-3px'
+        guide.style.bottom = '-3px'
+        guide.style.left = `${((todayCol - 0.5) / 14) * 100}%`
+        guide.style.width = '1.5px'
+        guide.style.background = 'color-mix(in srgb, var(--page-accent, #324e78) 42%, transparent)'
+        guide.style.pointerEvents = 'none'
+        track.append(guide)
+
+        const bar = el('button', unlocked ? 'wv-tl-bar wv-just-unlocked' : 'wv-tl-bar')
+        bar.type = 'button'
+        bar.dataset.taskId = task.id
+        bar.dataset.state = eff
+        bar.dataset.selected = String(state.selectedId === task.id)
+        bar.setAttribute('aria-label', `${taskTitle} (${statusText}, D${task.startDay}-D${task.endDay})`)
+        if (unlocked) bar.dataset.justUnlocked = 'true'
+        bar.style.position = 'relative'
+        bar.style.zIndex = '1'
+        bar.style.gridColumn = `${task.startDay} / ${task.endDay + 1}`
+        bar.style.display = 'flex'
+        bar.style.alignItems = 'center'
+        bar.style.justifyContent = 'space-between'
+        bar.style.gap = '6px'
+        bar.style.minWidth = '0'
+        bar.style.minHeight = compact ? '16px' : '28px'
+        bar.style.padding = compact ? '0 4px' : '5px 9px'
+        bar.style.borderRadius = '6px'
+        bar.style.border = state.selectedId === task.id
+          ? '1px solid var(--ui-brand, #324e78)'
+          : unlocked
+            ? '1px solid var(--ui-done, #26744c)'
+            : `1px solid color-mix(in srgb, var(--ui-${eff}, #324e78) 38%, transparent)`
+        bar.style.background = `var(--ui-card-${eff}, #eef2f8)`
+        bar.style.color = 'var(--page-ink, #232a2e)'
+        bar.style.fontSize = '0.76rem'
+        bar.style.fontWeight = '620'
+        bar.style.textAlign = 'start'
+        bar.style.cursor = 'pointer'
+        bar.style.overflow = 'hidden'
+
+        if (compact) {
+          const dayRange = el('span', 'wv-tl-bar-title', `D${task.startDay}–${task.endDay}`)
+          dayRange.style.fontSize = '0.62rem'
+          dayRange.style.fontWeight = '700'
+          dayRange.style.fontVariantNumeric = 'tabular-nums'
+          dayRange.style.color = unlocked ? 'var(--ui-done, #26744c)' : `var(--ui-${eff}, #324e78)`
+          dayRange.style.whiteSpace = 'nowrap'
+          dayRange.style.overflow = 'hidden'
+          bar.append(dayRange)
+        } else {
+          const titleSpan = el('span', 'wv-tl-bar-title', taskTitle)
+          titleSpan.style.whiteSpace = 'nowrap'
+          titleSpan.style.overflow = 'hidden'
+          titleSpan.style.textOverflow = 'ellipsis'
+
+          const stBadge = el('span', 'wv-tl-bar-status', statusText)
+          stBadge.style.fontSize = '0.67rem'
+          stBadge.style.fontWeight = '700'
+          stBadge.style.color = unlocked ? 'var(--ui-done, #26744c)' : `var(--ui-${eff}, #324e78)`
+          stBadge.style.flexShrink = '0'
+
+          bar.append(titleSpan, stBadge)
+        }
+        bar.addEventListener('click', () => cycleTask(task))
+        applyUnlockPulseIfNeeded(bar, task.id, pulsePending)
+        track.append(bar)
+        row.append(nameCol, track)
+        barsPanel.append(row)
+      }
+      wrap.append(barsPanel)
+
+      // Unscheduled queue summary
+      const unscheduled = state.tasks.filter(t => t.unscheduled)
+      const footRow = el('div', 'wv-tl-footer')
+      footRow.style.display = 'flex'
+      footRow.style.alignItems = 'center'
+      footRow.style.flexWrap = 'wrap'
+      footRow.style.gap = '8px'
+      footRow.style.fontSize = '0.76rem'
+      footRow.style.color = 'var(--page-muted, #5c6870)'
+
+      const unschLabel = el('span', 'wv-tl-unscheduled', zh ? `${unscheduled.length} 待排期：` : `${unscheduled.length} unscheduled:`)
+      unschLabel.style.fontWeight = '660'
+      unschLabel.style.fontVariantNumeric = 'tabular-nums'
+      footRow.append(unschLabel)
+
+      for (const task of unscheduled) {
+        const eff = effectiveStatus(task)
+        const chip = el('button', 'wv-tl-unscheduled-chip')
+        chip.type = 'button'
+        chip.dataset.taskId = task.id
+        chip.dataset.state = eff
+        chip.style.display = 'inline-flex'
+        chip.style.alignItems = 'center'
+        chip.style.gap = '5px'
+        chip.style.padding = '3px 9px'
+        chip.style.borderRadius = '6px'
+        chip.style.border = `1px dashed ${lineSubtle}`
+        chip.style.background = `var(--ui-card-${eff}, #fdf2f0)`
+        chip.style.color = 'var(--page-ink, #232a2e)'
+        chip.style.fontSize = '0.74rem'
+        chip.style.fontWeight = '580'
+        chip.style.cursor = 'pointer'
+        chip.append(el('span', '', zh ? task.zh : task.en), el('span', '', `· ${STATUS_META[eff][zh ? 'zh' : 'en']}`))
+        chip.addEventListener('click', () => cycleTask(task))
+        footRow.append(chip)
+      }
+      wrap.append(footRow)
+
+      return wrap
     }
 
     function render() {
       const lang = getLang()
       const zh = lang === 'zh'
+      const pulsePending = state.unlockPulseSeq !== state.appliedPulseSeq
+      state.appliedPulseSeq = state.unlockPulseSeq
+      const stageChanged = state.viewChangeSeq !== state.appliedViewSeq
+      state.appliedViewSeq = state.viewChangeSeq
+
+      // Preserve search input focus if re-rendered while ⌘K is open
+      const wasCmdkInputFocused = document.activeElement?.hasAttribute?.('data-demo-cmdk-input')
+
       container.textContent = ''
       container.classList.add('wv-demo')
 
@@ -362,6 +948,7 @@
         { id: 'dep', label: zh ? '依赖图' : 'Dependencies', key: 'G' },
         { id: 'leaves', label: zh ? '末端任务' : 'Terminal Leaves', key: 'L' },
         { id: 'board', label: zh ? '状态看板' : 'Kanban Board', key: '4' },
+        { id: 'timeline', label: zh ? '时间轴' : 'Timeline', key: '' },
       ]
 
       // Header chrome
@@ -369,6 +956,7 @@
       const tabs = el('div', 'wv-view-tabs')
       tabs.setAttribute('role', 'tablist')
       tabs.setAttribute('aria-label', zh ? '切换同步视图' : 'Switch synced views')
+      tabs.dataset.activeViewTab = state.view
       for (const v of views) {
         const btn = el('button', 'wv-view-tab')
         btn.type = 'button'
@@ -377,18 +965,20 @@
         btn.dataset.viewTab = v.id
         btn.append(el('span', '', v.label))
         if (v.key === 'L' || v.key === 'G') btn.append(el('kbd', 'wv-mini-kbd', v.key))
-        btn.addEventListener('click', () => {
-          state.view = v.id
-          render()
-        })
+        btn.addEventListener('click', () => switchView(v.id))
         tabs.append(btn)
       }
+      bindTablistArrows(tabs, idx => {
+        switchView(views[idx].id)
+        tabs.querySelectorAll('[role="tab"]')[idx]?.focus()
+      })
 
       const tools = el('div', 'wv-demo-tools')
 
       // Multi-layout toggle when in Task Map view
+      let layoutGroup = null
       if (state.view === 'map') {
-        const layoutGroup = el('div', 'wv-layout-switch')
+        layoutGroup = el('div', 'wv-layout-switch')
         layoutGroup.setAttribute('role', 'group')
         layoutGroup.setAttribute('aria-label', zh ? '导图布局' : 'Map layout')
         layoutGroup.dataset.layoutSwitcher = 'true'
@@ -402,11 +992,7 @@
           b.type = 'button'
           b.dataset.layoutMode = item.id
           b.setAttribute('aria-pressed', String(state.layout === item.id))
-          b.addEventListener('click', () => {
-            state.layout = item.id
-            state.dirty = true
-            render()
-          })
+          b.addEventListener('click', () => switchLayout(item.id))
           layoutGroup.append(b)
         }
         tools.append(layoutGroup)
@@ -448,6 +1034,12 @@
       bar.append(tabs, tools)
       container.append(bar)
 
+      // Attach smooth sliding segmented thumbs after appending to DOM
+      attachSlidingThumb(tabs, '[aria-selected="true"]', state.tabThumb)
+      if (layoutGroup) {
+        attachSlidingThumb(layoutGroup, '[aria-pressed="true"]', state.layoutThumb)
+      }
+
       // Stage
       const stage = el('div', 'wv-demo-stage')
       stage.dataset.activeView = state.view
@@ -456,7 +1048,7 @@
         const map = el('div', 'wv-mini-map')
         map.dataset.layout = state.layout
         const root = el('div', 'wv-map-root')
-        root.append(el('strong', '', zh ? 'Weave v0.9 发布' : 'Weave v0.9 Release'), el('span', '', `${doneCount}/${state.tasks.length}`))
+        root.append(el('strong', '', zh ? 'Weave v0.9.0 发布' : 'Weave v0.9.0 Release'), el('span', '', `${doneCount}/${state.tasks.length}`))
 
         const branchNames = zh ? ['核心开发', '发布验收'] : ['Core Build', 'Release QA']
         const makeLane = (bName, bIdx, extraClass = '') => {
@@ -467,7 +1059,7 @@
           const cards = el('div', 'wv-map-cards')
           const laneTasks = state.tasks.filter(t => (zh ? t.branchZh : t.branchEn) === bName)
           for (const task of laneTasks) {
-            cards.append(renderTaskCard(task, zh, true))
+            cards.append(renderTaskCard(task, zh, true, pulsePending))
           }
           lane.append(head, cards)
           return lane
@@ -500,9 +1092,8 @@
           const list = el('div', 'wv-dep-list')
           for (const id of col.ids) {
             const task = state.tasks.find(t => t.id === id)
-            const card = renderTaskCard(task, zh, false)
-            if (isRelated(task.id, state.selectedId)) card.dataset.chain = 'active'
-            else card.dataset.chain = 'dim'
+            const card = renderTaskCard(task, zh, false, pulsePending)
+            card.dataset.chain = isRelated(task.id, state.selectedId) ? 'active' : 'dim'
             list.append(card)
           }
           colEl.append(list)
@@ -516,7 +1107,7 @@
           : 'Flattened 4 actionable leaf tasks (parent nodes hidden) — click any card to advance status')
         const grid = el('div', 'wv-leaves-grid')
         for (const task of state.tasks.filter(t => t.leaf)) {
-          grid.append(renderTaskCard(task, zh, true))
+          grid.append(renderTaskCard(task, zh, true, pulsePending))
         }
         leavesWrap.append(intro, grid)
         stage.append(leavesWrap)
@@ -535,15 +1126,18 @@
           head.append(el('span', '', col.label), el('em', '', String(colTasks.length)))
           const list = el('div', 'wv-board-list')
           for (const task of colTasks) {
-            list.append(renderTaskCard(task, zh, false))
+            list.append(renderTaskCard(task, zh, false, pulsePending))
           }
           colEl.append(head, list)
           board.append(colEl)
         }
         stage.append(board)
+      } else if (state.view === 'timeline') {
+        stage.append(renderTimelineView(zh, pulsePending))
       }
 
       container.append(stage)
+      if (stageChanged) animateStageEnter(stage)
 
       // Live HITL Agent Review bar whenever the selected task is in 'review'
       const selTask = state.tasks.find(t => t.id === state.selectedId) || state.tasks[2]
@@ -551,7 +1145,8 @@
       if (selTask.status === 'review') {
         const hitl = el('div', 'wv-hitl-panel')
         hitl.dataset.hitlPanel = selTask.id
-        const run = selTask.agentRun || { agent: selTask.owner, branch: 'feat/task-update', commit: 'c1e90ab', diff: '+64 -12', tests: '18/18 PASS' }
+        const run = selTask.agentRun || { agent: selTask.owner, branch: 'feat/task-update', commit: 'c1e90ab', diff: '+64 -12', tests: '18/18 PASS', ttl: 'Ready' }
+        const crit = selTask.criteria || [3, 3]
         const info = el('div', 'wv-hitl-info')
         const headLine = el('div', 'wv-hitl-head')
         headLine.append(
@@ -564,6 +1159,7 @@
           el('span', 'wv-hitl-chip', run.commit),
           el('span', 'wv-hitl-chip', run.diff),
           el('span', 'wv-hitl-chip wv-hitl-pass', run.tests),
+          el('span', 'wv-hitl-chip', zh ? `验收 ${crit[0]}/${crit[1]}` : `Criteria ${crit[0]}/${crit[1]}`),
         )
         const blockedDown = downstreamBlockedBy(selTask.id)
         const impact = el('div', 'wv-hitl-impact')
@@ -611,8 +1207,8 @@
           : `"${selTask.en}" is auto-blocked by unfinished prerequisites (${unmet}). Approve or complete them to unlock.`
       } else {
         tipText = zh
-          ? `试试切换上方 Flextree / 双向 / 组织图布局、审批 AI Agent 任务，或按 ${IS_MAC ? '⌘K' : 'Ctrl+K'} 快速跳转视图。`
-          : `Try switching Flextree / Two-Sided / Org-Chart layouts, approving the Agent review, or pressing ${IS_MAC ? '⌘K' : 'Ctrl+K'} to jump views.`
+          ? `试试切换 Flextree / 双向 / 组织图布局、点击「时间轴」查看逾期栏，或按 ${IS_MAC ? '⌘K' : 'Ctrl+K'} 跳转视图。`
+          : `Try switching Flextree / Two-Sided / Org-Chart layouts, open Timeline for the overdue lane, or press ${IS_MAC ? '⌘K' : 'Ctrl+K'}.`
       }
 
       const footTip = el('span', state.notice?.tone === 'unlock' ? 'wv-foot-tip wv-foot-unlock' : 'wv-foot-tip', tipText)
@@ -641,34 +1237,21 @@
 
       if (state.cmdkOpen) {
         container.append(renderCmdkOverlay(zh))
+        if (wasCmdkInputFocused) {
+          container.querySelector('[data-demo-cmdk-input]')?.focus()
+        }
       }
     }
 
-    function renderTaskCard(task, zh, showLeafBar) {
-      const eff = effectiveStatus(task)
-      const btn = el('button', 'wv-task-card')
-      btn.type = 'button'
-      btn.dataset.taskId = task.id
-      btn.dataset.state = eff
-      btn.dataset.selected = String(state.selectedId === task.id)
-      if (showLeafBar && task.leaf) btn.dataset.leaf = 'true'
-      if (state.justUnlockedIds.has(task.id)) btn.dataset.justUnlocked = 'true'
-
-      const top = el('span', 'wv-card-top')
-      const stWrap = el('span', 'wv-card-status-wrap')
-      stWrap.append(el('span', 'wv-card-status', STATUS_META[eff][zh ? 'zh' : 'en']))
-      if (state.justUnlockedIds.has(task.id)) {
-        const unlockedTag = el('span', 'wv-unlocked-badge', zh ? '已解锁' : 'Unlocked')
-        unlockedTag.dataset.unlockedBadge = task.id
-        stWrap.append(unlockedTag)
-      }
-      const meta = el('span', 'wv-card-owner', `P${task.priority} · ${task.owner}`)
-      top.append(stWrap, meta)
-
-      const title = el('strong', 'wv-card-title', zh ? task.zh : task.en)
-      btn.append(top, title)
-      btn.addEventListener('click', () => cycleTask(task))
-      return btn
+    let lastCompact = container.clientWidth > 0 && container.clientWidth < 620
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        const nextCompact = container.clientWidth > 0 && container.clientWidth < 620
+        if (nextCompact !== lastCompact) {
+          lastCompact = nextCompact
+          if (state.view === 'timeline') render()
+        }
+      }).observe(container)
     }
 
     viewsDemoControllers.set(container, { openCmdk, closeCmdk, isCmdkOpen: () => state.cmdkOpen })
@@ -695,6 +1278,7 @@
 
   // =========================================================================
   // 2. SIX-STATUS & CARD ANATOMY INSPECTOR (docs)
+  //    Preserves exact 6 .wv-task-card elements + adds acceptance criteria (2/3)
   // =========================================================================
   function mountStatusAnatomy(container) {
     let active = 'doing'
@@ -713,7 +1297,11 @@
         card.setAttribute('aria-pressed', String(active === key))
         const top = el('span', 'wv-card-top')
         top.append(el('span', 'wv-card-status', meta[zh ? 'zh' : 'en']), el('span', 'wv-card-owner', key))
-        card.append(top, el('strong', 'wv-card-title', zh ? `${meta.zh}示例卡片` : `${meta.en} Card`))
+        card.append(
+          top,
+          el('strong', 'wv-card-title', zh ? `${meta.zh}示例卡片` : `${meta.en} Card`),
+          createCriteriaIndicator(meta.criteriaDone, meta.criteriaTotal, zh),
+        )
         card.addEventListener('click', () => { active = key; render() })
         grid.append(card)
       }
@@ -721,8 +1309,8 @@
       const info = el('div', 'wv-anatomy-caption')
       const cur = STATUS_META[active]
       info.append(
-        el('strong', '', `${cur[zh ? 'zh' : 'en']} (${active})`),
-        el('span', '', zh ? cur.descZh : cur.descEn)
+        el('strong', '', `${cur[zh ? 'zh' : 'en']} (${active}) · ${zh ? '验收' : 'Criteria'} ${cur.criteria}`),
+        el('span', '', zh ? cur.descZh : cur.descEn),
       )
       container.append(grid, info)
     }
@@ -735,7 +1323,10 @@
   // =========================================================================
   function mountDropZoneDemo(container) {
     let mode = 'child'
-    function render() {
+    let hoveredResult = false
+    const thumbState = { rect: null, ro: null }
+
+    function render(animate = false) {
       const zh = getLang() === 'zh'
       container.textContent = ''
       container.classList.add('wv-demo', 'wv-drop-demo')
@@ -749,16 +1340,29 @@
       const bar = el('div', 'wv-demo-bar')
       const tabs = el('div', 'wv-view-tabs')
       tabs.setAttribute('role', 'tablist')
+      tabs.setAttribute('aria-label', zh ? '拖拽与聚焦模式' : 'Drag and focus modes')
       for (const m of modes) {
         const b = el('button', 'wv-view-tab', zh ? m.zh : m.en)
         b.type = 'button'
         b.setAttribute('role', 'tab')
         b.setAttribute('aria-selected', String(mode === m.id))
-        b.addEventListener('click', () => { mode = m.id; render() })
+        b.addEventListener('click', () => {
+          if (mode === m.id) return
+          mode = m.id
+          hoveredResult = false
+          render(true)
+        })
         tabs.append(b)
       }
+      bindTablistArrows(tabs, idx => {
+        mode = modes[idx].id
+        hoveredResult = false
+        render(true)
+        tabs.querySelectorAll('[role="tab"]')[idx]?.focus()
+      })
       bar.append(tabs)
       container.append(bar)
+      attachSlidingThumb(tabs, '[aria-selected="true"]', thumbState)
 
       const stage = el('div', 'wv-drop-stage')
       stage.dataset.mode = mode
@@ -769,15 +1373,21 @@
         if (mode === 'sibling') {
           leftCard.append(el('div', 'wv-edge-line wv-edge-top', zh ? '插入到上方同级' : 'Insert sibling above'))
         }
-        const core = el('div', 'wv-task-card wv-drop-core')
-        core.dataset.state = 'doing'
+        const core = el('button', 'wv-task-card wv-drop-core')
+        core.type = 'button'
+        core.dataset.state = hoveredResult ? 'done' : 'doing'
+        core.setAttribute('aria-pressed', String(hoveredResult))
         core.append(
-          el('span', 'wv-card-status', zh ? '进行中' : 'In Progress'),
-          el('strong', 'wv-card-title', zh ? '发布准备' : 'Release Prep')
+          el('span', 'wv-card-status', hoveredResult ? (zh ? '已落位' : 'Dropped') : (zh ? '进行中' : 'In Progress')),
+          el('strong', 'wv-card-title', zh ? '发布准备' : 'Release Prep'),
         )
         if (mode === 'child') {
           core.append(el('span', 'wv-drop-badge', zh ? '松手成为子主题' : 'Drop to nest as child'))
         }
+        core.addEventListener('click', () => {
+          hoveredResult = !hoveredResult
+          render(false)
+        })
         leftCard.append(core)
 
         const arrow = el('div', 'wv-drop-arrow', '→')
@@ -795,7 +1405,7 @@
         stage.append(leftCard, arrow, result)
       } else {
         const focusBox = el('div', 'wv-focus-preview')
-        const crumb = el('div', 'wv-focus-crumb', zh ? '全部项目 / Weave v1.0 / ▸ 发布验收（按 F 或 Esc 退出）' : 'All Projects / Weave v1.0 / ▸ Release QA (F or Esc to exit)')
+        const crumb = el('div', 'wv-focus-crumb', zh ? '全部项目 / Weave v0.9.0 / ▸ 发布验收（按 F 或 Esc 退出）' : 'All Projects / Weave v0.9.0 / ▸ Release QA (F or Esc to exit)')
         const row = el('div', 'wv-focus-row')
         const activeBranch = el('div', 'wv-task-card')
         activeBranch.dataset.state = 'doing'
@@ -807,13 +1417,15 @@
       }
 
       container.append(stage)
+      if (animate) animateStageEnter(stage)
     }
-    render()
-    return render
+    render(false)
+    return () => render(false)
   }
 
   // =========================================================================
   // 4. LOCAL-FIRST ARCHITECTURE & BACKUP DATA FLOW DIAGRAM (docs)
+  //    Preserves exact 4 .wv-flow-node elements; unified v0.9.0 · Schema v13
   // =========================================================================
   function mountArchDiagram(container) {
     let selectedNode = 'sqlite'
@@ -822,28 +1434,28 @@
         id: 'ui',
         tagZh: '桌面外壳与画布', tagEn: 'Desktop & Hybrid LOD',
         titleZh: 'Vue 3 + Canvas 2D LOD', titleEn: 'Vue 3 + Canvas 2D LOD',
-        detailZh: 'macOS WKWebView / Windows WebView2 / Linux WebKitGTK，支持 ⇧⌘N 全局速记与 weave:// 深链；启动包 < 65 KiB gzip，低于 55% 缩放自动切换 Canvas 2D LOD，25% 全览 5,000 任务稳守 60 FPS。',
-        detailEn: 'Native WKWebView, WebView2, or WebKitGTK with ⇧⌘N Quick Capture & weave:// deep links. Startup stays < 65 KiB gzipped, switching to Canvas 2D LOD below 55% zoom for 25% overview at 60 FPS.',
+        detailZh: 'macOS WKWebView / Windows WebView2 / Linux WebKitGTK，支持 ⇧⌘N 全局速记、⇧F 专注计时胶囊与 weave:// 深链；启动包 < 65 KiB gzip，低于 55% 缩放自动切换 Canvas 2D LOD，25% 全览 5,000 任务流畅跟手。',
+        detailEn: 'Native WKWebView, WebView2, or WebKitGTK with ⇧⌘N Quick Capture, ⇧F Focus Timer pill & weave:// deep links. Startup stays < 65 KiB gzipped, switching to Canvas 2D LOD below 55% zoom for smooth 25% overview of 5,000 tasks.',
       },
       {
         id: 'core',
         tagZh: '本地回环核心', tagEn: 'Loopback Go Core',
         titleZh: 'Go 核心 (127.0.0.1)', titleEn: 'Go Core (127.0.0.1)',
-        detailZh: '严格绑定 127.0.0.1，内置 256 步 SSE 环形 Delta 缓冲、CJK 混合 FTS5 检索引擎与 Go 标准库 Markdown/XMind/OPML/Mermaid 双向转换；本机凭证与同步密钥独立存于 0600 文件，绝不写入数据库。',
-        detailEn: 'Binds strictly to 127.0.0.1 with a 256-step SSE ring buffer, CJK hybrid FTS5 search, and stdlib Markdown/XMind/OPML/Mermaid interop; auth & sync secrets stay in 0600 files outside the DB.',
+        detailZh: '严格绑定 127.0.0.1，内置 256 步 SSE 环形 Delta 缓冲、CJK 混合 FTS5 检索引擎、双向反链解析与 Markdown/XMind/OPML/Mermaid 双向转换；本机凭证与同步密钥独立存于 0600 文件，绝不写入数据库。',
+        detailEn: 'Binds strictly to 127.0.0.1 with a 256-step SSE ring buffer, CJK hybrid FTS5 search, backlinks parser, and stdlib Markdown/XMind/OPML/Mermaid interop; auth & sync secrets stay in 0600 files outside the DB.',
       },
       {
         id: 'sqlite',
-        tagZh: 'WAL 双连接池', tagEn: 'WAL Dual-Pool DB',
+        tagZh: 'Schema v13 · WAL 双池', tagEn: 'Schema v13 · WAL Dual-Pool',
         titleZh: 'SQLite workspace.db', titleEn: 'SQLite workspace.db',
-        detailZh: 'Schema v12 采用读写分离 WAL 双连接池（退出自动 TRUNCATE 检查点），事务存储任务、sort_key、tasks_fts、task_runs、op_log、原图附件、回收站与历史版本。',
-        detailEn: 'Schema v12 uses separate WAL write/read pools (auto TRUNCATE checkpoint on exit), storing tasks, sort_key, tasks_fts, task_runs, op_log, full-res images, Trash, and Version History.',
+        detailZh: 'v0.9.0 · Schema v13（PRAGMA user_version = 13）采用读写分离 WAL 双连接池，退出自动 TRUNCATE 检查点；事务存储任务、sort_key、acceptanceCriteria、focusSeconds、tasks_fts、task_runs、op_log、原图附件、回收站与历史版本。',
+        detailEn: 'v0.9.0 · Schema v13 (PRAGMA user_version = 13) uses separate WAL write/read pools with auto TRUNCATE checkpoint on exit, storing tasks, sort_key, acceptanceCriteria, focusSeconds, tasks_fts, task_runs, op_log, full-res images, Trash, and Version History.',
       },
       {
         id: 'backup',
         tagZh: '同步与备份', tagEn: 'Sync & Backups',
         titleZh: 'Op-Log 同步 / .parallel', titleEn: 'Op-Log Sync / .parallel',
-        detailZh: '通过 Base-62 分数索引 + Op-Log + 20 节点向量时钟经由本地目录/WebDAV/S3（可选 AES-256-GCM 加密）或 Git JSONL 同步（严禁裸同步 .db）；同时支持 SQLite VACUUM INTO .parallel 完整快照。',
+        detailZh: '通过 Base-62 分数索引 + Op-Log + 20 节点向量时钟经由本地目录 / WebDAV / S3（可选 AES-256-GCM 加密）或 Git JSONL 同步（严禁裸同步 .db）；同时支持 SQLite VACUUM INTO .parallel 完整快照。',
         detailEn: 'Syncs safely via Base-62 fractional indexing + Op-Log + 20-peer Vector Clock over LocalDir, WebDAV, S3 (optional AES-256-GCM E2EE), or Git JSONL (never raw .db), alongside VACUUM INTO .parallel backups.',
       },
     ]
@@ -853,7 +1465,15 @@
       container.textContent = ''
       container.classList.add('wv-demo', 'wv-arch')
 
+      const bar = el('div', 'wv-demo-bar')
+      bar.append(
+        el('span', 'wv-mcp-heading', zh ? '本地优先数据流（点击节点查看详情）' : 'Local-First Data Flow (Click a Node)'),
+        el('span', 'wv-meta-pill', 'v0.9.0 · Schema v13'),
+      )
+
       const flow = el('div', 'wv-flow-row')
+      flow.setAttribute('role', 'group')
+      flow.setAttribute('aria-label', zh ? 'Weave 架构数据流节点' : 'Weave architecture nodes')
       nodes.forEach((n, idx) => {
         const btn = el('button', 'wv-flow-node')
         btn.type = 'button'
@@ -861,6 +1481,16 @@
         btn.setAttribute('aria-pressed', String(selectedNode === n.id))
         btn.append(el('span', 'wv-flow-tag', zh ? n.tagZh : n.tagEn), el('strong', '', zh ? n.titleZh : n.titleEn))
         btn.addEventListener('click', () => { selectedNode = n.id; render() })
+        btn.addEventListener('keydown', event => {
+          if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+          event.preventDefault()
+          const nextIdx = event.key === 'ArrowRight'
+            ? (idx + 1) % nodes.length
+            : (idx - 1 + nodes.length) % nodes.length
+          selectedNode = nodes[nextIdx].id
+          render()
+          flow.querySelectorAll('.wv-flow-node')[nextIdx]?.focus()
+        })
         flow.append(btn)
         if (idx < nodes.length - 1) flow.append(el('span', 'wv-flow-arrow', '→'))
       })
@@ -868,7 +1498,7 @@
       const active = nodes.find(n => n.id === selectedNode) || nodes[2]
       const cap = el('div', 'wv-anatomy-caption')
       cap.append(el('strong', '', zh ? active.titleZh : active.titleEn), el('span', '', zh ? active.detailZh : active.detailEn))
-      container.append(flow, cap)
+      container.append(bar, flow, cap)
     }
     render()
     return render
@@ -876,6 +1506,8 @@
 
   // =========================================================================
   // 5. MCP SECURITY BOUNDARY DIAGRAM (docs)
+  //    Synced to Weave Agent Standard v1.0.0 (15 core weave_* tools, 6 resources,
+  //    4 prompts, 6 clients, doctor/schema/print/uninstall CLI)
   // =========================================================================
   function mountMcpDiagram(container) {
     let writeEnabled = false
@@ -885,11 +1517,12 @@
       container.classList.add('wv-demo', 'wv-mcp')
 
       const bar = el('div', 'wv-demo-bar')
-      bar.append(el('span', 'wv-mcp-heading', zh ? '权限边界示意（点击切换模式）' : 'Permission Boundary (Toggle Mode)'))
+      bar.append(el('span', 'wv-mcp-heading', zh ? '权限边界示意（15 个核心 weave_* 工具）' : 'Permission Boundary (15 Core weave_* Tools)'))
       const modeBtn = el('button', 'wv-demo-action', writeEnabled
-        ? (zh ? '当前：只读 + 允许写入' : 'Mode: Read + Write')
-        : (zh ? '当前：默认只读（推荐）' : 'Mode: Read-Only (Default)'))
+        ? (zh ? '当前：只读 + 允许写入（15/15）' : 'Mode: Read + Write (15/15)')
+        : (zh ? '当前：默认只读（7/15 · 推荐）' : 'Mode: Read-Only (7/15 · Default)'))
       modeBtn.type = 'button'
+      modeBtn.setAttribute('aria-pressed', String(writeEnabled))
       modeBtn.addEventListener('click', () => { writeEnabled = !writeEnabled; render() })
       bar.append(modeBtn)
 
@@ -898,20 +1531,21 @@
       const c1 = el('div', 'wv-mcp-zone')
       c1.dataset.tone = 'allow'
       c1.append(
-        el('div', 'wv-mcp-zone-title', zh ? '✓ 已授权（核心 9 个 weave_* 工具 · 支持项目白名单）' : '✓ Authorized (9 Core weave_* Tools · Project Allowlist)'),
-        el('ul', 'wv-mcp-list', '')
+        el('div', 'wv-mcp-zone-title', zh ? '✓ 已授权（15 core · 6 资源 · 4 提示模板）' : '✓ Authorized (15 core · 6 resources · 4 prompts)'),
+        el('ul', 'wv-mcp-list', ''),
       )
       const ul1 = c1.querySelector('ul')
       const allowed = [
-        zh ? 'weave_list_projects / weave_search_tasks（全文与状态筛选）' : 'weave_list_projects / weave_search_tasks (full-text + filters)',
-        zh ? 'weave_ready_leaves（就绪可执行叶子队列）' : 'weave_ready_leaves (unblocked executable leaves)',
-        zh ? 'weave_get_task（备注、多链接、租约与 task_runs）' : 'weave_get_task (notes, links, active lease & task_runs)',
+        zh ? 'weave_get_capabilities / weave_list_projects（契约能力与项目白名单）' : 'weave_get_capabilities / weave_list_projects (contract & allowlist)',
+        zh ? 'weave_search_tasks / weave_ready_leaves（全文筛选与可执行叶子）' : 'weave_search_tasks / weave_ready_leaves (filters & ready leaves)',
+        zh ? 'weave_get_task / weave_get_backlinks / weave_list_runs（详情、反链与运行记录）' : 'weave_get_task / weave_get_backlinks / weave_list_runs (details, backlinks & runs)',
       ]
       if (writeEnabled) {
         allowed.push(
-          zh ? 'weave_claim_task / weave_heartbeat_task（CAS + TTL 租约锁）' : 'weave_claim_task / weave_heartbeat_task (CAS + TTL lease)',
+          zh ? 'weave_update_task / weave_log_focus（局部更新、验收清单与专注计时）' : 'weave_update_task / weave_log_focus (patch, criteria & focus timer)',
+          zh ? 'weave_claim_task / weave_heartbeat_task / weave_release_lease（CAS + TTL 租约）' : 'weave_claim_task / weave_heartbeat_task / weave_release_lease (CAS + TTL leases)',
           zh ? 'weave_submit_for_review（提交 Diff/测试摘要至 HITL 待验收）' : 'weave_submit_for_review (submit diff/tests to HITL Review)',
-          zh ? 'weave_report_discovered_task / weave_batch_mutate（幂等建树与重排）' : 'weave_report_discovered_task / weave_batch_mutate (idempotent batch)'
+          zh ? 'weave_report_discovered_task / weave_batch_mutate（幂等建树与重排）' : 'weave_report_discovered_task / weave_batch_mutate (idempotent batch)',
         )
       }
       for (const item of allowed) ul1.append(el('li', '', item))
@@ -920,16 +1554,36 @@
       c2.dataset.tone = 'deny'
       c2.append(
         el('div', 'wv-mcp-zone-title', zh ? '✕ 隔离边界（永不对 Agent 开放）' : '✕ Strictly App-Only Boundary'),
-        el('ul', 'wv-mcp-list', '')
+        el('ul', 'wv-mcp-list', ''),
       )
       const ul2 = c2.querySelector('ul')
       const denied = zh
-        ? ['工作区内的未授权项目', '图片工具默认关闭（仅显式开启 allowImages 后开放 media 档位）', '.parallel 备份、回收站与同步加密口令', '0600 本机授权文件绝不写入 workspace.db，可一键轮换或吊销']
-        : ['All unapproved projects in workspace', 'Media tools off by default (opt-in allowImages required)', '.parallel backups, Trash & sync encryption secrets', '0600 local auth file never enters workspace.db; 1-click rotate/revoke']
+        ? [
+          '工作区内的未授权项目',
+          '2 个图片工具默认关闭（仅显式加 --images / allowImages 后开放 media 档位）',
+          '.parallel 备份、回收站与同步加密口令',
+          '0600 本机授权文件绝不写入 workspace.db，可一键轮换或释放租约',
+        ]
+        : [
+          'All unapproved projects in workspace',
+          '2 media tools off by default (opt-in --images / allowImages required)',
+          '.parallel backups, Trash & sync encryption secrets',
+          '0600 local auth file never enters workspace.db; rotate or release leases anytime',
+        ]
       for (const item of denied) ul2.append(el('li', '', item))
 
       cols.append(c1, c2)
-      container.append(bar, cols)
+
+      const foot = el('div', 'wv-demo-foot')
+      const cliHint = el('span', 'wv-foot-tip')
+      cliHint.append(
+        el('span', '', zh ? '6 客户端 CLI：' : '6-client CLI: '),
+        el('code', 'wv-mcp-cli', 'weave mcp install --client claude|claude-code|cursor|codex|vscode|antigravity'),
+      )
+      const statusBadge = el('span', 'wv-meta-pill', 'status · doctor · schema · print · uninstall')
+      foot.append(cliHint, statusBadge)
+
+      container.append(bar, cols, foot)
     }
     render()
     return render
@@ -937,9 +1591,11 @@
 
   // =========================================================================
   // 6. OS-AWARE SHORTCUT CHEAT SHEET (docs)
+  //    Includes ⇧F Focus Timer and Agent Cockpit (J/K/A/R); Timeline has no T hotkey
   // =========================================================================
   function mountShortcutsTable(container) {
     let os = (navigator.platform || navigator.userAgent || '').toLowerCase().includes('mac') ? 'mac' : 'win'
+    const thumbState = { rect: null, ro: null }
     const groups = [
       {
         zh: '创建、速记与层级', en: 'Creation, Capture & Hierarchy',
@@ -952,19 +1608,21 @@
         ],
       },
       {
-        zh: '画布与多视图', en: 'Canvas & Synced Views',
+        zh: '画布、多视图与专注计时', en: 'Canvas, Synced Views & Focus Timer',
         rows: [
+          { zh: '专注计时胶囊（25m / 50m / 正计时）', en: 'Focus Timer pill (25m / 50m / stopwatch)', mac: ['⇧', 'F'], win: ['Shift', 'F'] },
           { zh: '展开或折叠当前分支', en: 'Fold or unfold branch', mac: ['Space'], win: ['Space'] },
-          { zh: '聚焦分支 / 依赖图 / 末端任务 / 小地图', en: 'Focus branch / Dependency Graph / Leaves / Minimap', mac: ['F', '·', 'G', '·', 'L', '·', 'M'], win: ['F', '·', 'G', '·', 'L', '·', 'M'] },
+          { zh: '聚焦分支 / 依赖图 / 末端任务 / 小地图（时间轴由侧栏或 ⌘K 打开）', en: 'Focus / Dependency Graph / Leaves / Minimap (Timeline via sidebar or ⌘K)', mac: ['F', '·', 'G', '·', 'L', '·', 'M'], win: ['F', '·', 'G', '·', 'L', '·', 'M'] },
           { zh: '展开或收起右侧任务详情', en: 'Toggle right-hand Task Inspector', mac: ['I'], win: ['I'] },
           { zh: '缩放画布（<55% 切 LOD 至 25%）/ 适应 / 100%', en: 'Zoom (<55% Canvas LOD to 25%) / Fit / 100%', mac: ['⌘', '+/-', '·', '⌘', '0', '·', '⌘', '1'], win: ['Ctrl', '+/-', '·', 'Ctrl', '0', '·', 'Ctrl', '1'] },
           { zh: '多选卡片（或在空白画布拖拽框选）', en: 'Multi-select cards (or drag marquee)', mac: ['⌘', 'Click', '/', '⇧', 'Space'], win: ['Ctrl', 'Click', '/', 'Shift', 'Space'] },
         ],
       },
       {
-        zh: '编辑、命令面板与检索', en: 'Editing, Palette & Search',
+        zh: '编辑、命令面板、检索与 Agent 验收', en: 'Editing, Palette, Search & Agent Review',
         rows: [
           { zh: '画布就地编辑（Shift+Enter 拆入备注）', en: 'Edit inline (Shift+Enter splits trailing text to notes)', mac: ['F2', '/', '⌘', 'Enter'], win: ['F2', '/', 'Ctrl', 'Enter'] },
+          { zh: 'Agent 指挥台切换 / 通过解锁 / 打回修改', en: 'Agent Cockpit next/prev / Approve / Reject', mac: ['J', '/', 'K', '·', 'A', '·', 'R'], win: ['J', '/', 'K', '·', 'A', '·', 'R'] },
           { zh: '标记完成或重开（导图、大纲与看板）', en: 'Toggle done or reopen (Map, Outline & Board)', mac: ['D'], win: ['D'] },
           { zh: '删除当前选中或聚焦卡片（带确认与回收站）', en: 'Delete selected/focused card (with confirm & Trash)', mac: ['Delete', '/', '⌫'], win: ['Delete', '/', 'Backspace'] },
           { zh: '重要等级（1–4，0 清除）/ 表情标记', en: 'Priority (1–4, 0 clear) / Emoji mark', mac: ['1–4', '·', '0', '/', 'E'], win: ['1–4', '·', '0', '/', 'E'] },
@@ -989,20 +1647,31 @@
       container.textContent = ''
       container.classList.add('wv-demo', 'wv-shortcuts')
 
+      const platforms = [{ id: 'mac', label: 'macOS' }, { id: 'win', label: 'Windows / Linux' }]
       const bar = el('div', 'wv-demo-bar')
       bar.append(el('span', 'wv-mcp-heading', zh ? '按你的系统查看按键' : 'Select your platform'))
       const tabs = el('div', 'wv-view-tabs')
       tabs.setAttribute('role', 'tablist')
-      for (const p of [{ id: 'mac', label: 'macOS' }, { id: 'win', label: 'Windows / Linux' }]) {
+      for (const p of platforms) {
         const b = el('button', 'wv-view-tab', p.label)
         b.type = 'button'
         b.setAttribute('role', 'tab')
         b.setAttribute('aria-selected', String(os === p.id))
-        b.addEventListener('click', () => { os = p.id; render() })
+        b.addEventListener('click', () => {
+          if (os === p.id) return
+          os = p.id
+          render()
+        })
         tabs.append(b)
       }
+      bindTablistArrows(tabs, idx => {
+        os = platforms[idx].id
+        render()
+        tabs.querySelectorAll('[role="tab"]')[idx]?.focus()
+      })
       bar.append(tabs)
       container.append(bar)
+      attachSlidingThumb(tabs, '[aria-selected="true"]', thumbState)
 
       const body = el('div', 'wv-sc-groups')
       for (const g of groups) {
@@ -1054,6 +1723,9 @@
   window.WeaveDemos = { mountAll, rerenderAll }
   window.addEventListener('weave:lang-change', rerenderAll)
   window.addEventListener('weave:theme-change', rerenderAll)
+  darkScheme.addEventListener?.('change', () => {
+    if (!document.documentElement.dataset.theme) rerenderAll()
+  })
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => mountAll())

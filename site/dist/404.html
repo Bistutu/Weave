@@ -12,7 +12,10 @@
       try {
         const theme = localStorage.getItem('weave.site.theme')
         if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
-        const savedLang = localStorage.getItem('weave.site.lang')
+        const params = new URLSearchParams(location.search)
+        const queryLang = params.get('lang')
+        if (queryLang === 'en' || queryLang === 'zh') localStorage.setItem('weave.site.lang', queryLang)
+        const savedLang = queryLang === 'en' || queryLang === 'zh' ? queryLang : localStorage.getItem('weave.site.lang')
         if (savedLang === 'en') {
           document.documentElement.dataset.lang = 'en'
           document.documentElement.lang = 'en'
@@ -25,40 +28,131 @@
   <link rel="stylesheet" href="assets/ui-tokens.css">
   <link rel="stylesheet" href="site.css">
 </head>
-<body class="docs-page">
+<body class="not-found-page">
   <header class="top">
-    <div class="measure top-inner">
-      <a class="wordmark" href="./index.html" aria-label="Weave 首页">
-        <img width="30" height="30" src="assets/brand.svg" alt="">
+    <div class="wrap top-inner">
+      <a class="brand" href="./index.html" aria-label="Weave 首页" data-404-attr="aria-label:homeAria">
+        <img class="brand-mark" width="28" height="28" src="assets/brand.svg" alt="">
         <strong>Weave</strong>
       </a>
-      <nav aria-label="网站导航">
-        <a href="./index.html" data-404-home>首页</a>
-        <a href="./docs.html" data-404-docs>文档</a>
+      <nav class="top-nav" aria-label="网站导航" data-404-attr="aria-label:navAria">
+        <a href="./index.html" data-404="home">首页</a>
+        <a href="./docs.html" data-404="docs">文档</a>
         <a href="https://github.com/Bistutu/Weave/releases" target="_blank" rel="noopener">Releases</a>
       </nav>
+      <div class="top-actions">
+        <button type="button" class="lang-btn" data-lang-toggle aria-label="Switch to English" title="EN / 中文">EN</button>
+        <button type="button" class="theme-btn" data-theme-toggle aria-label="切换深色主题" title="切换深浅主题">深色</button>
+      </div>
     </div>
   </header>
-  <main class="measure not-found">
-    <span class="not-found-code">404</span>
-    <h1 data-404-title>未找到该页面</h1>
-    <p data-404-desc>你访问的路径可能已移动或不存在。可以从首页开始，或直接查阅在线使用文档。</p>
-    <div class="hero-actions">
-      <a class="primary" href="./index.html" data-404-back>返回官网首页</a>
-      <a class="secondary" href="./docs.html" data-404-read>浏览在线文档</a>
-    </div>
+
+  <main class="not-found-shell">
+    <section class="not-found-card bento-card" aria-labelledby="nf-title">
+      <span class="not-found-code">404</span>
+      <h1 id="nf-title" data-404="title">未找到该页面</h1>
+      <p data-404="desc">你访问的路径可能已移动或不存在。可以从首页开始，或直接查阅在线使用文档。</p>
+      <div class="hero-actions">
+        <a class="btn primary" href="./index.html" data-404="back">返回官网首页</a>
+        <a class="btn secondary" href="./docs.html" data-404="read">浏览在线文档</a>
+      </div>
+    </section>
   </main>
+
   <script>
-    if (document.documentElement.dataset.lang === 'en') {
-      document.title = '404 · Weave'
-      const set = (sel, txt) => { const el = document.querySelector(sel); if (el) el.textContent = txt }
-      set('[data-404-home]', 'Home')
-      set('[data-404-docs]', 'Docs')
-      set('[data-404-title]', 'Page not found')
-      set('[data-404-desc]', 'The page you requested may have moved or does not exist. Head back to the Weave homepage or open the documentation.')
-      set('[data-404-back]', 'Back to Home')
-      set('[data-404-read]', 'Open Docs')
-    }
+    (() => {
+      const COPY = {
+        zh: {
+          homeAria: 'Weave 首页',
+          navAria: '网站导航',
+          home: '首页',
+          docs: '文档',
+          title: '未找到该页面',
+          desc: '你访问的路径可能已移动或不存在。可以从首页开始，或直接查阅在线使用文档。',
+          back: '返回官网首页',
+          read: '浏览在线文档',
+          langLabel: 'EN',
+          langAria: 'Switch to English',
+          themeLight: '浅色',
+          themeDark: '深色',
+          themeLightAria: '切换浅色主题',
+          themeDarkAria: '切换深色主题',
+        },
+        en: {
+          homeAria: 'Weave Home',
+          navAria: 'Site navigation',
+          home: 'Home',
+          docs: 'Docs',
+          title: 'Page not found',
+          desc: 'The page you requested may have moved or does not exist. Head back to the Weave homepage or open the documentation.',
+          back: 'Back to Home',
+          read: 'Open Docs',
+          langLabel: '中文',
+          langAria: '切换到简体中文',
+          themeLight: 'Light',
+          themeDark: 'Dark',
+          themeLightAria: 'Switch to light theme',
+          themeDarkAria: 'Switch to dark theme',
+        },
+      }
+
+      let lang = document.documentElement.dataset.lang === 'en' ? 'en' : 'zh'
+      const langBtn = document.querySelector('[data-lang-toggle]')
+      const themeBtn = document.querySelector('[data-theme-toggle]')
+      const sysDark = matchMedia('(prefers-color-scheme: dark)')
+      const isDark = () => (document.documentElement.dataset.theme || (sysDark.matches ? 'dark' : 'light')) === 'dark'
+      let themeTimer = 0
+
+      function syncThemeLabel() {
+        const dict = COPY[lang]
+        const dark = isDark()
+        if (themeBtn) {
+          themeBtn.textContent = dark ? dict.themeLight : dict.themeDark
+          themeBtn.setAttribute('aria-label', dark ? dict.themeLightAria : dict.themeDarkAria)
+        }
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#111419' : '#324e78')
+      }
+
+      function applyLang(next, persist) {
+        lang = next === 'en' ? 'en' : 'zh'
+        document.documentElement.dataset.lang = lang
+        document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN'
+        const dict = COPY[lang]
+        document.title = '404 · Weave'
+        for (const el of document.querySelectorAll('[data-404]')) {
+          const key = el.dataset['404']
+          if (dict[key] !== undefined) el.textContent = dict[key]
+        }
+        for (const el of document.querySelectorAll('[data-404-attr]')) {
+          for (const pair of el.dataset['404Attr'].split(',')) {
+            const [attr, key] = pair.split(':').map(s => s.trim())
+            if (attr && key && dict[key] !== undefined) el.setAttribute(attr, dict[key])
+          }
+        }
+        if (langBtn) {
+          langBtn.textContent = dict.langLabel
+          langBtn.setAttribute('aria-label', dict.langAria)
+        }
+        syncThemeLabel()
+        if (persist) {
+          try { localStorage.setItem('weave.site.lang', lang) } catch {}
+        }
+      }
+
+      langBtn?.addEventListener('click', () => applyLang(lang === 'en' ? 'zh' : 'en', true))
+      themeBtn?.addEventListener('click', () => {
+        const next = isDark() ? 'light' : 'dark'
+        try { localStorage.setItem('weave.site.theme', next) } catch {}
+        document.documentElement.dataset.themeSwitching = 'true'
+        clearTimeout(themeTimer)
+        themeTimer = setTimeout(() => { delete document.documentElement.dataset.themeSwitching }, 240)
+        document.documentElement.dataset.theme = next
+        syncThemeLabel()
+      })
+      sysDark.addEventListener('change', () => { if (!document.documentElement.dataset.theme) syncThemeLabel() })
+
+      applyLang(lang, false)
+    })()
   </script>
 </body>
 </html>

@@ -6,13 +6,17 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#324e78">
   <title>Weave 文档</title>
-  <meta name="description" content="Weave 使用指南：5 分钟快速开始、七大同步视图与 Flextree/LOD、⌘K 命令面板与 FTS5 检索、Markdown 详情与开放格式、无服务器加密同步与 MCP v2 HITL 审批台。">
+  <meta name="description" content="Weave 使用指南：5 分钟快速开始、八大同步视图（含时间轴）与 Flextree/LOD、⌘K 命令面板与 FTS5 检索、Markdown 验收清单/反链/专注计时、无服务器加密同步与 MCP v2（10 核心工具 + Agent 指挥台）。">
   <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <script>
     (() => {
       try {
         const theme = localStorage.getItem('weave.site.theme')
-        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+        const resolved = theme === 'light' || theme === 'dark'
+          ? theme
+          : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        document.documentElement.dataset.theme = resolved
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#111419' : '#324e78')
         const params = new URLSearchParams(location.search)
         const queryLang = params.get('lang')
         if (queryLang === 'en' || queryLang === 'zh') localStorage.setItem('weave.site.lang', queryLang)
@@ -78,7 +82,8 @@
       <nav data-docs-nav aria-label="文档章节" data-docs-i18n-attr="aria-label:chaptersAria"></nav>
     </aside>
 
-    <main>
+    <main class="docs-main">
+      <nav class="docs-quick-pills" data-docs-quick-pills aria-label="快捷跳转" data-docs-i18n-attr="aria-label:quickJumpAria"></nav>
       <article class="docs-article" data-docs-article></article>
     </main>
 

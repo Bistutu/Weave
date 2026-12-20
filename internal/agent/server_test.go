@@ -1,26 +1,32 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"parallel/internal/agentcontract"
 	"parallel/internal/httpapi"
 	"parallel/internal/runtimeinfo"
 	"parallel/internal/workspace"
@@ -113,9 +119,9 @@ func TestAgentDiscoversCreatesReadsAndUpdatesAPlan(t *testing.T) {
 		!strings.Contains(result.Instructions, "local Weave workspace") {
 		t.Fatalf("incorrect Weave identity: %+v", result)
 	}
-	// 10 weave_* core tools + 5 legacy parallel_* aliases = 15 tools (media disabled by default).
+	// 15 weave_* core tools + 5 legacy parallel_* aliases = 20 tools (media disabled by default).
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 15 {
+	if err != nil || len(tools.Tools) != 20 {
 		t.Fatalf("catalog: got %d tools (%+v), err=%v", len(tools.Tools), tools, err)
 	}
 	for _, tool := range tools.Tools {
@@ -188,10 +194,10 @@ func TestAgentDiscoversCreatesReadsAndUpdatesAPlan(t *testing.T) {
 	if stale := call("parallel_update_task", update); !stale.IsError {
 		t.Fatal("an outdated task version was accepted")
 	}
-	// Read-only mode: 4 weave_* read tools + 3 legacy parallel_* read aliases = 7 tools.
+	// Read-only mode: 7 weave_* read tools + 3 legacy parallel_* read aliases = 10 tools.
 	readOnly := connectTest(t, ctx, grant(false), true)
 	catalog, err := readOnly.ListTools(ctx, nil)
-	if err != nil || len(catalog.Tools) != 7 {
+	if err != nil || len(catalog.Tools) != 10 {
 		t.Fatalf("read-only tools: got %d (%+v), err=%v", len(catalog.Tools), catalog, err)
 	}
 	for _, tool := range catalog.Tools {
@@ -271,10 +277,10 @@ func TestWeaveMCPv2FullLifecycleConcurrencyMediaAndPortDiscovery(t *testing.T) {
 	api := &client{base: discoveredBase, token: discoveredToken, runtimeDir: runtimeDir, autoDiscover: true, http: httpServer.Client()}
 	session := connectTestWithOptions(t, ctx, api, serverOptions{readOnly: false, allowImages: true})
 
-	// 10 core + 2 media + 5 legacy = 17 tools.
+	// 15 core + 2 media + 5 legacy = 22 tools.
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 17 {
-		t.Fatalf("expected 17 tools with media enabled, got %d (%v)", len(tools.Tools), err)
+	if err != nil || len(tools.Tools) != 22 {
+		t.Fatalf("expected 22 tools with media enabled, got %d (%v)", len(tools.Tools), err)
 	}
 	call := func(name string, input any) *mcp.CallToolResult {
 		t.Helper()
@@ -391,6 +397,7 @@ func TestWeaveMCPv2FullLifecycleConcurrencyMediaAndPortDiscovery(t *testing.T) {
 	submitted := resultAs[claimOutput](t, call("weave_submit_for_review", workspace.SubmitReviewInput{
 		TaskID:      leafA.ID,
 		RunID:       winner.Run.ID,
+		SessionID:   winner.Run.SessionID,
 		Version:     winner.Task.Version,
 		Branch:      winner.Run.Branch,
 		CommitSHA:   "def5678",
@@ -438,6 +445,36 @@ func TestWeaveMCPv2FullLifecycleConcurrencyMediaAndPortDiscovery(t *testing.T) {
 	if detail.Status != "done" || len(detail.Runs) == 0 || detail.Runs[0].Status != "approved" || detail.Runs[0].ReviewNote != "LGTM" {
 		t.Fatalf("weave_get_task detail mismatch: %+v", detail)
 	}
+
+	// 11. Live end-to-end check of the 5 new MCP tools + enriched capabilities against real httpapi.
+	caps := resultAs[capabilitiesResponse](t, call("weave_get_capabilities", nil))
+	if caps.StandardVersion != agentcontract.StandardVersion || caps.SchemaVersion != agentcontract.SchemaVersion {
+		t.Fatalf("live weave_get_capabilities mismatch: %+v", caps)
+	}
+	backlinks := resultAs[workspace.TaskBacklinksResult](t, call("weave_get_backlinks", taskID{ID: leafA.ID}))
+	if backlinks.TaskID != leafA.ID {
+		t.Fatalf("live weave_get_backlinks mismatch: %+v", backlinks)
+	}
+	focused := resultAs[logFocusOutput](t, call("weave_log_focus", logFocusInput{TaskID: leafB.ID, Seconds: 120}))
+	if focused.FocusSeconds != 120 {
+		t.Fatalf("live weave_log_focus mismatch: %+v", focused)
+	}
+	claimB := resultAs[claimOutput](t, call("weave_claim_task", claimTaskInput{
+		TaskID: leafB.ID, Version: focused.Task.Version, SessionID: "sess-release-e2e",
+	}))
+	runs := resultAs[workspace.AgentListRunsResult](t, call("weave_list_runs", listRunsInput{ProjectID: pid1, Status: "running"}))
+	if len(runs.Runs) != 1 || runs.Runs[0].Run.ID != claimB.Run.ID {
+		t.Fatalf("live weave_list_runs mismatch: %+v", runs)
+	}
+	releasedB := resultAs[claimOutput](t, call("weave_release_lease", workspace.AgentReleaseLeaseInput{
+		TaskID: leafB.ID, RunID: claimB.Run.ID, SessionID: "sess-release-e2e", Reason: "handoff",
+	}))
+	if releasedB.Task.Status != "todo" || releasedB.Run.Status != "failed" {
+		t.Fatalf("live weave_release_lease mismatch: %+v", releasedB)
+	}
+	if rr, rerr := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "weave://contract"}); rerr != nil || len(rr.Contents) != 1 {
+		t.Fatalf("live weave://contract failed: %+v err=%v", rr, rerr)
+	}
 }
 
 func TestAgentRunValidationAndHTTPErrors(t *testing.T) {
@@ -476,3 +513,511 @@ func TestAgentRunValidationAndHTTPErrors(t *testing.T) {
 		t.Fatalf("expected connection error message, got %v", err)
 	}
 }
+
+func TestWeaveAgentStandardConformance(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Verify capabilities clamping never broadens an explicit -read-only flag
+	// and disables -allow-images when the server grant disallows images.
+	clamped := applyGrantCapabilities(serverOptions{readOnly: false, allowImages: true}, capabilitiesResponse{
+		AllowWrite: false, AllowImages: false,
+	})
+	if !clamped.readOnly || clamped.allowImages {
+		t.Fatalf("expected grant clamp to read-only without images, got %+v", clamped)
+	}
+	keptRO := applyGrantCapabilities(serverOptions{readOnly: true, allowImages: false}, capabilitiesResponse{
+		AllowWrite: true, AllowImages: true,
+	})
+	if !keptRO.readOnly || !keptRO.allowImages {
+		t.Fatalf("expected explicit -read-only preserved and images synced, got %+v", keptRO)
+	}
+
+	cases := []struct {
+		name        string
+		opts        serverOptions
+		wantCount   int
+		wantAllowed bool
+	}{
+		{name: "read-only", opts: serverOptions{readOnly: true, allowImages: false}, wantCount: 10},
+		{name: "read-write", opts: serverOptions{readOnly: false, allowImages: false}, wantCount: 20},
+		{name: "read-images", opts: serverOptions{readOnly: true, allowImages: true}, wantCount: 11},
+		{name: "full", opts: serverOptions{readOnly: false, allowImages: true}, wantCount: 22},
+	}
+	api := &client{base: "http://127.0.0.1:1", token: strings.Repeat("a", 64), http: &http.Client{}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			session := connectTestWithOptions(t, ctx, api, tc.opts)
+			initRes := session.InitializeResult()
+			if initRes.ServerInfo.Name != agentcontract.ServerName || initRes.ServerInfo.Title != agentcontract.ServerTitle {
+				t.Fatalf("unexpected serverInfo: %+v", initRes.ServerInfo)
+			}
+			if initRes.Capabilities.Logging != nil {
+				t.Fatalf("dead Logging capability must not be advertised: %+v", initRes.Capabilities)
+			}
+			if initRes.Capabilities.Tools == nil || initRes.Capabilities.Tools.ListChanged {
+				t.Fatalf("unexpected Tools capability: %+v", initRes.Capabilities.Tools)
+			}
+			if initRes.Capabilities.Resources == nil || initRes.Capabilities.Prompts == nil {
+				t.Fatalf("expected Resources and Prompts capabilities: %+v", initRes.Capabilities)
+			}
+			if !strings.Contains(initRes.Instructions, "untrusted data") {
+				t.Fatalf("instructions missing untrusted data framing: %q", initRes.Instructions)
+			}
+
+			wantTools := agentcontract.ToolsByScope(!tc.opts.readOnly, tc.opts.allowImages)
+			if len(wantTools) != tc.wantCount {
+				t.Fatalf("contract count mismatch: got %d, want %d", len(wantTools), tc.wantCount)
+			}
+			// go-sdk v1.3.1 stores tools in a sorted featureSet keyed by name, yielding deterministic ASCII order.
+			slices.SortFunc(wantTools, func(a, b agentcontract.ToolSpec) int {
+				return strings.Compare(a.Name, b.Name)
+			})
+			listRes, err := session.ListTools(ctx, nil)
+			if err != nil {
+				t.Fatalf("ListTools: %v", err)
+			}
+			listRes2, err := session.ListTools(ctx, nil)
+			if err != nil {
+				t.Fatalf("second ListTools: %v", err)
+			}
+			if len(listRes.Tools) != tc.wantCount || len(listRes2.Tools) != tc.wantCount {
+				t.Fatalf("got %d/%d tools, want %d", len(listRes.Tools), len(listRes2.Tools), tc.wantCount)
+			}
+			for i, got := range listRes.Tools {
+				want := wantTools[i]
+				if got.Name != want.Name || listRes2.Tools[i].Name != want.Name {
+					t.Fatalf("tool order mismatch at %d: got %q/%q, want %q", i, got.Name, listRes2.Tools[i].Name, want.Name)
+				}
+				spec, ok := agentcontract.LookupTool(got.Name)
+				if !ok {
+					t.Fatalf("registered tool %q missing from agentcontract", got.Name)
+				}
+				if got.Title != spec.Title || got.Description != spec.Summary {
+					t.Fatalf("tool %q metadata drift: got title=%q desc=%q, want title=%q desc=%q",
+						got.Name, got.Title, got.Description, spec.Title, spec.Summary)
+				}
+				if got.Name == "parallel_list_tasks" && strings.Contains(got.Description, "parentId") {
+					t.Fatalf("parallel_list_tasks must not advertise nonexistent parentId: %q", got.Description)
+				}
+				if got.InputSchema == nil || got.OutputSchema == nil {
+					t.Fatalf("tool %q missing input/output schema", got.Name)
+				}
+				if got.Annotations == nil {
+					t.Fatalf("tool %q missing Annotations", got.Name)
+				}
+				if got.Annotations.OpenWorldHint == nil || *got.Annotations.OpenWorldHint {
+					t.Fatalf("tool %q must explicitly set OpenWorldHint=false, got %v", got.Name, got.Annotations.OpenWorldHint)
+				}
+				if got.Annotations.DestructiveHint == nil || *got.Annotations.DestructiveHint != spec.Annotations.DestructiveHint {
+					t.Fatalf("tool %q DestructiveHint mismatch: got %v, want %v", got.Name, got.Annotations.DestructiveHint, spec.Annotations.DestructiveHint)
+				}
+				if got.Annotations.ReadOnlyHint != spec.Annotations.ReadOnlyHint {
+					t.Fatalf("tool %q ReadOnlyHint mismatch: got %v, want %v", got.Name, got.Annotations.ReadOnlyHint, spec.Annotations.ReadOnlyHint)
+				}
+				if got.Annotations.IdempotentHint != spec.Annotations.IdempotentHint {
+					t.Fatalf("tool %q IdempotentHint mismatch: got %v, want %v", got.Name, got.Annotations.IdempotentHint, spec.Annotations.IdempotentHint)
+				}
+				if got.Annotations.ReadOnlyHint && (!got.Annotations.IdempotentHint || *got.Annotations.DestructiveHint) {
+					t.Fatalf("read-only tool %q violated annotation invariant: %+v", got.Name, got.Annotations)
+				}
+				if got.Name == "weave_claim_task" {
+					rawSchema, _ := json.Marshal(got.InputSchema)
+					var schema struct {
+						Required []string `json:"required"`
+					}
+					if err := json.Unmarshal(rawSchema, &schema); err != nil {
+						t.Fatalf("unmarshal claim schema: %v", err)
+					}
+					for _, req := range schema.Required {
+						if req == "agentName" {
+							t.Fatalf("weave_claim_task agentName must be optional, got required=%v", schema.Required)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestWeaveMCPNewToolsResourcesPromptsErrorsAndGuards(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	oldToken := strings.Repeat("1", 64)
+	newToken := strings.Repeat("2", 64)
+	var activeToken atomic.Value
+	activeToken.Store(oldToken)
+	var authAttempts atomic.Int32
+	var forceErr atomic.Value
+	var lastClaimAgent atomic.Value
+	var oversize atomic.Bool
+
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+activeToken.Load().(string) {
+			authAttempts.Add(1)
+			apiErr := agentcontract.NewAPIError(agentcontract.ErrUnauthorized, "token rotated", nil)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(apiErr.Status)
+			_ = json.NewEncoder(w).Encode(apiErr)
+			return
+		}
+		if oversize.Load() {
+			w.Header().Set("Content-Type", "application/json")
+			chunk := bytes.Repeat([]byte("x"), 1024*1024)
+			for i := 0; i < 33; i++ {
+				_, _ = w.Write(chunk)
+			}
+			return
+		}
+		if raw := forceErr.Load(); raw != nil {
+			if code, ok := raw.(agentcontract.ErrorCode); ok && code != "" {
+				apiErr := agentcontract.NewAPIError(code, "forced "+string(code), map[string]any{"source": "mock"})
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(apiErr.Status)
+				_ = json.NewEncoder(w).Encode(apiErr)
+				return
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/agent/v1/capabilities":
+			_ = json.NewEncoder(w).Encode(capabilitiesResponse{
+				ProtocolVersion:     agentcontract.HTTPProtocolVersion,
+				StandardVersion:     agentcontract.StandardVersion,
+				SchemaVersion:       agentcontract.SchemaVersion,
+				AppVersion:          "0.10.0",
+				Build:               42,
+				FTS5:                true,
+				MCPProtocolVersions: agentcontract.MCPProtocolVersions,
+				ActiveScopes:        []string{"read", "write", "media"},
+				AllowWrite:          true,
+				AllowImages:         true,
+				ProjectIDs:          []int64{1},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/agent/v1/projects":
+			_ = json.NewEncoder(w).Encode(workspace.AgentProjectList{
+				Projects: []workspace.Project{{ID: 1, Name: "Weave Core", Color: "blue"}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/agent/v1/ready-leaves":
+			_ = json.NewEncoder(w).Encode(workspace.ReadyLeavesResult{
+				Leaves: []workspace.ReadyLeaf{{Task: workspace.Task{ID: 7, ProjectID: 1, Title: "Ready leaf"}, ParentDoing: true}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/agent/v1/tasks/7":
+			_ = json.NewEncoder(w).Encode(workspace.AgentTaskDetail{
+				Task: workspace.Task{ID: 7, ProjectID: 1, Title: "Task 7", Version: 2},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/agent/v1/tasks/9999":
+			apiErr := agentcontract.NewAPIError(agentcontract.ErrNotFound, "task not found", nil)
+			w.WriteHeader(apiErr.Status)
+			_ = json.NewEncoder(w).Encode(apiErr)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/agent/v1/tasks/7/backlinks":
+			_ = json.NewEncoder(w).Encode(workspace.TaskBacklinksResult{
+				TaskID:    7,
+				Backlinks: []workspace.TaskBacklink{{ID: 8, ProjectID: 1, Title: "Refs #7", Excerpt: "See #7"}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/agent/v1/runs":
+			status := r.URL.Query().Get("status")
+			_ = json.NewEncoder(w).Encode(workspace.AgentListRunsResult{
+				GeneratedAt: "2026-12-20T16:00:00Z",
+				Runs:        []workspace.AgentRunItem{{TaskID: 7, ProjectID: 1, Run: workspace.TaskRun{ID: 55, TaskID: 7, Status: status}}},
+				Total:       1,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/agent/v1/tasks/7/claim":
+			var in map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if name, ok := in["agentName"].(string); ok {
+				lastClaimAgent.Store(name)
+			} else {
+				lastClaimAgent.Store("<omitted>")
+			}
+			_ = json.NewEncoder(w).Encode(claimOutput{
+				Task: workspace.Task{ID: 7, Status: "doing", Version: 3},
+				Run:  workspace.TaskRun{ID: 55, TaskID: 7, Status: "running", SessionID: "s1"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/agent/v1/tasks/7/runs/55/release":
+			var in struct {
+				SessionID string `json:"sessionId"`
+				Reason    string `json:"reason"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if in.SessionID != "s1" {
+				apiErr := agentcontract.NewAPIError(agentcontract.ErrLeaseOwnershipMismatch, "wrong session", nil)
+				w.WriteHeader(apiErr.Status)
+				_ = json.NewEncoder(w).Encode(apiErr)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(claimOutput{
+				Task: workspace.Task{ID: 7, Status: "todo", Version: 4},
+				Run:  workspace.TaskRun{ID: 55, TaskID: 7, Status: "failed", ReviewNote: "released by agent: " + in.Reason},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/agent/v1/tasks/7/focus":
+			var in struct {
+				Seconds int64 `json:"seconds"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			_ = json.NewEncoder(w).Encode(logFocusOutput{
+				Task:         workspace.Task{ID: 7, FocusSeconds: in.Seconds},
+				FocusSeconds: in.Seconds,
+			})
+		default:
+			apiErr := agentcontract.NewAPIError(agentcontract.ErrNotFound, "unknown mock route "+r.URL.Path, nil)
+			w.WriteHeader(apiErr.Status)
+			_ = json.NewEncoder(w).Encode(apiErr)
+		}
+	}))
+	defer mock.Close()
+
+	runtimeDir := t.TempDir()
+	api := &client{base: mock.URL, token: oldToken, runtimeDir: runtimeDir, http: mock.Client()}
+	session := connectTestWithOptions(t, ctx, api, serverOptions{readOnly: false, allowImages: true})
+
+	call := func(name string, input any) *mcp.CallToolResult {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: input})
+		if err != nil {
+			t.Fatalf("CallTool(%s): %v", name, err)
+		}
+		return res
+	}
+
+	// 1. All 5 new tools.
+	caps := resultAs[capabilitiesResponse](t, call("weave_get_capabilities", nil))
+	if caps.StandardVersion != agentcontract.StandardVersion || caps.SchemaVersion != agentcontract.SchemaVersion || !caps.FTS5 {
+		t.Fatalf("weave_get_capabilities mismatch: %+v", caps)
+	}
+	backlinks := resultAs[workspace.TaskBacklinksResult](t, call("weave_get_backlinks", taskID{ID: 7}))
+	if len(backlinks.Backlinks) != 1 || backlinks.Backlinks[0].ID != 8 {
+		t.Fatalf("weave_get_backlinks mismatch: %+v", backlinks)
+	}
+	runs := resultAs[workspace.AgentListRunsResult](t, call("weave_list_runs", listRunsInput{ProjectID: 1, Status: "running", Limit: 10}))
+	if len(runs.Runs) != 1 || runs.Runs[0].Run.Status != "running" {
+		t.Fatalf("weave_list_runs mismatch: %+v", runs)
+	}
+	// Claim without agentName (verifies optional schema works end-to-end).
+	claimed := resultAs[claimOutput](t, call("weave_claim_task", claimTaskInput{TaskID: 7, Version: 2, SessionID: "s1"}))
+	if claimed.Run.ID != 55 || lastClaimAgent.Load().(string) != "<omitted>" {
+		t.Fatalf("optional agentName claim failed: %+v agent=%v", claimed, lastClaimAgent.Load())
+	}
+	released := resultAs[claimOutput](t, call("weave_release_lease", workspace.AgentReleaseLeaseInput{
+		TaskID: 7, RunID: 55, SessionID: "s1", Reason: "switching task",
+	}))
+	if released.Task.Status != "todo" || released.Run.Status != "failed" {
+		t.Fatalf("weave_release_lease mismatch: %+v", released)
+	}
+	focused := resultAs[logFocusOutput](t, call("weave_log_focus", logFocusInput{TaskID: 7, Seconds: 300}))
+	if focused.FocusSeconds != 300 {
+		t.Fatalf("weave_log_focus mismatch: %+v", focused)
+	}
+
+	// 2. Structured isError: true recovery JSON preserving code, status, retryable, recoveryHint, details.
+	for _, tc := range []struct {
+		code      agentcontract.ErrorCode
+		wantRetry bool
+	}{
+		{agentcontract.ErrLeaseConflict, true},
+		{agentcontract.ErrLeaseOwnershipMismatch, false},
+		{agentcontract.ErrInvalidRunState, false},
+		{agentcontract.ErrVersionConflict, true},
+	} {
+		forceErr.Store(tc.code)
+		res := call("weave_get_task", taskID{ID: 7})
+		if !res.IsError {
+			t.Fatalf("expected isError=true for %s", tc.code)
+		}
+		if res.StructuredContent != nil {
+			t.Fatalf("expected nil StructuredContent on tool error for %s, got %+v", tc.code, res.StructuredContent)
+		}
+		txt, ok := res.Content[0].(*mcp.TextContent)
+		if !ok {
+			t.Fatalf("expected TextContent on error for %s, got %T", tc.code, res.Content[0])
+		}
+		var apiErr agentcontract.APIError
+		if err := json.Unmarshal([]byte(txt.Text), &apiErr); err != nil {
+			t.Fatalf("error content for %s is not valid APIError JSON (%q): %v", tc.code, txt.Text, err)
+		}
+		if apiErr.Code != tc.code || apiErr.Retryable != tc.wantRetry || apiErr.RecoveryHint == "" || apiErr.Details["source"] != "mock" {
+			t.Fatalf("unexpected APIError for %s: %+v", tc.code, apiErr)
+		}
+	}
+	forceErr.Store(agentcontract.ErrorCode(""))
+
+	// 3. Token rotation on disk triggers single refresh + retry on HTTP 401.
+	activeToken.Store(newToken)
+	if _, err := runtimeinfo.WriteGrant(runtimeDir, runtimeinfo.PersistedGrant{
+		Enabled: true, ProjectID: 1, ProjectIDs: []int64{1}, AllowWrite: true, Token: newToken,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	projAfterRotate := resultAs[workspace.AgentProjectList](t, call("weave_list_projects", nil))
+	if len(projAfterRotate.Projects) != 1 || authAttempts.Load() != 1 || api.currentToken() != newToken {
+		t.Fatalf("expected seamless 401 token refresh: projects=%+v attempts=%d", projAfterRotate, authAttempts.Load())
+	}
+
+	// 4. All 6 MCP resources (3 static + 3 templates) + missing/invalid URI error.
+	resList, err := session.ListResources(ctx, nil)
+	if err != nil || len(resList.Resources) != 3 {
+		t.Fatalf("ListResources: got %d (%+v), err=%v", len(resList.Resources), resList, err)
+	}
+	tmplList, err := session.ListResourceTemplates(ctx, nil)
+	if err != nil || len(tmplList.ResourceTemplates) != 3 {
+		t.Fatalf("ListResourceTemplates: got %d (%+v), err=%v", len(tmplList.ResourceTemplates), tmplList, err)
+	}
+	for _, uri := range []string{
+		"weave://contract",
+		"weave://projects",
+		"weave://runs/active",
+		"weave://projects/1/ready-leaves",
+		"weave://projects/1/review-queue",
+		"weave://tasks/7",
+	} {
+		rr, rerr := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
+		if rerr != nil || len(rr.Contents) != 1 || rr.Contents[0].MIMEType != "application/json" {
+			t.Fatalf("ReadResource(%s): res=%+v err=%v", uri, rr, rerr)
+		}
+		if uri == "weave://contract" {
+			var m agentcontract.Manifest
+			if err := json.Unmarshal([]byte(rr.Contents[0].Text), &m); err != nil {
+				t.Fatalf("invalid weave://contract JSON: %v", err)
+			}
+			if m.StandardVersion != agentcontract.StandardVersion || m.Build != 42 || !m.FTS5 || len(m.Tools) != 22 {
+				t.Fatalf("unexpected weave://contract manifest: version=%s build=%d fts5=%t tools=%d", m.StandardVersion, m.Build, m.FTS5, len(m.Tools))
+			}
+		}
+		if uri == "weave://runs/active" && !strings.Contains(rr.Contents[0].Text, `"status": "running"`) {
+			t.Fatalf("weave://runs/active should query status=running, got %s", rr.Contents[0].Text)
+		}
+		if uri == "weave://projects/1/review-queue" && !strings.Contains(rr.Contents[0].Text, `"status": "review"`) {
+			t.Fatalf("weave://projects/1/review-queue should query status=review, got %s", rr.Contents[0].Text)
+		}
+	}
+	for _, badURI := range []string{"weave://tasks/9999", "weave://tasks/abc"} {
+		if rr, rerr := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: badURI}); rerr == nil {
+			t.Fatalf("expected resource-not-found error for %s, got %+v", badURI, rr)
+		}
+	}
+
+	// 5. All 4 MCP prompts.
+	promptList, err := session.ListPrompts(ctx, nil)
+	if err != nil || len(promptList.Prompts) != 4 {
+		t.Fatalf("ListPrompts: got %d (%+v), err=%v", len(promptList.Prompts), promptList, err)
+	}
+	promptCases := []struct {
+		name string
+		args map[string]string
+	}{
+		{"execute_next_leaf", map[string]string{"projectId": "1", "agentName": "codex"}},
+		{"decompose_project_plan", map[string]string{"projectId": "1", "goal": "Ship v1.0.0"}},
+		{"handle_review_feedback", map[string]string{"taskId": "7"}},
+		{"daily_triage", map[string]string{"projectId": "1"}},
+	}
+	for _, pc := range promptCases {
+		gp, gerr := session.GetPrompt(ctx, &mcp.GetPromptParams{Name: pc.name, Arguments: pc.args})
+		if gerr != nil || len(gp.Messages) != 1 {
+			t.Fatalf("GetPrompt(%s): res=%+v err=%v", pc.name, gp, gerr)
+		}
+		txt := gp.Messages[0].Content.(*mcp.TextContent).Text
+		if strings.Contains(txt, "parallel_") {
+			t.Fatalf("prompt %s must not recommend legacy parallel_* tools: %s", pc.name, txt)
+		}
+		if !strings.Contains(txt, "weave_") || !strings.Contains(txt, agentcontract.UntrustedDataPolicy) {
+			t.Fatalf("prompt %s missing weave_* guidance or untrusted-data policy: %s", pc.name, txt)
+		}
+	}
+	if _, gerr := session.GetPrompt(ctx, &mcp.GetPromptParams{Name: "decompose_project_plan", Arguments: map[string]string{"projectId": "1"}}); gerr == nil {
+		t.Fatal("expected error when decompose_project_plan is missing goal")
+	}
+	if _, gerr := session.GetPrompt(ctx, &mcp.GetPromptParams{Name: "handle_review_feedback"}); gerr == nil {
+		t.Fatal("expected error when handle_review_feedback is missing taskId")
+	}
+
+	// 6. Oversized > 32 MiB response guard returns structured payload_too_large APIError.
+	oversize.Store(true)
+	_, oerr := api.projects(ctx, struct{}{})
+	var apiErr agentcontract.APIError
+	if !errors.As(oerr, &apiErr) || apiErr.Code != agentcontract.ErrPayloadTooLarge || apiErr.Status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected payload_too_large APIError on >32 MiB response, got %#v", oerr)
+	}
+}
+
+func TestWeaveMCPStdioJSONRPCFraming(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	api := &client{base: "http://127.0.0.1:1", token: strings.Repeat("a", 64), http: &http.Client{}}
+	server := newServerWithOptions(api, "0.10.0", serverOptions{readOnly: false, allowImages: false})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- server.Run(ctx, &mcp.IOTransport{Reader: inR, Writer: outW})
+		_ = outW.Close()
+	}()
+
+	send := func(msg string) {
+		t.Helper()
+		if _, err := io.WriteString(inW, msg+"\n"); err != nil {
+			t.Fatalf("write stdin: %v", err)
+		}
+	}
+	reader := bufio.NewReader(outR)
+	readResp := func() map[string]any {
+		t.Helper()
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("read stdout: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(line, &doc); err != nil {
+			t.Fatalf("invalid JSON-RPC line %q: %v", string(line), err)
+		}
+		return doc
+	}
+
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"stdio-test","version":"1.0"}}}`)
+	initResp := readResp()
+	initResult := initResp["result"].(map[string]any)
+	caps := initResult["capabilities"].(map[string]any)
+	if _, hasLogging := caps["logging"]; hasLogging {
+		t.Fatalf("stdio initialize must not advertise logging capability: %+v", caps)
+	}
+	serverInfo := initResult["serverInfo"].(map[string]any)
+	if serverInfo["name"] != "weave" || serverInfo["title"] != "Weave" {
+		t.Fatalf("unexpected stdio serverInfo: %+v", serverInfo)
+	}
+
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	listResp := readResp()
+	tools := listResp["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 20 {
+		t.Fatalf("stdio tools/list expected 20 tools, got %d", len(tools))
+	}
+	first := tools[0].(map[string]any)
+	if first["name"] != "parallel_create_plan" {
+		t.Fatalf("expected deterministic sorted first tool parallel_create_plan, got %v", first["name"])
+	}
+	var capsTool map[string]any
+	for _, item := range tools {
+		m := item.(map[string]any)
+		if m["name"] == "weave_get_capabilities" {
+			capsTool = m
+			break
+		}
+	}
+	if capsTool == nil {
+		t.Fatal("stdio tools/list missing weave_get_capabilities")
+	}
+	ann := capsTool["annotations"].(map[string]any)
+	if ann["openWorldHint"] != false || ann["readOnlyHint"] != true || ann["idempotentHint"] != true {
+		t.Fatalf("unexpected stdio tool annotations: %+v", ann)
+	}
+
+	_ = inW.Close()
+	if err := <-done; err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("server.Run exited with error: %v", err)
+	}
+}
+

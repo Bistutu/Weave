@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"parallel/internal/agentcontract"
 	"parallel/internal/workspace"
 )
 
@@ -55,13 +56,17 @@ func New(store *workspace.Store, assets fs.FS, host string, connection AgentConn
 	mux.HandleFunc("GET /api/agent/v1/projects", api.requireAgent(false, api.agentProjects))
 	mux.HandleFunc("GET /api/agent/v1/tasks", api.requireAgent(false, api.agentTasks))
 	mux.HandleFunc("GET /api/agent/v1/ready-leaves", api.requireAgent(false, api.agentReadyLeaves))
+	mux.HandleFunc("GET /api/agent/v1/runs", api.requireAgent(false, api.agentListRuns))
 	mux.HandleFunc("GET /api/agent/v1/tasks/{id}", api.requireAgent(false, withID(api.agentTask)))
+	mux.HandleFunc("GET /api/agent/v1/tasks/{id}/backlinks", api.requireAgent(false, withID(api.agentTaskBacklinks)))
 	mux.HandleFunc("PATCH /api/agent/v1/tasks/{id}", api.requireAgent(true, withID(api.agentPatchTask)))
 	mux.HandleFunc("POST /api/agent/v1/plans", api.requireAgent(true, api.agentCreatePlan))
 	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/claim", api.requireAgent(true, withID(api.agentClaimTask)))
 	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/heartbeat", api.requireAgent(true, withID(api.agentHeartbeatTask)))
+	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/runs/{runId}/release", api.requireAgent(true, withID(api.agentReleaseLease)))
 	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/submit-review", api.requireAgent(true, withID(api.agentSubmitForReview)))
 	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/discovered", api.requireAgent(true, withID(api.agentReportDiscovered)))
+	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/focus", api.requireAgent(true, withID(api.agentLogFocus)))
 	mux.HandleFunc("POST /api/agent/v1/batch-mutate", api.requireAgent(true, api.agentBatchMutate))
 	mux.HandleFunc("GET /api/agent/v1/tasks/{id}/images", api.requireAgentScope(false, true, withID(api.agentGetTaskImages)))
 	mux.HandleFunc("POST /api/agent/v1/tasks/{id}/images", api.requireAgentScope(true, true, withID(api.agentAttachTaskImage)))
@@ -214,20 +219,24 @@ func withID(handler recordHandler) http.HandlerFunc {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	return decodeWithLimit(w, r, value, int64(agentcontract.DefaultLimits().MaxHTTPJSONBytes), "提交的数据过大。", "提交的数据格式不正确。")
+}
+
+func decodeWithLimit(w http.ResponseWriter, r *http.Request, value any, limit int64, tooLargeMsg, badFormatMsg string) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "请提交 JSON 数据。")
 		return false
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512*1024))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "提交的数据过大。")
+			writeError(w, http.StatusRequestEntityTooLarge, tooLargeMsg)
 			return false
 		}
-		writeError(w, http.StatusBadRequest, "提交的数据格式不正确。")
+		writeError(w, http.StatusBadRequest, badFormatMsg)
 		return false
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
@@ -245,10 +254,54 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	}
 }
 
+func errorCodeForStatus(status int) agentcontract.ErrorCode {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return agentcontract.ErrInvalidInput
+	case http.StatusUnauthorized:
+		return agentcontract.ErrUnauthorized
+	case http.StatusForbidden:
+		return agentcontract.ErrForbidden
+	case http.StatusNotFound:
+		return agentcontract.ErrNotFound
+	case http.StatusConflict:
+		return agentcontract.ErrVersionConflict
+	case http.StatusRequestEntityTooLarge:
+		return agentcontract.ErrPayloadTooLarge
+	case http.StatusUnsupportedMediaType:
+		return agentcontract.ErrUnsupportedMediaType
+	case http.StatusServiceUnavailable, http.StatusBadGateway:
+		return agentcontract.ErrInstanceUnavailable
+	default:
+		return agentcontract.ErrInternalError
+	}
+}
+
+func writeAPIError(w http.ResponseWriter, code agentcontract.ErrorCode, message string, details map[string]any) {
+	apiErr := agentcontract.NewAPIError(code, message, details)
+	writeJSON(w, apiErr.Status, apiErr)
+}
+
+func writeNamedConflict(w http.ResponseWriter, code string, message string) {
+	spec, _ := agentcontract.LookupErrorSpec(agentcontract.ErrIdempotencyConflict)
+	apiErr := agentcontract.APIError{
+		ErrorMessage: message,
+		Code:         agentcontract.ErrorCode(code),
+		Status:       http.StatusConflict,
+		Retryable:    spec.Retryable,
+		RecoveryHint: spec.RecoveryHint,
+		Details:      map[string]any{"canonicalCode": string(agentcontract.ErrIdempotencyConflict)},
+	}
+	writeJSON(w, http.StatusConflict, apiErr)
+}
+
 func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, struct {
-		Error string `json:"error"`
-	}{message})
+	apiErr := agentcontract.NewAPIError(errorCodeForStatus(status), message, nil)
+	apiErr.Status = status
+	if status == http.StatusBadRequest {
+		apiErr.RecoveryHint = "Send valid JSON matching the endpoint schema and retry."
+	}
+	writeJSON(w, status, apiErr)
 }
 
 func result(w http.ResponseWriter, status int, value any, err error) {
@@ -257,20 +310,24 @@ func result(w http.ResponseWriter, status int, value any, err error) {
 	case err == nil:
 		writeJSON(w, status, value)
 	case errors.As(err, &invalid):
-		writeError(w, http.StatusUnprocessableEntity, invalid.Error())
+		writeAPIError(w, agentcontract.ErrInvalidInput, invalid.Error(), nil)
 	case errors.Is(err, workspace.ErrCreationConflict):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "creation_conflict"})
+		writeNamedConflict(w, "creation_conflict", err.Error())
 	case errors.Is(err, workspace.ErrBackupImportConflict):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "backup_import_conflict"})
+		writeNamedConflict(w, "backup_import_conflict", err.Error())
 	case errors.Is(err, workspace.ErrLeaseConflict):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "lease_conflict"})
+		writeAPIError(w, agentcontract.ErrLeaseConflict, err.Error(), nil)
+	case errors.Is(err, workspace.ErrLeaseOwnershipMismatch):
+		writeAPIError(w, agentcontract.ErrLeaseOwnershipMismatch, err.Error(), nil)
+	case errors.Is(err, workspace.ErrInvalidRunState):
+		writeAPIError(w, agentcontract.ErrInvalidRunState, err.Error(), nil)
 	case errors.Is(err, workspace.ErrConflict), errors.Is(err, workspace.ErrTaskWriteConflict):
-		writeError(w, http.StatusConflict, err.Error())
+		writeAPIError(w, agentcontract.ErrVersionConflict, err.Error(), nil)
 	case errors.Is(err, workspace.ErrNotFound):
-		writeError(w, http.StatusNotFound, err.Error())
+		writeAPIError(w, agentcontract.ErrNotFound, err.Error(), nil)
 	default:
 		log.Printf("workspace operation: %v", err)
-		writeError(w, http.StatusInternalServerError, "本地数据读写失败，请重试。")
+		writeAPIError(w, agentcontract.ErrInternalError, "本地数据读写失败，请重试。", nil)
 	}
 }
 

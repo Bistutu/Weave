@@ -135,7 +135,7 @@ async function copyAgentConfiguration(context: BrowserContext, app: string, proj
     await expect(config).toHaveCount(0)
     await disclosure.press('Enter')
     await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
-    const name = allowWrite ? 'weave-preview' : 'weave-preview-read-only'
+    const name = 'weave-preview'
     const toml = await config.inputValue()
     expect(toml.startsWith('[mcp_servers.' + name + ']')).toBe(true)
     expect(tomlPrompt?.includes('WEAVE_AGENT_TOKEN')).toBe(false)
@@ -144,8 +144,9 @@ async function copyAgentConfiguration(context: BrowserContext, app: string, proj
     await copyPrompt.click()
     await expect(pane.getByRole('status')).toHaveText('已复制接入提示词')
     const prompt = await clipboard.getAttribute('data-copied-configuration')
-    expect(prompt).toContain('parallel_list_projects')
-    expect(prompt?.includes('parallel_update_task')).toBe(allowWrite)
+    expect(prompt).toContain('weave_get_capabilities')
+    expect(prompt).toContain('weave_ready_leaves')
+    expect(prompt?.includes('weave_update_task')).toBe(allowWrite)
     expect(prompt).toBe(tomlPrompt)
     const actionTop = (await copyPrompt.boundingBox())!.y
     await copy.click()
@@ -157,7 +158,7 @@ async function copyAgentConfiguration(context: BrowserContext, app: string, proj
     const entry = servers[name] as AgentCommand
     const binary = resolve(process.env.PARALLEL_BIN ?? '.parallel')
     expect([binary, await realpath(binary)]).toContain(entry.command)
-    expect(entry.args).toEqual(['agent', '-port', new URL(app).port, ...(allowWrite ? [] : ['-read-only'])])
+    expect(entry.args).toEqual(['agent', '-preview', ...(allowWrite ? [] : ['-read-only'])])
     expect(/^[a-f0-9]{64}$/.test(entry.env.WEAVE_AGENT_TOKEN)).toBe(true)
     expect(prompt?.includes(entry.env.WEAVE_AGENT_TOKEN)).toBe(false)
 
@@ -262,7 +263,9 @@ test('discovers MCP tools and follows a weekend plan on the open canvas', async 
     const queryTools = await reader.initialize()
     expect(queryTools.tools.map(tool => tool.name).sort()).toEqual([
       'parallel_get_task', 'parallel_list_projects', 'parallel_list_tasks',
-      'weave_get_task', 'weave_list_projects', 'weave_ready_leaves', 'weave_search_tasks',
+      'weave_get_backlinks', 'weave_get_capabilities', 'weave_get_task',
+      'weave_list_projects', 'weave_list_runs', 'weave_ready_leaves',
+      'weave_search_tasks',
     ])
     const shared = await reader.call<{ projects: { id: number }[] }>('parallel_list_projects', {})
     expect(shared.projects.map(project => project.id)).toEqual([projectId])

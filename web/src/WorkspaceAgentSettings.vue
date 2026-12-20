@@ -319,6 +319,7 @@ async function copy(kind: CopyKind) {
       <select :value="format" :disabled="copying" @change="format = ($event.target as HTMLSelectElement).value as AgentConfigFormat">
         <option value="codex">Codex · TOML</option>
         <option value="json">MCP · JSON</option>
+        <option value="vscode">VS Code · JSON</option>
       </select>
     </label>
     <div class="agent-config-actions">
