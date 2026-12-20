@@ -1,5 +1,6 @@
 import { intersects } from './layout.ts'
 import type { Box, Point } from './layout.ts'
+import { visibleTopics } from './outline.ts'
 import type { MindScene } from './outline.ts'
 
 export function normalizeMarqueeRect(start: Point, current: Point): Box {
@@ -32,7 +33,7 @@ export function clientRectToSceneBox(
 export function findNodesInMarquee(scene: MindScene, box: Box): string[] {
   if (box.width <= 0 && box.height <= 0) return []
   const keys: string[] = []
-  for (const node of scene.nodes.values()) {
+  for (const node of visibleTopics(scene, box)) {
     if (!node.topic.task || node.progress || node.completed || !node.width || !node.height) continue
     if (intersects(node, box)) keys.push(node.topic.key)
   }

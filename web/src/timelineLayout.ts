@@ -50,31 +50,63 @@ export function toIsoDate(date: Date): string {
   return `${y}-${m}-${d}`
 }
 
-function parseUtcDate(isoDate: string): Date {
-  const [y, m, d] = isoDate.split('-').map(Number)
-  return new Date(Date.UTC(y, m - 1, d))
+const isoEpochCacheLimit = 4096
+const isoEpochCache = new Map<string, number>()
+
+export function isoDateToEpochDay(isoDate: string): number {
+  const cached = isoEpochCache.get(isoDate)
+  if (cached !== undefined) return cached
+  const y0 = Number(isoDate.slice(0, 4))
+  const m0 = Number(isoDate.slice(5, 7))
+  const d = Number(isoDate.slice(8, 10))
+  const y = y0 - (m0 <= 2 ? 1 : 0)
+  const era = Math.floor(y / 400)
+  const yoe = y - era * 400
+  const m = m0 > 2 ? m0 - 3 : m0 + 9
+  const doy = Math.floor((153 * m + 2) / 5) + d - 1
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy
+  const day = era * 146_097 + doe - 719_468
+  if (isoEpochCache.size >= isoEpochCacheLimit) isoEpochCache.clear()
+  isoEpochCache.set(isoDate, day)
+  return day
+}
+
+export function epochDayToIsoDate(day: number): string {
+  const z = day + 719_468
+  const era = Math.floor(z / 146_097)
+  const doe = z - era * 146_097
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365)
+  const y0 = yoe + era * 400
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100))
+  const mp = Math.floor((5 * doy + 2) / 153)
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1
+  const m = mp < 10 ? mp + 3 : mp - 9
+  const y = y0 + (m <= 2 ? 1 : 0)
+  return `${y}-${m < 10 ? '0' + m : m}-${d < 10 ? '0' + d : d}`
 }
 
 export function shiftIsoDate(isoDate: string, deltaDays: number): string {
-  const dt = parseUtcDate(isoDate)
-  dt.setUTCDate(dt.getUTCDate() + deltaDays)
-  return toIsoDate(dt)
+  return epochDayToIsoDate(isoDateToEpochDay(isoDate) + deltaDays)
 }
 
 export function diffIsoDays(fromIso: string, toIso: string): number {
-  return Math.round((parseUtcDate(toIso).getTime() - parseUtcDate(fromIso).getTime()) / 86_400_000)
+  return isoDateToEpochDay(toIso) - isoDateToEpochDay(fromIso)
 }
 
 export function buildTimelineDays(anchorDate: string, span: TimelineSpan, todayIso = toIsoDate(new Date())): TimelineDay[] {
   const days: TimelineDay[] = []
+  const anchorEpoch = isoDateToEpochDay(anchorDate)
   for (let i = 0; i < span; i++) {
-    const date = shiftIsoDate(anchorDate, i)
-    const dt = parseUtcDate(date)
-    const weekdayIndex = dt.getUTCDay()
+    const epoch = anchorEpoch + i
+    const date = epochDayToIsoDate(epoch)
+    const m = Number(date.slice(5, 7))
+    const d = Number(date.slice(8, 10))
+    // 1970-01-01 (epoch 0) was Thursday (4)
+    const weekdayIndex = ((epoch + 4) % 7 + 7) % 7
     days.push({
       date,
-      dayNum: String(dt.getUTCDate()),
-      monthLabel: `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`,
+      dayNum: String(d),
+      monthLabel: `${m}/${d}`,
       weekdayIndex,
       isToday: date === todayIso,
       isWeekend: weekdayIndex === 0 || weekdayIndex === 6,
@@ -93,14 +125,23 @@ export function projectTimelineTasks(
   const days = buildTimelineDays(anchorDate, span, todayIso)
   const windowStart = days[0].date
   const windowEnd = days[days.length - 1].date
+  const windowStartEpoch = isoDateToEpochDay(windowStart)
+  const todayEpoch = isoDateToEpochDay(todayIso)
   const todayIndex = days.findIndex(day => day.isToday)
   const overdue: TimelineOverdueItem[] = []
   const bars: TimelineBar[] = []
   let unscheduledCount = 0
 
-  for (const task of tasks) {
-    const dueDate = toDateInputValue(task.dueAt)
-    const deferDate = toDateInputValue(task.deferUntil)
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i]
+    const rawDue = task.dueAt
+    const rawDefer = task.deferUntil
+    if (!rawDue && !rawDefer) {
+      if (!index.completed.has(task.id)) unscheduledCount++
+      continue
+    }
+    const dueDate = rawDue ? toDateInputValue(rawDue) : ''
+    const deferDate = rawDefer ? toDateInputValue(rawDefer) : ''
     if (!dueDate && !deferDate) {
       if (!index.completed.has(task.id)) unscheduledCount++
       continue
@@ -111,7 +152,7 @@ export function projectTimelineTasks(
         task,
         state,
         dueDate,
-        overdueDays: diffIsoDays(dueDate, todayIso),
+        overdueDays: todayEpoch - isoDateToEpochDay(dueDate),
       })
     }
     const rawStart = deferDate || dueDate
@@ -119,8 +160,8 @@ export function projectTimelineTasks(
     const startDate = rawStart <= rawEnd ? rawStart : rawEnd
     const endDate = rawStart <= rawEnd ? rawEnd : rawStart
     if (endDate < windowStart || startDate > windowEnd) continue
-    const startOffset = diffIsoDays(windowStart, startDate)
-    const endOffset = diffIsoDays(windowStart, endDate)
+    const startOffset = isoDateToEpochDay(startDate) - windowStartEpoch
+    const endOffset = isoDateToEpochDay(endDate) - windowStartEpoch
     bars.push({
       task,
       state,
@@ -128,15 +169,18 @@ export function projectTimelineTasks(
       endDate,
       dueDate,
       deferDate,
-      startCol: Math.max(0, startOffset),
-      endCol: Math.min(span - 1, endOffset),
+      startCol: startOffset > 0 ? startOffset : 0,
+      endCol: endOffset < span - 1 ? endOffset : span - 1,
       clippedLeft: startOffset < 0,
       clippedRight: endOffset >= span,
     })
   }
 
-  overdue.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.task.id - b.task.id)
-  bars.sort((a, b) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate) || a.task.id - b.task.id)
+  overdue.sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : a.task.id - b.task.id))
+  bars.sort((a, b) =>
+    a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1
+      : a.endDate < b.endDate ? -1 : a.endDate > b.endDate ? 1
+      : a.task.id - b.task.id)
   return { days, todayIso, todayIndex, overdue, bars, unscheduledCount }
 }
 

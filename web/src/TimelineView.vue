@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Icon from './Icon.vue'
 import { api, message } from './api'
 import { buildRescheduleDetails, projectTimelineTasks, shiftIsoDate, toIsoDate } from './timelineLayout'
-import type { TimelineSpan } from './timelineLayout'
+import type { TimelineBar, TimelineSpan } from './timelineLayout'
 import { toDateInputValue } from './dailyViews'
 import type { Project, Task, TaskIndex } from './model'
 import type { TaskDetails } from './taskUndo'
 import { t } from './locale'
+
+const rowHeight = 56
+const rowOverscan = 8
+const overdueChipLimit = 120
 
 const props = defineProps<{
   tasks: readonly Task[]
@@ -29,9 +33,60 @@ const span = ref<TimelineSpan>(14)
 const anchorDate = ref(shiftIsoDate(todayIso, -2))
 const savingId = ref<number | null>(null)
 const error = ref('')
+const showAllOverdue = ref(false)
+const scroller = ref<HTMLElement>()
+const scrollTop = ref(0)
+const viewportHeight = ref(720)
 
 const projection = computed(() =>
   projectTimelineTasks(props.tasks, props.index, anchorDate.value, span.value, todayIso))
+
+const visibleOverdue = computed(() =>
+  showAllOverdue.value ? projection.value.overdue : projection.value.overdue.slice(0, overdueChipLimit))
+const hiddenOverdueCount = computed(() =>
+  Math.max(0, projection.value.overdue.length - visibleOverdue.value.length))
+
+const barsHeight = computed(() => projection.value.bars.length * rowHeight)
+const scrollBand = computed(() => Math.floor(scrollTop.value / rowHeight) * rowHeight)
+const visibleBars = computed<{ bar: TimelineBar; top: number; project?: Project }[]>(() => {
+  const list = projection.value.bars
+  if (!list.length) return []
+  const band = scrollBand.value
+  const start = Math.max(0, Math.floor(band / rowHeight) - rowOverscan)
+  const end = Math.min(list.length, Math.ceil((band + viewportHeight.value) / rowHeight) + rowOverscan)
+  const out: { bar: TimelineBar; top: number; project?: Project }[] = []
+  for (let i = start; i < end; i++) {
+    const bar = list[i]
+    out.push({ bar, top: i * rowHeight, project: props.projects.get(bar.task.projectId) })
+  }
+  return out
+})
+
+let scrollFrame = 0
+let resizeObserver: ResizeObserver | undefined
+function onScroll() {
+  if (!scrollFrame) {
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0
+      scrollTop.value = scroller.value?.scrollTop ?? 0
+    })
+  }
+}
+onMounted(() => {
+  const el = scroller.value
+  if (!el) return
+  const measure = () => {
+    if (el.clientHeight > 0) viewportHeight.value = el.clientHeight
+    scrollTop.value = el.scrollTop
+  }
+  resizeObserver = new ResizeObserver(measure)
+  resizeObserver.observe(el)
+  measure()
+})
+onBeforeUnmount(() => {
+  cancelAnimationFrame(scrollFrame)
+  resizeObserver?.disconnect()
+})
 
 const rangeLabel = computed(() => {
   const first = projection.value.days[0]
@@ -117,7 +172,7 @@ function pickDate(task: Task, nextDate: string) {
         <h3>{{ t('已逾期') }} <small>{{ projection.overdue.length }}</small></h3>
       </div>
       <div class="timeline-overdue-items">
-        <div v-for="item in projection.overdue" :key="item.task.id" class="timeline-overdue-chip"
+        <div v-for="item in visibleOverdue" :key="item.task.id" class="timeline-overdue-chip"
           :class="{ selected: selected === item.task.id }" :data-task="item.task.id" @click="emit('select', item.task.id)">
           <Icon :name="item.state" :size="14" />
           <span class="timeline-overdue-title">{{ item.task.title }}</span>
@@ -129,10 +184,12 @@ function pickDate(task: Task, nextDate: string) {
             :disabled="busy || savingId === item.task.id"
             @click.stop="shiftTask(item.task, 1)">+1d</button>
         </div>
+        <button v-if="hiddenOverdueCount > 0" type="button" class="timeline-quick-btn"
+          @click="showAllOverdue = true">+{{ hiddenOverdueCount }}</button>
       </div>
     </section>
 
-    <div class="timeline-scroll" data-testid="timeline-grid">
+    <div ref="scroller" class="timeline-scroll" data-testid="timeline-grid" @scroll.passive="onScroll">
       <div class="timeline-table" :style="{ '--tl-days': span }">
         <div class="timeline-grid-head">
           <div class="timeline-label-col timeline-head-cell">{{ t('已排期任务') }}</div>
@@ -145,12 +202,17 @@ function pickDate(task: Task, nextDate: string) {
           </div>
         </div>
 
-        <div class="timeline-rows">
+        <div class="timeline-rows" :style="{ height: projection.bars.length ? barsHeight + 'px' : undefined }">
+          <div v-if="projection.bars.length" class="timeline-grid-bg" aria-hidden="true">
+            <div v-for="day in projection.days" :key="day.date" class="timeline-track-cell"
+              :data-today="day.isToday || undefined" :data-weekend="day.isWeekend || undefined"></div>
+          </div>
           <div v-if="projection.todayIndex >= 0" class="timeline-today-hairline" data-testid="timeline-today-hairline"
             :style="{ '--tl-today': projection.todayIndex }" aria-hidden="true"></div>
 
-          <div v-for="bar in projection.bars" :key="bar.task.id" class="timeline-row"
+          <div v-for="{ bar, top, project } in visibleBars" :key="bar.task.id" class="timeline-row timeline-row-virtual"
             :class="{ selected: selected === bar.task.id }" :data-task="bar.task.id" :data-state="bar.state"
+            :style="{ transform: 'translateY(' + top + 'px)' }"
             data-testid="timeline-row">
             <div class="timeline-label-col timeline-task-cell" @click="emit('select', bar.task.id)">
               <div class="timeline-task-top">
@@ -158,8 +220,8 @@ function pickDate(task: Task, nextDate: string) {
                 <span class="timeline-task-title" :title="bar.task.title">{{ bar.task.title }}</span>
               </div>
               <div class="timeline-task-actions" @click.stop>
-                <span v-if="projects.get(bar.task.projectId)" class="inline-project">
-                  <i :data-color="projects.get(bar.task.projectId)!.color"></i>{{ projects.get(bar.task.projectId)!.name }}
+                <span v-if="project" class="inline-project">
+                  <i :data-color="project.color"></i>{{ project.name }}
                 </span>
                 <div class="timeline-shift-group">
                   <button type="button" class="timeline-quick-btn" data-testid="timeline-shift-prev"
@@ -177,8 +239,6 @@ function pickDate(task: Task, nextDate: string) {
             </div>
 
             <div class="timeline-track" @click="emit('select', bar.task.id)">
-              <div v-for="day in projection.days" :key="day.date" class="timeline-track-cell"
-                :data-today="day.isToday || undefined" :data-weekend="day.isWeekend || undefined"></div>
               <button type="button" class="timeline-bar" :data-state="bar.state"
                 :class="{ 'clipped-left': bar.clippedLeft, 'clipped-right': bar.clippedRight }"
                 :style="{ gridColumn: `${bar.startCol + 1} / ${bar.endCol + 2}` }"
@@ -331,6 +391,14 @@ function pickDate(task: Task, nextDate: string) {
 }
 .timeline-day-num { font-size: 11.5px; }
 .timeline-rows { position: relative; display: flex; flex-direction: column; }
+.timeline-grid-bg {
+  position: absolute;
+  inset: 0 0 0 260px;
+  display: grid;
+  grid-template-columns: repeat(var(--tl-days), minmax(52px, 1fr));
+  pointer-events: none;
+  z-index: 0;
+}
 .timeline-today-hairline {
   position: absolute;
   top: 0;
@@ -346,7 +414,16 @@ function pickDate(task: Task, nextDate: string) {
   display: grid;
   grid-template-columns: 260px 1fr;
   border-bottom: 1px solid var(--ui-line-subtle);
+  height: 56px;
   min-height: 56px;
+  contain: layout style;
+}
+.timeline-row-virtual {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
 }
 .timeline-row.selected { background: var(--ui-selection); }
 .timeline-task-cell {

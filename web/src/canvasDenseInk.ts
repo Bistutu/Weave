@@ -48,37 +48,50 @@ function mergeSegments(segments: Segment[]) {
   segments.length = used
 }
 
+function dedupTips(tips: Point[]): Point[] {
+  if (tips.length <= 1) return tips
+  tips.sort((a, b) => a.y - b.y || a.x - b.x)
+  let used = 1
+  for (let i = 1; i < tips.length; i++) {
+    const prev = tips[used - 1]
+    const cur = tips[i]
+    if (cur.y !== prev.y || cur.x !== prev.x) tips[used++] = cur
+  }
+  tips.length = used
+  return tips
+}
+
 export function denseLinkInk(links: readonly InkLink[], initialView?: Box) {
   const cached = denseInkByLinks.get(links)
   if (cached) return cached
-  const byStyle = new Map<LineStyle, Omit<EdgeInk, 'tips'> & { tips: Map<string, Point> }>()
-  for (const { style, points } of links) {
+  const byStyle = new Map<LineStyle, EdgeInk>()
+  for (let li = 0; li < links.length; li++) {
+    const { style, points } = links[li]
     let group = byStyle.get(style)
     // Keep the full scene's paint order, including when an earlier link lies outside this view.
-    if (!group) byStyle.set(style, group = { horizontal: [], vertical: [], tips: new Map() })
+    if (!group) byStyle.set(style, group = { horizontal: [], vertical: [], tips: [] })
     // Include the stroke margin so merging offscreen starts keeps the pending dash phase.
     if (initialView && !linkInView(points, initialView, inkBleed)) continue
+    const lastIdx = points.length - 1
     for (let i = 1; i < points.length; i++) {
-      const from = points[i-1], to = points[i]
+      const from = points[i - 1], to = points[i]
       if (from.y === to.y) {
-        const end = to.x - (i === points.length-1 ? 5 : 0)
+        const end = to.x - (i === lastIdx ? 5 : 0)
         if (end > from.x) group.horizontal.push({ level: from.y, start: from.x, end })
       } else {
-        group.vertical.push({ level: from.x, start: Math.min(from.y, to.y), end: Math.max(from.y, to.y) })
+        group.vertical.push({ level: from.x, start: from.y < to.y ? from.y : to.y, end: from.y > to.y ? from.y : to.y })
       }
     }
-    const end = points.at(-1)!
-    group.tips.set(end.x + ',' + end.y, end)
+    if (lastIdx >= 0) group.tips.push(points[lastIdx])
   }
-  const result = new Map<LineStyle, EdgeInk>()
-  for (const [style, { horizontal, vertical, tips }] of byStyle) {
-    mergeSegments(horizontal)
-    mergeSegments(vertical)
-    result.set(style, { horizontal, vertical, tips: [...tips.values()].sort((a, b) => a.y - b.y) })
+  for (const group of byStyle.values()) {
+    mergeSegments(group.horizontal)
+    mergeSegments(group.vertical)
+    dedupTips(group.tips)
   }
   // Only a full index can service later scroll and zoom positions.
-  if (!initialView) denseInkByLinks.set(links, result)
-  return result
+  if (!initialView) denseInkByLinks.set(links, byStyle)
+  return byStyle
 }
 
 export function appendInkSegments(path: Pick<Path2D, 'moveTo' | 'lineTo'>, segments: readonly Segment[], box: Box, vertical = false) {

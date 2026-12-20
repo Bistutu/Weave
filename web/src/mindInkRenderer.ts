@@ -12,6 +12,7 @@ import type { DragPromoteState } from './canvasDrop'
 import { appendInkArrow, clipInkArea, denseInkArea, linkInView, linkTipOffset, openInkSurface, releaseInkSurface, retainedInkArea, sparseInkArea } from './canvasInk'
 import type { InkInputs, InkRaster } from './canvasInk'
 import type { LodPalette } from './canvasLod'
+import { findDependencyLinksBetween } from './edgeHitTest'
 import type { Ghost, PaintedLink, RunningCanvasMotion } from './canvasMotion'
 import type { CameraFrame } from './useMindCamera'
 
@@ -360,8 +361,9 @@ export function createMindInkRenderer(host: InkRendererHost) {
 
   function paint(time: number, zooming = false, inputs: InkInputs = [host.scene.value, host.origin.value, host.zoom.value, host.canvas.value]) {
     const el = host.viewport.value, surface = host.canvas.value, preview = host.dragPreview()
+    const dragRect = el && preview && dropTools ? el.getBoundingClientRect() : undefined
     if (el && preview && dropTools) {
-      if (dropTools.stepDragPan(el, preview.point, time)) host.schedule()
+      if (dropTools.stepDragPan(el, preview.point, time, dragRect)) host.schedule()
     } else dropTools?.resetDragPan()
     const moved = (!zooming || preview) && host.readCamera()
     const view = host.camera.value, { width, height, left, top } = view
@@ -455,14 +457,14 @@ export function createMindInkRenderer(host: InkRendererHost) {
     const traced = linkPaths(tracedLinks(traceState.links, host.traceKey.value, data), clip)
     paintLinkPaths(ctx, traced, true)
     if (selectedEdge) {
-      const picked = data.links.filter(l => l.from.topic.key === selectedEdge.fromKey && l.to.topic.key === selectedEdge.toKey)
-      if (picked.length) paintLinkPaths(ctx, linkPaths(movingLinks(picked, data), clip), true, 2.2)
+      const picked = findDependencyLinksBetween(data.links, selectedEdge.fromKey, selectedEdge.toKey)
+      if (picked.length) paintLinkPaths(ctx, linkPaths(movingLinks(picked as FlowLink[], data), clip), true, 2.2)
     }
     ctx.globalAlpha = 1
     animator?.paintMotionEffects(ctx, traced, start, streamActive ? host.flowStart.value : undefined, host.visible.value, traceState.nodes,
       host.coordinates, host.bounds.value, time, inkColor('pulse') || undefined, Boolean(front),
       () => { host.hoverPulse.value = undefined }, () => { host.flowStart.value = undefined }, host.schedule)
-    if (preview) dropTools?.paintDragAt(ctx, el, offset, magnification, data, host.dragSource(), preview, host.coordinates, host.theme() === 'dark')
+    if (preview) dropTools?.paintDragAt(ctx, el, offset, magnification, data, host.dragSource(), preview, host.coordinates, host.theme() === 'dark', dragRect)
     markReady(el)
   }
 

@@ -248,9 +248,14 @@ function paintDirectionalBreath(
   ctx.save()
   ctx.strokeStyle = light
   ctx.lineWidth = 1.45
+  let isDashed = false
   for (const { path, style, opacity } of paths) {
     ctx.globalAlpha = Math.sqrt(Math.max(0, opacity))
-    ctx.setLineDash(style === 'pending' ? pendingLinkDash : [])
+    const wantDash = style === 'pending'
+    if (wantDash !== isDashed) {
+      ctx.setLineDash(wantDash ? pendingLinkDash : [])
+      isDashed = wantDash
+    }
     ctx.stroke(path)
   }
   ctx.restore()

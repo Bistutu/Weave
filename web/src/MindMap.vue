@@ -14,6 +14,7 @@ import type { Point } from './layout'
 import type { BranchDrop } from './canvasLinks'
 import type { DragPromoteState } from './canvasDrop'
 import { useMindCamera } from './useMindCamera'
+import { findDependencyLinksBetween, hasDependencyLinks } from './edgeHitTest'
 import type { TerminalGrid } from './terminalGrid'
 import { shortcutLabel } from './shortcuts'
 import { inheritsCompletion, taskState, toggledCompletion } from './completion'
@@ -162,7 +163,8 @@ const lodMode = computed(() => zoom.value < .55 && !inline.value)
 watch(() => [props.mindAlign, props.mindLayout], () => {
   if (scene.value.nodes.has(active.value)) camera.holdPosition(active.value)
 })
-const visibleKeys = computed(() => new Set(visible.value.map(node => node.topic.key)))
+const emptyKeys: ReadonlySet<string> = new Set()
+const visibleKeys = computed(() => completionGroups.value ? new Set(visible.value.map(node => node.topic.key)) : emptyKeys)
 watch(() => Boolean(solo.value || props.folds.columns.value), enabled => {
   if (!enabled) return
   if (solo.value) void props.folds.loadColumns().catch(() => undefined)
@@ -289,7 +291,7 @@ watch(scene, (next, previous) => {
   if (selectedKeys.value && [...selectedKeys.value].some(key => !next.nodes.has(key))) {
     selectedKeys.value = new Set([...selectedKeys.value].filter(key => next.nodes.has(key)))
   }
-  if (edgePopover.value && !next.links.some(l => l.from.topic.key === edgePopover.value!.fromKey && l.to.topic.key === edgePopover.value!.toKey)) {
+  if (edgePopover.value && !findDependencyLinksBetween(next.links, edgePopover.value.fromKey, edgePopover.value.toKey).length) {
     edgePopover.value = undefined
   }
 })
@@ -349,14 +351,14 @@ function onExtentClick(event: MouseEvent) {
     }
   }
   if (!camera.wasDrag() && !inline.value && !(event.target as Element | null)?.closest('[data-mind-key],button,form,.edge-popover') &&
-    scene.value.links.some(link => link.style === 'resolved' || link.style === 'pending')) {
+    hasDependencyLinks(scene.value.links)) {
     act('pickEdge', event)
     return
   }
   act('blank', event)
 }
 function onExtentPointerMove(event: PointerEvent) {
-  if (props.layout === 'map' || scene.value.links.some(link => link.style === 'resolved' || link.style === 'pending')) {
+  if (props.layout === 'map' || hasDependencyLinks(scene.value.links)) {
     ctrl.value?.hoverEdge(event)
   } else if (edgeHover.value) {
     edgeHover.value = false
@@ -424,11 +426,13 @@ defineExpose({
         @dragover="act('handleBranchDrag', $event)" @dragleave="act('leaveCanvasDrag', $event)" @drop="act('handleBranchDrag', $event)">
         <div class="mind-extent" role="presentation" :style="{ width: extent.width+'px', height: extent.height+'px' }" @click="onExtentClick" @pointermove="onExtentPointerMove" @pointerleave="edgeHover = false">
           <canvas :ref="connectCanvas" class="mind-ink" aria-hidden="true"></canvas>
-          <div class="mind-plane" role="presentation" :style="{ left: origin.x+'px', top: origin.y+'px',
-            width: scene.width+'px', height: scene.height+'px', transform: 'scale('+zoom+')' }">
+          <div class="mind-plane" role="presentation" :style="{ width: scene.width+'px', height: scene.height+'px',
+            transform: 'translate3d('+origin.x+'px,'+origin.y+'px,0) scale('+zoom+')' }">
             <component :is="camera.ghostLayer()" v-if="ghosts.length" :ghosts :index />
             <div v-for="{ node, id } in cardSlots.slots" :key="id" class="mind-mark" :style="boxStyle(node)"
-              :class="{ 'mind-lane': node.progress }" :data-color="node.topic.project?.color" :data-side="node.side" role="presentation"
+              :class="{ 'mind-lane': node.progress, 'is-current': !node.completed && isSelected(node.topic.key),
+                'is-dragged': !node.completed && (dragged?.source === node.topic.key || dragged?.keys.has(node.topic.key)) }"
+              :data-color="node.topic.project?.color" :data-side="node.side" role="presentation"
               @pointerenter="$event.pointerType !== 'touch' && node.topic.task && (hoveredTopic = node.topic.key)"
               @pointerleave="hoveredTopic === node.topic.key && (hoveredTopic = undefined)">
               <component :is="InlineTopicForm" v-if="inline?.key === node.topic.key && ctrl?.getInlineEditor()" :editor="ctrl.getInlineEditor()" />
@@ -472,11 +476,9 @@ defineExpose({
                         :aria-expanded="!!menuAnchor?.statusOnly && active === node.topic.key"
                         :title="statusTitle(node.topic.task, t('更改任务状态'))"
                         @click.stop="act('openActions', node.topic.key, $event, true)">
-                        <Transition name="card-status">
-                          <span :key="stateFor(node)" class="mind-state" :data-state="stateFor(node)">
-                            {{ t(statusLabels[stateFor(node)!]) }}<Icon class="mind-status-chevron" name="down" :size="10" />
-                          </span>
-                        </Transition>
+                        <span :key="stateFor(node)" class="mind-state" :data-state="stateFor(node)">
+                          {{ t(statusLabels[stateFor(node)!]) }}<Icon class="mind-status-chevron" name="down" :size="10" />
+                        </span>
                       </button>
                       <button v-if="node.topic.task.priority" type="button" class="mind-priority" tabindex="-1"
                         :data-priority="node.topic.task.priority" :disabled="locked"

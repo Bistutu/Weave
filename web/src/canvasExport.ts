@@ -175,17 +175,26 @@ export function renderSceneToSvg(
   if (options?.title) parts.push(`<title>${escapeXml(options.title)}</title>`)
   parts.push(`<rect x="${box.minX}" y="${box.minY}" width="${box.width}" height="${box.height}" fill="${escapeXml(palette.paper)}"/>`)
 
-  // Links
+  // Links batched into one <path> per LineStyle (3 paths instead of E); keep <polygon> arrowheads for compatibility.
+  const lineGroups: Record<LineStyle, string[]> = { hierarchy: [], resolved: [], pending: [] }
+  const arrowParts: string[] = []
   for (const link of scene.links) {
     const d = linkSvgPath(link)
     if (!d) continue
+    lineGroups[link.style].push(d)
     const color = escapeXml(palette.links[link.style])
-    const dash = link.style === 'pending' ? ' stroke-dasharray="4 4"' : ''
-    parts.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="1.35" stroke-linecap="round"${dash}/>`)
     const end = link.points[link.points.length - 1]
     const arrow = arrowSpec(link.points)
-    parts.push(`<polygon points="${end.x.toFixed(1)},${end.y.toFixed(1)} ${arrow.p1.x.toFixed(1)},${arrow.p1.y.toFixed(1)} ${arrow.p2.x.toFixed(1)},${arrow.p2.y.toFixed(1)}" fill="${color}"/>`)
+    arrowParts.push(`<polygon points="${end.x.toFixed(1)},${end.y.toFixed(1)} ${arrow.p1.x.toFixed(1)},${arrow.p1.y.toFixed(1)} ${arrow.p2.x.toFixed(1)},${arrow.p2.y.toFixed(1)}" fill="${color}"/>`)
   }
+  for (const style of ['hierarchy', 'resolved', 'pending'] as const) {
+    const group = lineGroups[style]
+    if (!group.length) continue
+    const color = escapeXml(palette.links[style])
+    const dash = style === 'pending' ? ' stroke-dasharray="4 4"' : ''
+    parts.push(`<path d="${group.join(' ')}" fill="none" stroke="${color}" stroke-width="1.35" stroke-linecap="round"${dash}/>`)
+  }
+  for (let i = 0; i < arrowParts.length; i++) parts.push(arrowParts[i])
 
   // Nodes
   for (const node of visibleExportNodes(scene)) {
@@ -233,6 +242,31 @@ function drawRoundedRect(ctx: CanvasExportContext, x: number, y: number, w: numb
   ctx.closePath()
 }
 
+export const maxExportCanvasDimension = 16_384
+export const maxExportCanvasPixels = 64_000_000
+const minReadableExportScale = 0.05
+
+export function resolvePngExportSize(
+  box: { width: number; height: number },
+  requestedScale = 2,
+): { scale: number; width: number; height: number; clamped: boolean } {
+  const w = Math.max(1, box.width)
+  const h = Math.max(1, box.height)
+  const maxByDim = Math.min(maxExportCanvasDimension / w, maxExportCanvasDimension / h)
+  const maxByArea = Math.sqrt(maxExportCanvasPixels / (w * h))
+  const safeMax = Math.min(maxByDim, maxByArea)
+  const scale = Math.min(requestedScale, safeMax)
+  if (scale < minReadableExportScale) {
+    throw new Error(`Canvas too large for PNG export (${Math.ceil(w)}×${Math.ceil(h)} px). Export as SVG or focus a smaller branch.`)
+  }
+  return {
+    scale,
+    width: Math.max(1, Math.min(maxExportCanvasDimension, Math.ceil(w * scale))),
+    height: Math.max(1, Math.min(maxExportCanvasDimension, Math.ceil(h * scale))),
+    clamped: scale < requestedScale - 1e-6,
+  }
+}
+
 export function renderSceneToCanvas(
   ctx: CanvasExportContext,
   scene: MindScene,
@@ -249,29 +283,41 @@ export function renderSceneToCanvas(
   ctx.fillStyle = palette.paper
   ctx.fillRect(box.minX, box.minY, box.width, box.height)
 
+  // Batch links by LineStyle: at most 3 strokes + 3 arrow fills instead of E draw calls
+  const grouped: Record<LineStyle, FlowLink[]> = { hierarchy: [], resolved: [], pending: [] }
   for (const link of scene.links) {
-    const pts = link.points
-    if (pts.length < 2) continue
-    ctx.strokeStyle = ctx.fillStyle = palette.links[link.style]
+    if (link.points.length >= 2) grouped[link.style].push(link)
+  }
+  for (const style of ['hierarchy', 'resolved', 'pending'] as const) {
+    const links = grouped[style]
+    if (!links.length) continue
+    ctx.strokeStyle = ctx.fillStyle = palette.links[style]
     ctx.lineWidth = 1.35
-    ctx.setLineDash(link.style === 'pending' ? [4, 4] : [])
+    ctx.setLineDash(style === 'pending' ? [4, 4] : [])
     ctx.beginPath()
-    ctx.moveTo(pts[0].x, pts[0].y)
-    for (let i = 1; i < pts.length - 1; i++) {
-      const a = pts[i - 1], c = pts[i], b = pts[i + 1]
-      const r = Math.min(10, (Math.abs(c.x - a.x) + Math.abs(c.y - a.y)) / 2, (Math.abs(b.x - c.x) + Math.abs(b.y - c.y)) / 2)
-      ctx.arcTo(c.x, c.y, b.x, b.y, r)
+    for (const link of links) {
+      const pts = link.points
+      ctx.moveTo(pts[0].x, pts[0].y)
+      for (let i = 1; i < pts.length - 1; i++) {
+        const a = pts[i - 1], c = pts[i], b = pts[i + 1]
+        const r = Math.min(10, (Math.abs(c.x - a.x) + Math.abs(c.y - a.y)) / 2, (Math.abs(b.x - c.x) + Math.abs(b.y - c.y)) / 2)
+        ctx.arcTo(c.x, c.y, b.x, b.y, r)
+      }
+      const arrow = arrowSpec(pts)
+      ctx.lineTo(arrow.tipX, arrow.tipY)
     }
-    const end = pts[pts.length - 1]
-    const arrow = arrowSpec(pts)
-    ctx.lineTo(arrow.tipX, arrow.tipY)
     ctx.stroke()
     ctx.setLineDash([])
     ctx.beginPath()
-    ctx.moveTo(end.x, end.y)
-    ctx.lineTo(arrow.p1.x, arrow.p1.y)
-    ctx.lineTo(arrow.p2.x, arrow.p2.y)
-    ctx.closePath()
+    for (const link of links) {
+      const pts = link.points
+      const end = pts[pts.length - 1]
+      const arrow = arrowSpec(pts)
+      ctx.moveTo(end.x, end.y)
+      ctx.lineTo(arrow.p1.x, arrow.p1.y)
+      ctx.lineTo(arrow.p2.x, arrow.p2.y)
+      ctx.closePath()
+    }
     ctx.fill()
   }
 
@@ -331,14 +377,14 @@ export function exportScenePngBlob(
   palette: ExportPalette,
   options?: { scale?: number; fontSize?: number },
 ): Promise<Blob> {
-  const scale = options?.scale ?? 2
   const box = sceneBounds(scene)
+  const safe = resolvePngExportSize(box, options?.scale ?? 2)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.ceil(box.width * scale))
-  canvas.height = Math.max(1, Math.ceil(box.height * scale))
+  canvas.width = safe.width
+  canvas.height = safe.height
   const ctx = canvas.getContext('2d')
   if (!ctx) return Promise.reject(new Error('Canvas 2D unavailable'))
-  renderSceneToCanvas(ctx, scene, index, palette, options)
+  renderSceneToCanvas(ctx, scene, index, palette, { ...options, scale: safe.scale })
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(blob => {
       if (blob) resolve(blob)
