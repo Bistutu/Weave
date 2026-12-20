@@ -61,7 +61,7 @@ func (s *Store) SeedDemo(ctx context.Context) error {
 			}},
 		}
 		for _, p := range projects {
-			if err := insertSampleProject(ctx, tx, p); err != nil {
+			if err := insertSampleProject(ctx, tx, s.fts5, p); err != nil {
 				return Change{}, err
 			}
 		}
@@ -73,7 +73,7 @@ func (s *Store) SeedDemo(ctx context.Context) error {
 	return err
 }
 
-func insertSampleProject(ctx context.Context, tx *sql.Tx, sample sampleProject) error {
+func insertSampleProject(ctx context.Context, tx *sql.Tx, fts5 bool, sample sampleProject) error {
 	project, err := insertProject(ctx, tx, ProjectInput{Name: sample.name, Color: sample.color})
 	if err != nil {
 		return err
@@ -84,7 +84,7 @@ func insertSampleProject(ctx context.Context, tx *sql.Tx, sample sampleProject) 
 		if item.dep != 0 {
 			fields.DependsOn = []int64{ids[item.dep]}
 		}
-		task, err := insertTask(ctx, tx, item.title, fields, ids[item.parent], (int64(index)+1)*positionStep)
+		task, err := insertTask(ctx, tx, fts5, item.title, fields, ids[item.parent], (int64(index)+1)*positionStep)
 		if err != nil {
 			return err
 		}

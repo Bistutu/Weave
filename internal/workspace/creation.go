@@ -89,7 +89,7 @@ func (s *Store) CreateTasks(ctx context.Context, input TaskBatch) (Change, error
 		}
 		change.includeTaskPositions(positions)
 		for i, title := range titles {
-			task, err := insertTaskWithSortKey(ctx, tx, title, fields, input.ParentID, first+int64(i)*gap, sortKeys[i])
+			task, err := insertTaskWithSortKey(ctx, tx, s.fts5, title, fields, input.ParentID, first+int64(i)*gap, sortKeys[i])
 			if err != nil {
 				return Change{}, err
 			}

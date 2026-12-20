@@ -62,6 +62,9 @@ func (s *Store) EmptyTrash(ctx context.Context) (EmptyTrashResult, error) {
 		return EmptyTrashResult{}, err
 	}
 	res.Change = change
+	if res.DeletedImages == 0 && res.DeletedTasks == 0 && res.DeletedProjects == 0 {
+		return res, nil
+	}
 	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
 		return EmptyTrashResult{}, err
 	}

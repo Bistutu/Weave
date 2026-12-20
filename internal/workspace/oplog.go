@@ -3,7 +3,6 @@ package workspace
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -58,6 +57,16 @@ type RawTaskImage struct {
 	SHA256   string
 }
 
+// ImageRef exposes immutable attachment metadata without loading BLOB bytes.
+type ImageRef struct {
+	ID        int64
+	TaskID    int64
+	Name      string
+	Mime      string
+	SHA256    string
+	SizeBytes int64
+}
+
 // QuickCaptureInput describes the payload for POST /api/v1/capture.
 type QuickCaptureInput struct {
 	Title     string   `json:"title"`
@@ -100,12 +109,26 @@ func migrateToV12(ctx context.Context, tx *sql.Tx) error {
 }
 
 func backfillMissingSortKeys(ctx context.Context, tx *sql.Tx) error {
+	return backfillMissingSortKeysForProjects(ctx, tx)
+}
+
+func backfillMissingSortKeysForProjects(ctx context.Context, tx *sql.Tx, projectIDs ...int64) error {
 	type siblingGroup struct {
 		projectID int64
 		parentID  int64
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, project_id, COALESCE(parent_id, 0), sort_key
-		FROM tasks ORDER BY project_id, COALESCE(parent_id, 0), position, id`)
+	q := `SELECT id, project_id, COALESCE(parent_id, 0), sort_key FROM tasks`
+	var args []any
+	if len(projectIDs) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(projectIDs)), ",")
+		q += " WHERE project_id IN (" + ph + ")"
+		args = make([]any, len(projectIDs))
+		for i, pid := range projectIDs {
+			args[i] = pid
+		}
+	}
+	q += " ORDER BY project_id, COALESCE(parent_id, 0), position, id"
+	rows, err := tx.QueryContext(ctx, q, args...)
 	if err != nil {
 		return err
 	}
@@ -129,10 +152,17 @@ func backfillMissingSortKeys(ctx context.Context, tx *sql.Tx) error {
 		groups[g] = append(groups[g], taskKeyRow{id: id, sortKey: sk})
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return err
 	}
 	rows.Close()
 
+	var upd *sql.Stmt
+	defer func() {
+		if upd != nil {
+			upd.Close()
+		}
+	}()
 	for _, g := range groupOrder {
 		items := groups[g]
 		needsBackfill := false
@@ -153,8 +183,14 @@ func backfillMissingSortKeys(ctx context.Context, tx *sql.Tx) error {
 		if err != nil {
 			return err
 		}
+		if upd == nil {
+			upd, err = tx.PrepareContext(ctx, "UPDATE tasks SET sort_key = ? WHERE id = ?")
+			if err != nil {
+				return err
+			}
+		}
 		for i, item := range items {
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET sort_key = ? WHERE id = ?", keys[i], item.id); err != nil {
+			if _, err := upd.ExecContext(ctx, keys[i], item.id); err != nil {
 				return err
 			}
 		}
@@ -165,7 +201,7 @@ func backfillMissingSortKeys(ctx context.Context, tx *sql.Tx) error {
 func backfillSiblingGroupSortKeys(ctx context.Context, tx *sql.Tx, projectID, parentID int64) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id, sort_key FROM tasks
 		WHERE project_id = ? AND parent_id IS NULLIF(?, 0)
-		ORDER BY CASE WHEN sort_key = '' THEN 1 ELSE 0 END, sort_key, position, id`, projectID, parentID)
+		ORDER BY sort_key, position, id`, projectID, parentID)
 	if err != nil {
 		return err
 	}
@@ -174,6 +210,7 @@ func backfillSiblingGroupSortKeys(ctx context.Context, tx *sql.Tx, projectID, pa
 		sortKey string
 	}
 	var list []item
+	var empty []item
 	needsFix := false
 	for rows.Next() {
 		var it item
@@ -181,7 +218,12 @@ func backfillSiblingGroupSortKeys(ctx context.Context, tx *sql.Tx, projectID, pa
 			rows.Close()
 			return err
 		}
-		if it.sortKey == "" || ValidateSortKey(it.sortKey) != nil {
+		if it.sortKey == "" {
+			needsFix = true
+			empty = append(empty, it)
+			continue
+		}
+		if ValidateSortKey(it.sortKey) != nil {
 			needsFix = true
 		} else if len(list) > 0 && it.sortKey <= list[len(list)-1].sortKey {
 			needsFix = true
@@ -189,9 +231,13 @@ func backfillSiblingGroupSortKeys(ctx context.Context, tx *sql.Tx, projectID, pa
 		list = append(list, it)
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return err
 	}
 	rows.Close()
+	if len(empty) > 0 {
+		list = append(list, empty...)
+	}
 	if !needsFix || len(list) == 0 {
 		return nil
 	}
@@ -199,8 +245,13 @@ func backfillSiblingGroupSortKeys(ctx context.Context, tx *sql.Tx, projectID, pa
 	if err != nil {
 		return err
 	}
+	upd, err := tx.PrepareContext(ctx, "UPDATE tasks SET sort_key = ? WHERE id = ?")
+	if err != nil {
+		return err
+	}
+	defer upd.Close()
 	for i, it := range list {
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET sort_key = ? WHERE id = ?", keys[i], it.id); err != nil {
+		if _, err := upd.ExecContext(ctx, keys[i], it.id); err != nil {
 			return err
 		}
 	}
@@ -227,12 +278,38 @@ func ensureClientIDTx(ctx context.Context, tx *sql.Tx) (string, error) {
 	return clientID, nil
 }
 
+func (s *Store) ensureClientIDCachedTx(ctx context.Context, tx *sql.Tx) (string, error) {
+	s.clientIDMu.RLock()
+	cached := s.clientID
+	s.clientIDMu.RUnlock()
+	if cached != "" {
+		return cached, nil
+	}
+	id, err := ensureClientIDTx(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	s.clientIDMu.Lock()
+	s.clientID = id
+	s.clientIDMu.Unlock()
+	return id, nil
+}
+
 // EnsureClientID returns the persistent client ID for this workspace, creating
 // one in sync_state if absent.
 func (s *Store) EnsureClientID(ctx context.Context) (string, error) {
+	s.clientIDMu.RLock()
+	cached := s.clientID
+	s.clientIDMu.RUnlock()
+	if cached != "" {
+		return cached, nil
+	}
 	var clientID string
 	err := s.reader().QueryRowContext(ctx, "SELECT value FROM sync_state WHERE key = 'client_id'").Scan(&clientID)
 	if err == nil && clientID != "" {
+		s.clientIDMu.Lock()
+		s.clientID = clientID
+		s.clientIDMu.Unlock()
 		return clientID, nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -244,7 +321,13 @@ func (s *Store) EnsureClientID(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return clientID, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	s.clientIDMu.Lock()
+	s.clientID = clientID
+	s.clientIDMu.Unlock()
+	return clientID, nil
 }
 
 // GetSyncState reads a single key from sync_state.
@@ -266,9 +349,41 @@ func (s *Store) SetSyncState(ctx context.Context, key, value string) error {
 	return err
 }
 
-// ListSyncStatePrefix returns all sync_state entries whose key starts with prefix.
+// SetSyncStates atomically upserts multiple key/value pairs into sync_state in one transaction.
+func (s *Store) SetSyncStates(ctx context.Context, entries map[string]string) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, "INSERT OR REPLACE INTO sync_state(key, value) VALUES (?, ?)")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for k, v := range entries {
+		if _, err := stmt.ExecContext(ctx, k, v); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ListSyncStatePrefix returns all sync_state entries whose key starts with prefix
+// using a case-sensitive primary-key range seek instead of an unindexed LIKE scan.
 func (s *Store) ListSyncStatePrefix(ctx context.Context, prefix string) (map[string]string, error) {
-	rows, err := s.reader().QueryContext(ctx, "SELECT key, value FROM sync_state WHERE key LIKE ? ORDER BY key", prefix+"%")
+	var rows *sql.Rows
+	var err error
+	if prefix == "" {
+		rows, err = s.reader().QueryContext(ctx, "SELECT key, value FROM sync_state ORDER BY key")
+	} else if upper, ok := nextPrefixBound(prefix); ok {
+		rows, err = s.reader().QueryContext(ctx, "SELECT key, value FROM sync_state WHERE key >= ? AND key < ? ORDER BY key", prefix, upper)
+	} else {
+		rows, err = s.reader().QueryContext(ctx, "SELECT key, value FROM sync_state WHERE key >= ? ORDER BY key", prefix)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +463,7 @@ func (s *Store) CountPendingLocalOps(ctx context.Context, clientID string, synce
 
 // recordChangeOpsTx writes compact op_log entries for committed workspace changes
 // inside the same SQLite transaction.
-func recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change) error {
+func (s *Store) recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change) error {
 	if change.Replayed {
 		return nil
 	}
@@ -356,13 +471,26 @@ func recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change) error {
 		change.RemovedTask == 0 && len(change.RemovedTasks) == 0 {
 		return nil
 	}
-	clientID, err := ensureClientIDTx(ctx, tx)
+	clientID, err := s.ensureClientIDCachedTx(ctx, tx)
 	if err != nil {
 		return err
 	}
 	vc, err := loadVClockTx(ctx, tx)
 	if err != nil {
 		return err
+	}
+	uidCache := make(map[string]string, len(change.Tasks)*2+len(change.Projects)+2)
+	getUID := func(entityType string, localID int64) (string, error) {
+		k := entityType + ":" + strconv.FormatInt(localID, 10)
+		if u, ok := uidCache[k]; ok {
+			return u, nil
+		}
+		u, err := ensureEntityUIDTx(ctx, tx, clientID, entityType, localID)
+		if err != nil {
+			return "", err
+		}
+		uidCache[k] = u
+		return u, nil
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	writeOp := func(entityType string, entityID int64, action string, payload any) error {
@@ -372,19 +500,25 @@ func recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change) error {
 		if err != nil {
 			return err
 		}
-		rawVC, err := json.Marshal(vc)
-		if err != nil {
-			return err
+		var rawVC string
+		if len(vc) == 1 {
+			rawVC = `{"` + clientID + `":` + strconv.FormatUint(vc[clientID], 10) + `}`
+		} else {
+			b, err := json.Marshal(vc)
+			if err != nil {
+				return err
+			}
+			rawVC = string(b)
 		}
 		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO op_log
 			(op_id, client_id, entity_type, entity_id, action, payload, vclock, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			opID, clientID, entityType, entityID, action, string(rawPayload), string(rawVC), now)
+			opID, clientID, entityType, entityID, action, string(rawPayload), rawVC, now)
 		return err
 	}
 
 	for _, p := range change.Projects {
-		uid, err := ensureEntityUIDTx(ctx, tx, clientID, "project", p.ID)
+		uid, err := getUID("project", p.ID)
 		if err != nil {
 			return err
 		}
@@ -400,7 +534,7 @@ func recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change) error {
 		}
 	}
 	if change.RemovedProject != 0 {
-		uid, err := ensureEntityUIDTx(ctx, tx, clientID, "project", change.RemovedProject)
+		uid, err := getUID("project", change.RemovedProject)
 		if err != nil {
 			return err
 		}
@@ -412,63 +546,94 @@ func recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change) error {
 		}
 	}
 	for _, t := range change.Tasks {
-		fullTask, err := readTask(ctx, tx, t.ID)
-		if err != nil {
-			fullTask = t
+		fullTask := t
+		// Reuse already-hydrated Task structs instead of re-running readTask (3 queries/task).
+		if fullTask.CreatedAt == "" || fullTask.ProjectID == 0 {
+			if loaded, err := readTask(ctx, tx, t.ID); err == nil {
+				fullTask = loaded
+			}
 		}
-		uid, err := ensureEntityUIDTx(ctx, tx, clientID, "task", fullTask.ID)
+		uid, err := getUID("task", fullTask.ID)
 		if err != nil {
 			return err
 		}
-		projUID, err := ensureEntityUIDTx(ctx, tx, clientID, "project", fullTask.ProjectID)
+		projUID, err := getUID("project", fullTask.ProjectID)
 		if err != nil {
 			return err
 		}
 		parentUID := ""
 		if fullTask.ParentID != 0 {
-			parentUID, err = ensureEntityUIDTx(ctx, tx, clientID, "task", fullTask.ParentID)
+			parentUID, err = getUID("task", fullTask.ParentID)
 			if err != nil {
 				return err
 			}
 		}
-		imgRefs, err := readTaskImageSyncRefsTx(ctx, tx, fullTask.ID)
-		if err != nil {
-			return err
+		var imgRefs []ImageSyncRef
+		if fullTask.ImageCount > 0 || t.CreatedAt == "" {
+			imgRefs, err = readTaskImageSyncRefsTx(ctx, tx, fullTask.ID)
+			if err != nil {
+				return err
+			}
 		}
-		depRefs, err := readTaskDepSyncRefsTx(ctx, tx, clientID, fullTask.ID)
-		if err != nil {
-			return err
+		var depRefs []DepSyncRef
+		if len(fullTask.DependencyEdges) > 0 {
+			depRefs = make([]DepSyncRef, 0, len(fullTask.DependencyEdges))
+			for _, e := range fullTask.DependencyEdges {
+				puid, err := getUID("task", e.PrerequisiteID)
+				if err != nil {
+					return err
+				}
+				k := e.Kind
+				if k == "" {
+					k = DepKindBlocks
+				}
+				depRefs = append(depRefs, DepSyncRef{PrerequisiteUID: puid, Kind: k})
+			}
+		} else if len(fullTask.DependsOn) > 0 {
+			depRefs = make([]DepSyncRef, 0, len(fullTask.DependsOn))
+			for _, pid := range fullTask.DependsOn {
+				puid, err := getUID("task", pid)
+				if err != nil {
+					return err
+				}
+				depRefs = append(depRefs, DepSyncRef{PrerequisiteUID: puid, Kind: DepKindBlocks})
+			}
+		} else if t.CreatedAt == "" {
+			depRefs, err = readTaskDepSyncRefsTx(ctx, tx, clientID, fullTask.ID)
+			if err != nil {
+				return err
+			}
 		}
 		action := "upsert"
 		if change.PreviousPlacement != nil || len(change.PreviousMoves) > 0 {
 			action = "move"
 		}
 		if err := writeOp("task", fullTask.ID, action, map[string]any{
-			"uid":            uid,
-			"id":             fullTask.ID,
-			"projectUid":     projUID,
-			"parentUid":      parentUID,
-			"sortKey":        fullTask.SortKey,
-			"position":       fullTask.Position,
-			"title":          fullTask.Title,
-			"status":         fullTask.Status,
-			"priority":       fullTask.Priority,
-			"markers":        fullTask.Markers,
-			"owner":          fullTask.Owner,
-			"notes":          fullTask.Notes,
-			"link":           fullTask.Link,
-			"links":          fullTask.Links,
+			"uid":                uid,
+			"id":                 fullTask.ID,
+			"projectUid":         projUID,
+			"parentUid":          parentUID,
+			"sortKey":            fullTask.SortKey,
+			"position":           fullTask.Position,
+			"title":              fullTask.Title,
+			"status":             fullTask.Status,
+			"priority":           fullTask.Priority,
+			"markers":            fullTask.Markers,
+			"owner":              fullTask.Owner,
+			"notes":              fullTask.Notes,
+			"link":               fullTask.Link,
+			"links":              fullTask.Links,
 			"tags":               fullTask.Tags,
 			"acceptanceCriteria": fullTask.AcceptanceCriteria,
 			"focusSeconds":       fullTask.FocusSeconds,
 			"createdAt":          fullTask.CreatedAt,
-			"updatedAt":      fullTask.UpdatedAt,
-			"completedAt":    fullTask.CompletedAt,
-			"dueAt":          fullTask.DueAt,
-			"deferUntil":     fullTask.DeferUntil,
-			"recurrenceRule": fullTask.RecurrenceRule,
-			"dependencies":   depRefs,
-			"images":         imgRefs,
+			"updatedAt":          fullTask.UpdatedAt,
+			"completedAt":        fullTask.CompletedAt,
+			"dueAt":              fullTask.DueAt,
+			"deferUntil":         fullTask.DeferUntil,
+			"recurrenceRule":     fullTask.RecurrenceRule,
+			"dependencies":       depRefs,
+			"images":             imgRefs,
 		}); err != nil {
 			return err
 		}
@@ -478,7 +643,7 @@ func recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change) error {
 		removed = []int64{change.RemovedTask}
 	}
 	for _, tid := range removed {
-		uid, err := ensureEntityUIDTx(ctx, tx, clientID, "task", tid)
+		uid, err := getUID("task", tid)
 		if err != nil {
 			return err
 		}
@@ -552,21 +717,21 @@ type DepSyncRef struct {
 	Kind            string `json:"kind"`
 }
 
+// readTaskImageSyncRefsTx reads immutable precomputed SHA-256 digests from
+// task_images without loading or re-hashing original BLOB bytes.
 func readTaskImageSyncRefsTx(ctx context.Context, tx *sql.Tx, taskID int64) ([]ImageSyncRef, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT name, mime, original FROM task_images WHERE task_id = ? ORDER BY id", taskID)
+	rows, err := tx.QueryContext(ctx, "SELECT name, mime, sha256 FROM task_images WHERE task_id = ? ORDER BY id", taskID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var refs []ImageSyncRef
 	for rows.Next() {
-		var name, mime string
-		var original []byte
-		if err := rows.Scan(&name, &mime, &original); err != nil {
+		var name, mime, sha string
+		if err := rows.Scan(&name, &mime, &sha); err != nil {
 			return nil, err
 		}
-		sum := sha256.Sum256(original)
-		refs = append(refs, ImageSyncRef{Name: name, Mime: mime, SHA256: hex.EncodeToString(sum[:])})
+		refs = append(refs, ImageSyncRef{Name: name, Mime: mime, SHA256: sha})
 	}
 	return refs, rows.Err()
 }
@@ -608,9 +773,44 @@ func readTaskDepSyncRefsTx(ctx context.Context, tx *sql.Tx, clientID string, tas
 	return refs, nil
 }
 
-// ReadAllTaskImagesRaw returns every active task image with its SHA-256 digest.
+// ListTaskImageRefs returns metadata for every active task image without loading BLOB bytes.
+func (s *Store) ListTaskImageRefs(ctx context.Context) ([]ImageRef, error) {
+	rows, err := s.reader().QueryContext(ctx, "SELECT id, task_id, name, mime, sha256, size_bytes FROM task_images ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ImageRef
+	for rows.Next() {
+		var ref ImageRef
+		if err := rows.Scan(&ref.ID, &ref.TaskID, &ref.Name, &ref.Mime, &ref.SHA256, &ref.SizeBytes); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
+}
+
+// ReadTaskImageBlob loads a single active task image's bytes and immutable SHA-256 digest.
+func (s *Store) ReadTaskImageBlob(ctx context.Context, imageID int64) (RawTaskImage, error) {
+	var img RawTaskImage
+	err := s.reader().QueryRowContext(ctx, "SELECT id, task_id, name, mime, original, sha256 FROM task_images WHERE id = ?", imageID).
+		Scan(&img.ID, &img.TaskID, &img.Name, &img.Mime, &img.Original, &img.SHA256)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RawTaskImage{}, ErrNotFound
+	}
+	if err != nil {
+		return RawTaskImage{}, err
+	}
+	if img.SHA256 == "" {
+		img.SHA256 = computeSHA256Hex(img.Original)
+	}
+	return img, nil
+}
+
+// ReadAllTaskImagesRaw returns every active task image with its stored SHA-256 digest.
 func (s *Store) ReadAllTaskImagesRaw(ctx context.Context) ([]RawTaskImage, error) {
-	rows, err := s.reader().QueryContext(ctx, "SELECT id, task_id, name, mime, original FROM task_images ORDER BY id")
+	rows, err := s.reader().QueryContext(ctx, "SELECT id, task_id, name, mime, original, sha256 FROM task_images ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -618,11 +818,12 @@ func (s *Store) ReadAllTaskImagesRaw(ctx context.Context) ([]RawTaskImage, error
 	var out []RawTaskImage
 	for rows.Next() {
 		var img RawTaskImage
-		if err := rows.Scan(&img.ID, &img.TaskID, &img.Name, &img.Mime, &img.Original); err != nil {
+		if err := rows.Scan(&img.ID, &img.TaskID, &img.Name, &img.Mime, &img.Original, &img.SHA256); err != nil {
 			return nil, err
 		}
-		sum := sha256.Sum256(img.Original)
-		img.SHA256 = hex.EncodeToString(sum[:])
+		if img.SHA256 == "" {
+			img.SHA256 = computeSHA256Hex(img.Original)
+		}
 		out = append(out, img)
 	}
 	return out, rows.Err()
@@ -636,7 +837,7 @@ func (s *Store) BootstrapOpLog(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	clientID, err := ensureClientIDTx(ctx, tx)
+	clientID, err := s.ensureClientIDCachedTx(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -658,14 +859,20 @@ func (s *Store) BootstrapOpLog(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		rawVC, err := json.Marshal(vc)
-		if err != nil {
-			return err
+		var rawVC string
+		if len(vc) == 1 {
+			rawVC = `{"` + clientID + `":` + strconv.FormatUint(vc[clientID], 10) + `}`
+		} else {
+			b, err := json.Marshal(vc)
+			if err != nil {
+				return err
+			}
+			rawVC = string(b)
 		}
 		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO op_log
 			(op_id, client_id, entity_type, entity_id, action, payload, vclock, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			opID, clientID, entityType, entityID, action, string(rawPayload), string(rawVC), now)
+			opID, clientID, entityType, entityID, action, string(rawPayload), rawVC, now)
 		return err
 	}
 
@@ -697,14 +904,14 @@ func (s *Store) BootstrapOpLog(ctx context.Context) error {
 		}
 	}
 
-	taskRows, err := tx.QueryContext(ctx, "SELECT "+taskColumns+", notes, link, links FROM tasks ORDER BY id")
+	taskRows, err := tx.QueryContext(ctx, "SELECT "+taskDetailColumns+" FROM "+taskDetailJoin+" ORDER BY t.id")
 	if err != nil {
 		return err
 	}
 	var allTasks []Task
 	for taskRows.Next() {
 		var t Task
-		if err := scanTask(taskRows, &t, true); err != nil {
+		if err := scanTaskV14(taskRows, &t, true); err != nil {
 			taskRows.Close()
 			return err
 		}
@@ -879,37 +1086,96 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 	var res SyncApplyResult
 	changed := false
 
-	// 1. Persist all remote ops idempotently into op_log.
-	for _, op := range payload.RemoteOps {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO op_log
+	// 1. Persist all remote ops idempotently into op_log using a prepared statement.
+	if len(payload.RemoteOps) > 0 {
+		opStmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO op_log
 			(op_id, client_id, entity_type, entity_id, action, payload, vclock, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			op.OpID, op.ClientID, op.EntityType, op.EntityID, op.Action, op.Payload, op.VClock, op.CreatedAt); err != nil {
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
 			return SyncApplyResult{}, err
 		}
+		for _, op := range payload.RemoteOps {
+			if _, err := opStmt.ExecContext(ctx,
+				op.OpID, op.ClientID, op.EntityType, op.EntityID, op.Action, op.Payload, op.VClock, op.CreatedAt); err != nil {
+				opStmt.Close()
+				return SyncApplyResult{}, err
+			}
+		}
+		opStmt.Close()
 	}
 
-	lookupLocal := func(entityType, uid string) (int64, bool, error) {
-		var raw string
-		err := tx.QueryRowContext(ctx, "SELECT value FROM sync_state WHERE key = ?", fmt.Sprintf("local:%s:%s", entityType, uid)).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, false, nil
-		}
+	// Bulk-preload local:project: and local:task: UID mappings via PK range seeks.
+	loadLocalPrefix := func(entityType string) (map[string]int64, error) {
+		prefix := "local:" + entityType + ":"
+		upper, _ := nextPrefixBound(prefix)
+		rows, err := tx.QueryContext(ctx, "SELECT key, value FROM sync_state WHERE key >= ? AND key < ?", prefix, upper)
 		if err != nil {
-			return 0, false, err
+			return nil, err
 		}
-		id, err := strconv.ParseInt(raw, 10, 64)
-		return id, err == nil && id > 0, err
+		defer rows.Close()
+		out := make(map[string]int64)
+		for rows.Next() {
+			var k, v string
+			if err := rows.Scan(&k, &v); err != nil {
+				return nil, err
+			}
+			if id, perr := strconv.ParseInt(v, 10, 64); perr == nil && id > 0 {
+				out[strings.TrimPrefix(k, prefix)] = id
+			}
+		}
+		return out, rows.Err()
 	}
+	projUIDToLocal, err := loadLocalPrefix("project")
+	if err != nil {
+		return SyncApplyResult{}, err
+	}
+	taskUIDToLocal, err := loadLocalPrefix("task")
+	if err != nil {
+		return SyncApplyResult{}, err
+	}
+
+	syncBindStmt, err := tx.PrepareContext(ctx, "INSERT OR REPLACE INTO sync_state(key, value) VALUES (?, ?)")
+	if err != nil {
+		return SyncApplyResult{}, err
+	}
+	defer syncBindStmt.Close()
 	bindUID := func(entityType, uid string, localID int64) error {
-		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO sync_state(key, value) VALUES (?, ?)",
-			fmt.Sprintf("uid:%s:%d", entityType, localID), uid); err != nil {
+		if _, err := syncBindStmt.ExecContext(ctx, fmt.Sprintf("uid:%s:%d", entityType, localID), uid); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO sync_state(key, value) VALUES (?, ?)",
-			fmt.Sprintf("local:%s:%s", entityType, uid), strconv.FormatInt(localID, 10))
+		_, err := syncBindStmt.ExecContext(ctx, fmt.Sprintf("local:%s:%s", entityType, uid), strconv.FormatInt(localID, 10))
 		return err
 	}
+
+	// Preload existing projects.
+	type curProj struct {
+		name, color string
+		archived    int
+		pos         int64
+	}
+	existingProjects := make(map[int64]curProj)
+	var maxProjPos int64
+	pRows, err := tx.QueryContext(ctx, "SELECT id, name, color, archived, position FROM projects")
+	if err != nil {
+		return SyncApplyResult{}, err
+	}
+	for pRows.Next() {
+		var id int64
+		var cp curProj
+		if err := pRows.Scan(&id, &cp.name, &cp.color, &cp.archived, &cp.pos); err != nil {
+			pRows.Close()
+			return SyncApplyResult{}, err
+		}
+		existingProjects[id] = cp
+		if cp.pos > maxProjPos {
+			maxProjPos = cp.pos
+		}
+	}
+	if err := pRows.Err(); err != nil {
+		pRows.Close()
+		return SyncApplyResult{}, err
+	}
+	pRows.Close()
 
 	// 2. Reconcile active projects first.
 	projLocalByUID := make(map[string]int64, len(payload.Projects))
@@ -917,18 +1183,10 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		if sp.Deleted {
 			continue
 		}
-		localID, found, err := lookupLocal("project", sp.UID)
-		if err != nil {
-			return SyncApplyResult{}, err
-		}
+		localID, found := projUIDToLocal[sp.UID]
+		var cp curProj
 		if found {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)", localID).Scan(&exists); err != nil {
-				return SyncApplyResult{}, err
-			}
-			if !exists {
-				found = false
-			}
+			cp, found = existingProjects[localID]
 		}
 		archivedInt := 0
 		if sp.Archived {
@@ -945,9 +1203,10 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		if !found {
 			pos := sp.Position
 			if pos < 1 {
-				if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(position), 0) + 1 FROM projects").Scan(&pos); err != nil {
-					return SyncApplyResult{}, err
-				}
+				maxProjPos++
+				pos = maxProjPos
+			} else if pos > maxProjPos {
+				maxProjPos = pos
 			}
 			if err := tx.QueryRowContext(ctx, `INSERT INTO projects(name, color, archived, position) VALUES (?, ?, ?, ?) RETURNING id`,
 				name, color, archivedInt, pos).Scan(&localID); err != nil {
@@ -956,25 +1215,21 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 			if err := bindUID("project", sp.UID, localID); err != nil {
 				return SyncApplyResult{}, err
 			}
+			projUIDToLocal[sp.UID] = localID
+			existingProjects[localID] = curProj{name: name, color: color, archived: archivedInt, pos: pos}
 			res.AppliedProjects++
 			changed = true
 		} else {
-			var curName, curColor string
-			var curArch int
-			var curPos int64
-			if err := tx.QueryRowContext(ctx, "SELECT name, color, archived, position FROM projects WHERE id = ?", localID).
-				Scan(&curName, &curColor, &curArch, &curPos); err != nil {
-				return SyncApplyResult{}, err
-			}
 			pos := sp.Position
 			if pos < 1 {
-				pos = curPos
+				pos = cp.pos
 			}
-			if curName != name || curColor != color || curArch != archivedInt || curPos != pos {
+			if cp.name != name || cp.color != color || cp.archived != archivedInt || cp.pos != pos {
 				if _, err := tx.ExecContext(ctx, "UPDATE projects SET name = ?, color = ?, archived = ?, position = ?, version = version + 1 WHERE id = ?",
 					name, color, archivedInt, pos, localID); err != nil {
 					return SyncApplyResult{}, err
 				}
+				existingProjects[localID] = curProj{name: name, color: color, archived: archivedInt, pos: pos}
 				res.AppliedProjects++
 				changed = true
 			}
@@ -982,22 +1237,51 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		projLocalByUID[sp.UID] = localID
 	}
 
-	// 3. Remove deleted tasks first (clear parent links on children & dependencies safely).
+	// Preload existing tasks (hot + task_bodies) and dependencies in 2 bulk queries.
+	type curTaskRow struct {
+		projectID, parentID, position, focusSeconds int64
+		title, status, priority, rawMarkers, owner  string
+		rawTags, sortKey, createdAt, updatedAt      string
+		completedAt, dueAt, deferUntil, recRule     string
+		notes, link, rawLinks, rawCriteria          string
+	}
+	existingTasks := make(map[int64]curTaskRow)
+	tRows, err := tx.QueryContext(ctx, `SELECT t.id, t.project_id, COALESCE(t.parent_id, 0), t.position, t.focus_seconds,
+		t.title, t.status, t.priority, t.markers, t.owner, t.tags, t.sort_key,
+		t.created_at, t.updated_at, t.completed_at, t.due_at, t.defer_until, t.recurrence_rule,
+		COALESCE(b.notes, ''), COALESCE(b.link, ''), COALESCE(b.links, '[]'), COALESCE(b.acceptance_criteria, '[]')
+		FROM tasks AS t LEFT JOIN task_bodies AS b ON b.task_id = t.id`)
+	if err != nil {
+		return SyncApplyResult{}, err
+	}
+	for tRows.Next() {
+		var id int64
+		var ct curTaskRow
+		if err := tRows.Scan(&id, &ct.projectID, &ct.parentID, &ct.position, &ct.focusSeconds,
+			&ct.title, &ct.status, &ct.priority, &ct.rawMarkers, &ct.owner, &ct.rawTags, &ct.sortKey,
+			&ct.createdAt, &ct.updatedAt, &ct.completedAt, &ct.dueAt, &ct.deferUntil, &ct.recRule,
+			&ct.notes, &ct.link, &ct.rawLinks, &ct.rawCriteria); err != nil {
+			tRows.Close()
+			return SyncApplyResult{}, err
+		}
+		existingTasks[id] = ct
+	}
+	if err := tRows.Err(); err != nil {
+		tRows.Close()
+		return SyncApplyResult{}, err
+	}
+	tRows.Close()
+
+	// 3. Remove deleted tasks first (clear parent links, search indexes, and dependencies safely).
 	for _, st := range payload.Tasks {
 		if !st.Deleted {
 			continue
 		}
-		localID, found, err := lookupLocal("task", st.UID)
-		if err != nil {
-			return SyncApplyResult{}, err
-		}
+		localID, found := taskUIDToLocal[st.UID]
 		if !found {
 			continue
 		}
-		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?)", localID).Scan(&exists); err != nil {
-			return SyncApplyResult{}, err
-		}
+		ct, exists := existingTasks[localID]
 		if !exists {
 			continue
 		}
@@ -1007,31 +1291,34 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		if _, err := tx.ExecContext(ctx, "DELETE FROM dependencies WHERE task_id = ? OR prerequisite_id = ?", localID, localID); err != nil {
 			return SyncApplyResult{}, err
 		}
+		if err := deleteTaskSearchAndRefsTx(ctx, tx, s.fts5, localID, taskSearchText{
+			title: ct.title, notes: ct.notes, owner: ct.owner,
+			rawMarkers: ct.rawMarkers, rawTags: ct.rawTags, link: ct.link, rawLinks: ct.rawLinks,
+		}); err != nil {
+			return SyncApplyResult{}, err
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM tasks WHERE id = ?", localID); err != nil {
 			return SyncApplyResult{}, err
 		}
+		delete(existingTasks, localID)
 		res.DeletedTasks++
 		changed = true
 	}
 
 	// 4. Upsert active tasks (parent_id set in pass 2 after all local IDs exist).
-	// Compute deterministic integer positions ordered by (projectUID, parentUID, sortKey, UID)
-	// so legacy position-based views match fractional sort_key order identically.
 	type siblingBucket struct {
 		projUID   string
 		parentUID string
 	}
 	buckets := make(map[siblingBucket][]string)
+	taskByUID := make(map[string]SyncedTask, len(payload.Tasks))
 	for _, st := range payload.Tasks {
+		taskByUID[st.UID] = st
 		if st.Deleted {
 			continue
 		}
 		b := siblingBucket{projUID: st.ProjectUID, parentUID: st.ParentUID}
 		buckets[b] = append(buckets[b], st.UID)
-	}
-	taskByUID := make(map[string]SyncedTask, len(payload.Tasks))
-	for _, st := range payload.Tasks {
-		taskByUID[st.UID] = st
 	}
 	derivedPos := make(map[string]int64, len(payload.Tasks))
 	for _, uids := range buckets {
@@ -1047,6 +1334,19 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		}
 	}
 
+	var insTaskStmt, updTaskStmt, updParentStmt *sql.Stmt
+	defer func() {
+		if insTaskStmt != nil {
+			insTaskStmt.Close()
+		}
+		if updTaskStmt != nil {
+			updTaskStmt.Close()
+		}
+		if updParentStmt != nil {
+			updParentStmt.Close()
+		}
+	}()
+
 	taskLocalByUID := make(map[string]int64, len(payload.Tasks))
 	for _, st := range payload.Tasks {
 		if st.Deleted {
@@ -1054,21 +1354,12 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		}
 		projID, ok := projLocalByUID[st.ProjectUID]
 		if !ok || projID == 0 {
-			// Skip orphaned task whose project was deleted.
 			continue
 		}
-		localID, found, err := lookupLocal("task", st.UID)
-		if err != nil {
-			return SyncApplyResult{}, err
-		}
+		localID, found := taskUIDToLocal[st.UID]
+		var cur curTaskRow
 		if found {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?)", localID).Scan(&exists); err != nil {
-				return SyncApplyResult{}, err
-			}
-			if !exists {
-				found = false
-			}
+			cur, found = existingTasks[localID]
 		}
 		status := st.Status
 		if validateStatus(status) != nil {
@@ -1104,54 +1395,106 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		} else if completedAt == "" {
 			completedAt = updatedAt
 		}
+		rawMarkers := encodeMarkers(st.Markers)
+		rawTags := encodeTags(st.Tags)
+		rawLinks := encodeTaskLinks(st.Links)
+		rawCriteria := encodeAcceptanceCriteria(st.AcceptanceCriteria)
 		if !found {
-			err := tx.QueryRowContext(ctx, `INSERT INTO tasks(
-				project_id, title, status, priority, markers, owner, notes, link, links, tags,
-				acceptance_criteria, focus_seconds,
-				created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule,
-				parent_id, position, sort_key
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) RETURNING id`,
-				projID, st.Title, status, priority, encodeMarkers(st.Markers), st.Owner, st.Notes,
-				st.Link, encodeTaskLinks(st.Links), encodeTags(st.Tags),
-				encodeAcceptanceCriteria(st.AcceptanceCriteria), max(st.FocusSeconds, 0),
+			if insTaskStmt == nil {
+				insTaskStmt, err = tx.PrepareContext(ctx, `INSERT INTO tasks(
+					project_id, title, status, priority, markers, owner, notes, link, links, tags,
+					acceptance_criteria, focus_seconds, note_snippet, has_link, acceptance_total, acceptance_done,
+					created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule,
+					parent_id, position, sort_key
+				) VALUES (?, ?, ?, ?, ?, ?, '', '', '[]', ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) RETURNING id`)
+				if err != nil {
+					return SyncApplyResult{}, err
+				}
+			}
+			snippet, hasLinkInt, accTotal, accDone := recomputeTaskDenorm(st.Notes, st.Link, rawLinks, rawCriteria)
+			focus := max(st.FocusSeconds, 0)
+			if err := insTaskStmt.QueryRowContext(ctx,
+				projID, st.Title, status, priority, rawMarkers, st.Owner, rawTags, focus,
+				snippet, hasLinkInt, accTotal, accDone,
 				createdAt, updatedAt, completedAt, st.DueAt, st.DeferUntil, recRule,
-				pos, sortKey).Scan(&localID)
-			if err != nil {
+				pos, sortKey).Scan(&localID); err != nil {
+				return SyncApplyResult{}, err
+			}
+			if st.Notes != "" || st.Link != "" || rawLinks != "[]" || rawCriteria != "[]" {
+				if err := upsertTaskBodyTx(ctx, tx, localID, st.Notes, st.Link, rawLinks, rawCriteria); err != nil {
+					return SyncApplyResult{}, err
+				}
+			}
+			if err := syncTaskSearchAndRefsTx(ctx, tx, s.fts5, localID, nil, taskSearchText{
+				title: st.Title, notes: st.Notes, owner: st.Owner,
+				rawMarkers: rawMarkers, rawTags: rawTags, link: st.Link, rawLinks: rawLinks,
+			}); err != nil {
 				return SyncApplyResult{}, err
 			}
 			if err := bindUID("task", st.UID, localID); err != nil {
 				return SyncApplyResult{}, err
 			}
+			taskUIDToLocal[st.UID] = localID
+			existingTasks[localID] = curTaskRow{
+				projectID: projID, position: pos, focusSeconds: focus,
+				title: st.Title, status: status, priority: priority, rawMarkers: rawMarkers,
+				owner: st.Owner, rawTags: rawTags, sortKey: sortKey,
+				createdAt: createdAt, updatedAt: updatedAt, completedAt: completedAt,
+				dueAt: st.DueAt, deferUntil: st.DeferUntil, recRule: recRule,
+				notes: st.Notes, link: st.Link, rawLinks: rawLinks, rawCriteria: rawCriteria,
+			}
 			res.AppliedTasks++
 			changed = true
 		} else {
-			cur, err := readTaskDetails(ctx, tx, localID, 0)
-			if err != nil {
-				return SyncApplyResult{}, err
-			}
-			nextFocus := max(st.FocusSeconds, cur.FocusSeconds)
-			if cur.ProjectID != projID || cur.Title != st.Title || cur.Status != status ||
-				cur.Priority != priority || encodeMarkers(cur.Markers) != encodeMarkers(st.Markers) ||
-				cur.Owner != st.Owner || cur.Notes != st.Notes || cur.Link != st.Link ||
-				encodeTaskLinks(cur.Links) != encodeTaskLinks(st.Links) ||
-				encodeTags(cur.Tags) != encodeTags(st.Tags) ||
-				encodeAcceptanceCriteria(cur.AcceptanceCriteria) != encodeAcceptanceCriteria(st.AcceptanceCriteria) ||
-				cur.FocusSeconds != nextFocus ||
-				cur.DueAt != st.DueAt || cur.DeferUntil != st.DeferUntil ||
-				cur.RecurrenceRule != recRule || cur.SortKey != sortKey || cur.Position != pos ||
-				cur.CompletedAt != completedAt {
-				if _, err := tx.ExecContext(ctx, `UPDATE tasks SET
-					project_id = ?, title = ?, status = ?, priority = ?, markers = ?, owner = ?,
-					notes = ?, link = ?, links = ?, tags = ?, acceptance_criteria = ?, focus_seconds = ?,
-					updated_at = ?, completed_at = ?,
-					due_at = ?, defer_until = ?, recurrence_rule = ?, position = ?, sort_key = ?,
-					version = version + 1 WHERE id = ?`,
-					projID, st.Title, status, priority, encodeMarkers(st.Markers), st.Owner,
-					st.Notes, st.Link, encodeTaskLinks(st.Links), encodeTags(st.Tags),
-					encodeAcceptanceCriteria(st.AcceptanceCriteria), nextFocus,
+			nextFocus := max(st.FocusSeconds, cur.focusSeconds)
+			bodyChanged := cur.notes != st.Notes || cur.link != st.Link || cur.rawLinks != rawLinks || cur.rawCriteria != rawCriteria
+			if cur.projectID != projID || cur.title != st.Title || cur.status != status ||
+				cur.priority != priority || cur.rawMarkers != rawMarkers ||
+				cur.owner != st.Owner || bodyChanged ||
+				cur.rawTags != rawTags || cur.focusSeconds != nextFocus ||
+				cur.dueAt != st.DueAt || cur.deferUntil != st.DeferUntil ||
+				cur.recRule != recRule || cur.sortKey != sortKey || cur.position != pos ||
+				cur.completedAt != completedAt {
+				if updTaskStmt == nil {
+					updTaskStmt, err = tx.PrepareContext(ctx, `UPDATE tasks SET
+						project_id = ?, title = ?, status = ?, priority = ?, markers = ?, owner = ?,
+						tags = ?, focus_seconds = ?, note_snippet = ?, has_link = ?, acceptance_total = ?, acceptance_done = ?,
+						updated_at = ?, completed_at = ?,
+						due_at = ?, defer_until = ?, recurrence_rule = ?, position = ?, sort_key = ?,
+						version = version + 1 WHERE id = ?`)
+					if err != nil {
+						return SyncApplyResult{}, err
+					}
+				}
+				snippet, hasLinkInt, accTotal, accDone := recomputeTaskDenorm(st.Notes, st.Link, rawLinks, rawCriteria)
+				if _, err := updTaskStmt.ExecContext(ctx,
+					projID, st.Title, status, priority, rawMarkers, st.Owner,
+					rawTags, nextFocus, snippet, hasLinkInt, accTotal, accDone,
 					updatedAt, completedAt, st.DueAt, st.DeferUntil, recRule, pos, sortKey, localID); err != nil {
 					return SyncApplyResult{}, err
 				}
+				if bodyChanged {
+					if err := upsertTaskBodyTx(ctx, tx, localID, st.Notes, st.Link, rawLinks, rawCriteria); err != nil {
+						return SyncApplyResult{}, err
+					}
+				}
+				oldText := taskSearchText{
+					title: cur.title, notes: cur.notes, owner: cur.owner,
+					rawMarkers: cur.rawMarkers, rawTags: cur.rawTags, link: cur.link, rawLinks: cur.rawLinks,
+				}
+				newText := taskSearchText{
+					title: st.Title, notes: st.Notes, owner: st.Owner,
+					rawMarkers: rawMarkers, rawTags: rawTags, link: st.Link, rawLinks: rawLinks,
+				}
+				if err := syncTaskSearchAndRefsTx(ctx, tx, s.fts5, localID, &oldText, newText); err != nil {
+					return SyncApplyResult{}, err
+				}
+				cur.projectID, cur.position, cur.focusSeconds = projID, pos, nextFocus
+				cur.title, cur.status, cur.priority, cur.rawMarkers = st.Title, status, priority, rawMarkers
+				cur.owner, cur.rawTags, cur.sortKey = st.Owner, rawTags, sortKey
+				cur.updatedAt, cur.completedAt, cur.dueAt, cur.deferUntil, cur.recRule = updatedAt, completedAt, st.DueAt, st.DeferUntil, recRule
+				cur.notes, cur.link, cur.rawLinks, cur.rawCriteria = st.Notes, st.Link, rawLinks, rawCriteria
+				existingTasks[localID] = cur
 				res.AppliedTasks++
 				changed = true
 			}
@@ -1174,19 +1517,52 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 				targetParent = pid
 			}
 		}
-		var curParent sql.NullInt64
-		if err := tx.QueryRowContext(ctx, "SELECT parent_id FROM tasks WHERE id = ?", localID).Scan(&curParent); err != nil {
-			return SyncApplyResult{}, err
-		}
-		if curParent.Int64 != targetParent {
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET parent_id = NULLIF(?, 0), version = version + 1 WHERE id = ?", targetParent, localID); err != nil {
+		cur := existingTasks[localID]
+		if cur.parentID != targetParent {
+			if updParentStmt == nil {
+				updParentStmt, err = tx.PrepareContext(ctx, "UPDATE tasks SET parent_id = NULLIF(?, 0), version = version + 1 WHERE id = ?")
+				if err != nil {
+					return SyncApplyResult{}, err
+				}
+			}
+			if _, err := updParentStmt.ExecContext(ctx, targetParent, localID); err != nil {
 				return SyncApplyResult{}, err
 			}
+			cur.parentID = targetParent
+			existingTasks[localID] = cur
 			changed = true
 		}
 	}
 
-	// 6. Reconcile dependencies and deduplicated image blobs.
+	// 6. Bulk-preload existing dependencies and diff before rewriting; attach new image blobs.
+	existingDeps := make(map[int64]map[int64]string)
+	dRows, err := tx.QueryContext(ctx, "SELECT task_id, prerequisite_id, kind FROM dependencies")
+	if err != nil {
+		return SyncApplyResult{}, err
+	}
+	for dRows.Next() {
+		var tid, pid int64
+		var kind string
+		if err := dRows.Scan(&tid, &pid, &kind); err != nil {
+			dRows.Close()
+			return SyncApplyResult{}, err
+		}
+		if kind == "" {
+			kind = DepKindBlocks
+		}
+		m := existingDeps[tid]
+		if m == nil {
+			m = make(map[int64]string)
+			existingDeps[tid] = m
+		}
+		m[pid] = kind
+	}
+	if err := dRows.Err(); err != nil {
+		dRows.Close()
+		return SyncApplyResult{}, err
+	}
+	dRows.Close()
+
 	for _, st := range payload.Tasks {
 		if st.Deleted {
 			continue
@@ -1195,9 +1571,7 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		if !ok {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM dependencies WHERE task_id = ?", localID); err != nil {
-			return SyncApplyResult{}, err
-		}
+		desired := make(map[int64]string, len(st.Dependencies))
 		for _, dep := range st.Dependencies {
 			prereqID, exists := taskLocalByUID[dep.PrerequisiteUID]
 			if !exists || prereqID == localID {
@@ -1207,9 +1581,28 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 			if validateDependencyKind(kind) != nil {
 				kind = DepKindBlocks
 			}
-			if err := insertTypedEdge(ctx, tx, localID, prereqID, kind); err != nil {
+			desired[prereqID] = kind
+		}
+		curDeps := existingDeps[localID]
+		depsEqual := len(curDeps) == len(desired)
+		if depsEqual {
+			for pid, k := range desired {
+				if curDeps[pid] != k {
+					depsEqual = false
+					break
+				}
+			}
+		}
+		if !depsEqual {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM dependencies WHERE task_id = ?", localID); err != nil {
 				return SyncApplyResult{}, err
 			}
+			for pid, k := range desired {
+				if err := insertTypedEdge(ctx, tx, localID, pid, k); err != nil {
+					return SyncApplyResult{}, err
+				}
+			}
+			changed = true
 		}
 		if len(st.Images) > 0 {
 			existingRefs, err := readTaskImageSyncRefsTx(ctx, tx, localID)
@@ -1220,6 +1613,7 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 			for _, ref := range existingRefs {
 				existingHashes[ref.SHA256] = true
 			}
+			addedImg := false
 			for _, img := range st.Images {
 				if existingHashes[img.SHA256] || len(img.Data) == 0 {
 					continue
@@ -1228,13 +1622,23 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 				if err != nil {
 					continue
 				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO task_images(task_id, name, mime, original, thumbnail) VALUES (?, ?, ?, ?, ?)`,
-					localID, imageName(img.Name), mime, img.Data, thumb); err != nil {
+				sha := img.SHA256
+				if sha == "" {
+					sha = computeSHA256Hex(img.Data)
+				}
+				if _, err := tx.ExecContext(ctx, `INSERT INTO task_images(task_id, name, mime, original, thumbnail, sha256, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					localID, imageName(img.Name), mime, img.Data, thumb, sha, int64(len(img.Data))); err != nil {
 					return SyncApplyResult{}, err
 				}
-				existingHashes[img.SHA256] = true
+				existingHashes[sha] = true
 				res.DownloadedBlobs++
+				addedImg = true
 				changed = true
+			}
+			if addedImg {
+				if err := updateTaskImageStatsTx(ctx, tx, localID); err != nil {
+					return SyncApplyResult{}, err
+				}
 			}
 		}
 	}
@@ -1244,8 +1648,8 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		if !sp.Deleted {
 			continue
 		}
-		localID, found, err := lookupLocal("project", sp.UID)
-		if err != nil || !found {
+		localID, found := projUIDToLocal[sp.UID]
+		if !found {
 			continue
 		}
 		var hasTasks bool
@@ -1275,6 +1679,9 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 
 	if changed {
 		if err := tx.QueryRowContext(ctx, "UPDATE workspace_meta SET revision = revision + 1 RETURNING revision").Scan(&res.Revision); err != nil {
+			return SyncApplyResult{}, err
+		}
+		if err := bumpAllProjectRevisionsTx(ctx, tx); err != nil {
 			return SyncApplyResult{}, err
 		}
 	} else {
@@ -1467,7 +1874,7 @@ func (s *Store) ImportJSONLRecords(ctx context.Context, projects []JSONLProjectR
 			if pos == 0 {
 				pos = positionStep
 			}
-			created, err := insertTaskWithTimestampsAndSortKey(ctx, tx, t.Title, fields, 0, pos, sk, t.CreatedAt, t.UpdatedAt, t.CompletedAt)
+			created, err := insertTaskWithTimestampsAndSortKey(ctx, tx, s.fts5, t.Title, fields, 0, pos, sk, t.CreatedAt, t.UpdatedAt, t.CompletedAt)
 			if err != nil {
 				return Change{}, err
 			}
@@ -1481,7 +1888,11 @@ func (s *Store) ImportJSONLRecords(ctx context.Context, projects []JSONLProjectR
 				}
 			}
 		}
-		if err := backfillMissingSortKeys(ctx, tx); err != nil {
+		importedProjIDs := make([]int64, 0, len(projIDMap))
+		for _, pid := range projIDMap {
+			importedProjIDs = append(importedProjIDs, pid)
+		}
+		if err := backfillMissingSortKeysForProjects(ctx, tx, importedProjIDs...); err != nil {
 			return Change{}, err
 		}
 		for _, d := range deps {
@@ -1559,7 +1970,7 @@ func (s *Store) QuickCapture(ctx context.Context, input QuickCaptureInput) (Quic
 		if err != nil {
 			return Change{}, err
 		}
-		createdTask, err = insertTaskWithSortKey(ctx, tx, title, fields, 0, first, sortKeys[0])
+		createdTask, err = insertTaskWithSortKey(ctx, tx, s.fts5, title, fields, 0, first, sortKeys[0])
 		if err != nil {
 			return Change{}, err
 		}

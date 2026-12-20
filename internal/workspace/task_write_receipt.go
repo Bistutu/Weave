@@ -42,7 +42,12 @@ func (s *Store) writeTaskChange(ctx context.Context, requestID, operation string
 
 func (s *Store) writeTaskChangeInProject(ctx context.Context, requestID, operation string, taskID, scope int64, input any,
 	mutate func(*sql.Tx) (Change, error)) (Change, error) {
-	change, _, err := s.writeTaskChangeWithMeta(ctx, nil, requestID, operation, taskID, scope, input,
+	return s.writeTaskChangeInProjects(ctx, requestID, operation, taskID, scope, nil, input, mutate)
+}
+
+func (s *Store) writeTaskChangeInProjects(ctx context.Context, requestID, operation string, taskID, scope int64, allowed []int64, input any,
+	mutate func(*sql.Tx) (Change, error)) (Change, error) {
+	change, _, err := s.writeTaskChangeWithMeta(ctx, allowed, requestID, operation, taskID, scope, input,
 		func(tx *sql.Tx) (Change, *taskWriteMeta, error) {
 			ch, err := mutate(tx)
 			return ch, nil, err
@@ -53,8 +58,7 @@ func (s *Store) writeTaskChangeInProject(ctx context.Context, requestID, operati
 func (s *Store) writeTaskChangeWithMeta(ctx context.Context, allowed []int64, requestID, operation string, taskID, scope int64, input any,
 	mutate func(*sql.Tx) (Change, *taskWriteMeta, error)) (Change, *taskWriteMeta, error) {
 	switch operation {
-	case "title", "status", "marks", "edit", "placement", "patch", "restore-version",
-		"claim", "submit-review", "release-lease", "review-approve", "review-reject":
+	case "claim", "submit-review", "release-lease", "review-approve", "review-reject":
 		apply := mutate
 		mutate = func(tx *sql.Tx) (Change, *taskWriteMeta, error) {
 			if err := rememberTaskVersion(ctx, tx, taskID, operation); err != nil {
@@ -99,8 +103,7 @@ func (s *Store) writeTaskChangeWithMeta(ctx context.Context, allowed []int64, re
 			if err := requireProjectTasks(ctx, tx, scope, taskID); err != nil {
 				return Change{}, err
 			}
-		}
-		if len(allowed) > 0 && taskID > 0 {
+		} else if len(allowed) > 0 && taskID > 0 {
 			if err := requireAllowedProjects(ctx, tx, allowed, taskID); err != nil {
 				return Change{}, err
 			}
@@ -118,7 +121,7 @@ func (s *Store) writeTaskChangeWithMeta(ctx context.Context, allowed []int64, re
 			return change, nil
 		}
 		var m *taskWriteMeta
-		change, err = revisionedChange(ctx, tx, func(tx *sql.Tx) (Change, error) {
+		change, err = s.revisionedChange(ctx, tx, func(tx *sql.Tx) (Change, error) {
 			var ch Change
 			var err error
 			ch, m, err = mutate(tx)
@@ -174,20 +177,54 @@ func saveTaskWriteReceiptWithMeta(ctx context.Context, tx *sql.Tx, id string, fi
 		value = taskWritePayload{Change: change, Meta: meta}
 	}
 	payload, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO temp.task_write_receipts VALUES (?, ?, ?, ?)",
 		change.Revision, id, fingerprint[:], payload); err != nil {
 		return err
 	}
+	var count int
+	var total int64
+	if err := tx.QueryRowContext(ctx, "SELECT count(*), COALESCE(sum(length(payload)), 0) FROM temp.task_write_receipts").
+		Scan(&count, &total); err != nil {
+		return err
+	}
+	if count <= maxTaskWriteReceipts && total <= taskWriteReceiptBytes {
+		return nil
+	}
+	// Only read ordered metadata when actually over the count or byte limit.
+	rows, err := tx.QueryContext(ctx, "SELECT revision, length(payload) FROM temp.task_write_receipts ORDER BY revision DESC")
+	if err != nil {
+		return err
+	}
+	var list []writeReceiptEntry
+	for rows.Next() {
+		var e writeReceiptEntry
+		if err := rows.Scan(&e.revision, &e.bytes); err != nil {
+			rows.Close()
+			return err
+		}
+		list = append(list, e)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
 	// Retain the latest result even if one very large branch exceeds the budget.
-	_, err = tx.ExecContext(ctx, `DELETE FROM temp.task_write_receipts WHERE revision IN (
-		SELECT revision FROM (
-			SELECT revision, row_number() OVER newest AS rank, sum(length(payload)) OVER newest AS bytes
-			FROM temp.task_write_receipts
-			WINDOW newest AS (ORDER BY revision DESC ROWS UNBOUNDED PRECEDING)
-		) WHERE rank > ? OR (rank > 1 AND bytes > ?)
-	)`, maxTaskWriteReceipts, taskWriteReceiptBytes)
-	return err
+	var acc int64
+	keep := 0
+	for keep < len(list) {
+		acc += list[keep].bytes
+		if keep >= maxTaskWriteReceipts || (keep >= 1 && acc > taskWriteReceiptBytes) {
+			break
+		}
+		keep++
+	}
+	if keep < len(list) {
+		cutoff := list[keep].revision
+		if _, err := tx.ExecContext(ctx, "DELETE FROM temp.task_write_receipts WHERE revision <= ?", cutoff); err != nil {
+			return err
+		}
+	}
+	return nil
 }

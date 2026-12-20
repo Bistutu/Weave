@@ -74,11 +74,11 @@ func TestSchemaV13MigrationIdempotentAndBackupV9AndLegacyV8(t *testing.T) {
 	defer s.Close()
 
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 13 {
-		t.Fatalf("expected schema version 13, got %d (%v)", version, err)
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
+		t.Fatalf("expected schema version %d, got %d (%v)", currentSchemaVersion, version, err)
 	}
-	if SchemaVersion() != 13 {
-		t.Fatalf("SchemaVersion() = %d, want 13", SchemaVersion())
+	if SchemaVersion() != currentSchemaVersion {
+		t.Fatalf("SchemaVersion() = %d, want %d", SchemaVersion(), currentSchemaVersion)
 	}
 
 	// Re-running migrateToV13 manually must be 100% idempotent.

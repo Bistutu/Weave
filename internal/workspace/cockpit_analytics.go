@@ -356,11 +356,13 @@ func (s *Store) TaskBacklinks(ctx context.Context, taskID int64) (TaskBacklinksR
 	}
 
 	idStr := strconv.FormatInt(taskID, 10)
-	rows, err := tx.QueryContext(ctx, `SELECT t.id, t.project_id, p.name, t.title, t.status, t.notes, t.link, t.links
-		FROM tasks AS t
+	rows, err := tx.QueryContext(ctx, `SELECT t.id, t.project_id, p.name, t.title, t.status, COALESCE(b.notes, ''), COALESCE(b.link, ''), COALESCE(b.links, '[]')
+		FROM task_backlinks AS bl
+		JOIN tasks AS t ON t.id = bl.source_id
 		JOIN projects AS p ON p.id = t.project_id
-		WHERE t.id <> ? AND (p.archived = 0 OR t.project_id = ?)
-		ORDER BY t.id`, taskID, targetProjectID)
+		LEFT JOIN task_bodies AS b ON b.task_id = t.id
+		WHERE bl.target_id = ? AND t.id <> ? AND (p.archived = 0 OR t.project_id = ?)
+		ORDER BY t.id`, taskID, taskID, targetProjectID)
 	if err != nil {
 		return TaskBacklinksResult{}, err
 	}
@@ -450,8 +452,12 @@ func roundTwoDecimals(v float64) float64 {
 }
 
 // AnalyticsView computes velocity, cycle-time, focus-time, status distribution,
-// and tag frequency analytics over a clamped 7..90 day window (default 14).
+// and tag frequency analytics over a clamped 7..90 day window (default 14)
+// reading only hot tasks columns and blocking edges (zero task_bodies/images/runs).
 func (s *Store) AnalyticsView(ctx context.Context, projectID int64, windowDays int, now time.Time) (AnalyticsViewResult, error) {
+	if projectID < 0 {
+		return AnalyticsViewResult{}, InvalidInput("项目编号无效。")
+	}
 	if windowDays == 0 {
 		windowDays = defaultAnalyticsDays
 	}
@@ -467,9 +473,20 @@ func (s *Store) AnalyticsView(ctx context.Context, projectID int64, windowDays i
 		now = now.UTC()
 	}
 
-	_, infos, err := s.loadEvalSnapshot(ctx, projectID, now)
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return AnalyticsViewResult{}, err
+	}
+	defer tx.Rollback()
+
+	if projectID != 0 {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)", projectID).Scan(&exists); err != nil {
+			return AnalyticsViewResult{}, err
+		}
+		if !exists {
+			return AnalyticsViewResult{}, ErrNotFound
+		}
 	}
 
 	todayUTC := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -484,6 +501,27 @@ func (s *Store) AnalyticsView(ctx context.Context, projectID int64, windowDays i
 		dayIndex[d] = i
 	}
 
+	q := `SELECT t.status, t.focus_seconds, t.tags, t.created_at, t.completed_at,
+		CASE WHEN t.status != 'done' AND EXISTS (
+			SELECT 1 FROM dependencies AS d
+			JOIN tasks AS pre ON pre.id = d.prerequisite_id
+			WHERE d.task_id = t.id AND d.kind IN ('blocks', 'waits_for') AND pre.status != 'done'
+		) THEN 1 ELSE 0 END
+		FROM tasks AS t`
+	var args []any
+	if projectID != 0 {
+		q += " WHERE t.project_id = ?"
+		args = append(args, projectID)
+	} else {
+		q += " JOIN projects AS p ON p.id = t.project_id WHERE p.archived = 0"
+	}
+
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return AnalyticsViewResult{}, err
+	}
+	defer rows.Close()
+
 	var cycleHours []float64
 	var blockedCount, waitingCount, reviewCount int
 	var totalFocusSeconds int64
@@ -494,48 +532,57 @@ func (s *Store) AnalyticsView(ctx context.Context, projectID int64, windowDays i
 	}
 	tagMap := make(map[string]*tagAgg)
 
-	for i := range infos {
-		info := &infos[i]
-		if projectID == 0 && info.projectArchived {
-			continue
+	for rows.Next() {
+		var status, rawTags, createdAt, completedAt string
+		var focusSeconds int64
+		var isBlocked int
+		if err := rows.Scan(&status, &focusSeconds, &rawTags, &createdAt, &completedAt, &isBlocked); err != nil {
+			return AnalyticsViewResult{}, err
 		}
-		t := info.task
-		totalFocusSeconds += t.FocusSeconds
-
-		for _, tag := range t.Tags {
-			key := strings.ToLower(tag)
-			if agg, ok := tagMap[key]; ok {
-				agg.count++
-			} else {
-				tagMap[key] = &tagAgg{display: tag, count: 1}
+		totalFocusSeconds += focusSeconds
+		if rawTags != "" && rawTags != "[]" {
+			for _, tag := range decodeTags(rawTags) {
+				key := strings.ToLower(tag)
+				if agg, ok := tagMap[key]; ok {
+					agg.count++
+				} else {
+					tagMap[key] = &tagAgg{display: tag, count: 1}
+				}
 			}
 		}
-
-		if t.Status == "done" {
-			if info.hasCompleted && !info.completedTime.Before(startDay) && info.completedTime.Before(endExclusive) {
-				dayKey := info.completedTime.UTC().Format("2006-01-02")
-				if idx, ok := dayIndex[dayKey]; ok {
-					daily[idx].Count++
-				}
-				if info.hasCreated {
-					hrs := info.completedTime.Sub(info.createdTime).Hours()
-					if hrs < 0 {
-						hrs = 0
+		if status == "done" {
+			if completedAt != "" {
+				if ct, ok := parseOptionalRFC3339(completedAt); ok && !ct.Before(startDay) && ct.Before(endExclusive) {
+					dayKey := ct.UTC().Format("2006-01-02")
+					if idx, ok := dayIndex[dayKey]; ok {
+						daily[idx].Count++
 					}
-					cycleHours = append(cycleHours, hrs)
+					if cr, ok := parseOptionalRFC3339(createdAt); ok {
+						hrs := ct.Sub(cr).Hours()
+						if hrs < 0 {
+							hrs = 0
+						}
+						cycleHours = append(cycleHours, hrs)
+					}
 				}
 			}
 			continue
 		}
-		if info.blocked {
+		if isBlocked != 0 {
 			blockedCount++
 		}
-		if t.Status == "waiting" {
+		if status == "waiting" {
 			waitingCount++
 		}
-		if t.Status == "review" {
+		if status == "review" {
 			reviewCount++
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return AnalyticsViewResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return AnalyticsViewResult{}, err
 	}
 
 	var avgCycle, medianCycle float64

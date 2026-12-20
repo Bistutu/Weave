@@ -103,6 +103,15 @@ func (s *Store) PatchAgentTask(ctx context.Context, projectID, id int64, patch T
 	return s.patchTask(ctx, id, patch, projectID)
 }
 
+// PatchAgentTaskInProjects resolves the task's project and checks scope inside
+// the write transaction, avoiding a redundant pre-read transaction and TOCTOU race.
+func (s *Store) PatchAgentTaskInProjects(ctx context.Context, allowed []int64, id int64, patch TaskPatch) (Change, error) {
+	if len(allowed) == 0 || id < 1 {
+		return Change{}, ErrNotFound
+	}
+	return s.patchTaskWithScope(ctx, id, patch, 0, allowed)
+}
+
 func requireProjectTasks(ctx context.Context, tx *sql.Tx, projectID int64, ids ...int64) error {
 	if len(ids) == 0 {
 		return nil

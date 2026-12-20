@@ -36,6 +36,14 @@ func TestImportReceiptSurvivesAnUpgradeAndReopen(t *testing.T) {
 	}
 	if _, err := old.db.Exec(`DROP TRIGGER IF EXISTS tasks_fts_ai; DROP TRIGGER IF EXISTS tasks_fts_ad;
 		DROP TRIGGER IF EXISTS tasks_fts_au; DROP TABLE IF EXISTS tasks_fts;
+		DROP INDEX IF EXISTS tasks_by_proj_status_completed;
+		DROP INDEX IF EXISTS tasks_overdue_due;
+		DROP INDEX IF EXISTS task_runs_active;
+		DROP INDEX IF EXISTS task_deletions_by_deleted_at;
+		DROP INDEX IF EXISTS task_deletions_by_parent_deleted;
+		DROP TABLE IF EXISTS task_bodies;
+		DROP TABLE IF EXISTS task_backlinks;
+		DROP TABLE IF EXISTS task_cjk_bigrams;
 		DROP TABLE IF EXISTS saved_views;
 		DROP TABLE IF EXISTS task_runs;
 		DROP TABLE backup_import_receipts; DROP TABLE agent_access;
