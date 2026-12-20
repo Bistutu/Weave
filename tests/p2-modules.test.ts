@@ -58,8 +58,8 @@ const sampleTasks: Task[] = [
 ]
 
 test('selectedAgentProjects deduplicates and validates project allowlist', () => {
-  assert.equal(agentClientTabs.length, 4)
-  assert.deepEqual(agentClientTabs.map(tab => tab.id), ['claude', 'cursor', 'codex', 'antigravity'])
+  assert.equal(agentClientTabs.length, 6)
+  assert.deepEqual(agentClientTabs.map(tab => tab.id), ['claude', 'claude-code', 'cursor', 'codex', 'vscode', 'antigravity'])
   assert.deepEqual(selectedAgentProjects(1, [2, 1, 3]), [1, 2, 3])
   assert.deepEqual(selectedAgentProjects('', [2, 0, -1, 2]), [2])
   assert.deepEqual(selectedAgentProjects(1, [2, 99], new Set([1, 2])), [1, 2])

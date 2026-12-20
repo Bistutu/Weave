@@ -25,6 +25,16 @@ const (
 
 var ErrTaskWriteConflict = errors.New("这次提交编号已用于另一项任务修改。")
 
+type taskWriteMeta struct {
+	Run          *TaskRun `json:"run,omitempty"`
+	CreatedCount int      `json:"createdCount,omitempty"`
+}
+
+type taskWritePayload struct {
+	Change
+	Meta *taskWriteMeta `json:"_meta,omitempty"`
+}
+
 func (s *Store) writeTaskChange(ctx context.Context, requestID, operation string, taskID int64, input any,
 	mutate func(*sql.Tx) (Change, error)) (Change, error) {
 	return s.writeTaskChangeInProject(ctx, requestID, operation, taskID, 0, input, mutate)
@@ -32,22 +42,46 @@ func (s *Store) writeTaskChange(ctx context.Context, requestID, operation string
 
 func (s *Store) writeTaskChangeInProject(ctx context.Context, requestID, operation string, taskID, scope int64, input any,
 	mutate func(*sql.Tx) (Change, error)) (Change, error) {
+	change, _, err := s.writeTaskChangeWithMeta(ctx, nil, requestID, operation, taskID, scope, input,
+		func(tx *sql.Tx) (Change, *taskWriteMeta, error) {
+			ch, err := mutate(tx)
+			return ch, nil, err
+		})
+	return change, err
+}
+
+func (s *Store) writeTaskChangeWithMeta(ctx context.Context, allowed []int64, requestID, operation string, taskID, scope int64, input any,
+	mutate func(*sql.Tx) (Change, *taskWriteMeta, error)) (Change, *taskWriteMeta, error) {
 	switch operation {
 	case "title", "status", "marks", "edit", "placement", "patch", "restore-version",
-		"claim", "submit-review", "review-approve", "review-reject":
+		"claim", "submit-review", "release-lease", "review-approve", "review-reject":
 		apply := mutate
-		mutate = func(tx *sql.Tx) (Change, error) {
+		mutate = func(tx *sql.Tx) (Change, *taskWriteMeta, error) {
 			if err := rememberTaskVersion(ctx, tx, taskID, operation); err != nil {
-				return Change{}, err
+				return Change{}, nil, err
 			}
 			return apply(tx)
 		}
 	}
 	if requestID == "" {
-		return s.write(ctx, mutate)
+		var meta *taskWriteMeta
+		change, err := s.write(ctx, func(tx *sql.Tx) (Change, error) {
+			if len(allowed) > 0 && taskID > 0 {
+				if err := requireAllowedProjects(ctx, tx, allowed, taskID); err != nil {
+					return Change{}, err
+				}
+			}
+			ch, m, err := mutate(tx)
+			meta = m
+			return ch, err
+		})
+		if err != nil {
+			return Change{}, nil, err
+		}
+		return change, meta, nil
 	}
 	if !taskOperationUUID.MatchString(requestID) {
-		return Change{}, InvalidInput("任务操作编号格式不正确。")
+		return Change{}, nil, InvalidInput("任务操作编号格式不正确。")
 	}
 	payload, err := json.Marshal(struct {
 		Operation string
@@ -56,16 +90,22 @@ func (s *Store) writeTaskChangeInProject(ctx context.Context, requestID, operati
 		Input     any
 	}{operation, taskID, scope, input})
 	if err != nil {
-		return Change{}, err
+		return Change{}, nil, err
 	}
 	fingerprint := sha256.Sum256(payload)
-	return s.changeTransaction(ctx, func(tx *sql.Tx) (Change, error) {
+	var meta *taskWriteMeta
+	change, err := s.changeTransaction(ctx, func(tx *sql.Tx) (Change, error) {
 		if scope != 0 {
 			if err := requireProjectTasks(ctx, tx, scope, taskID); err != nil {
 				return Change{}, err
 			}
 		}
-		stored, change, err := readTaskWriteReceipt(tx.QueryRowContext(ctx, taskWriteReceiptQuery, requestID))
+		if len(allowed) > 0 && taskID > 0 {
+			if err := requireAllowedProjects(ctx, tx, allowed, taskID); err != nil {
+				return Change{}, err
+			}
+		}
+		stored, change, storedMeta, err := readTaskWriteReceiptWithMeta(tx.QueryRowContext(ctx, taskWriteReceiptQuery, requestID))
 		if err != nil {
 			return Change{}, err
 		}
@@ -73,14 +113,27 @@ func (s *Store) writeTaskChangeInProject(ctx context.Context, requestID, operati
 			if !bytes.Equal(stored, fingerprint[:]) {
 				return Change{}, ErrTaskWriteConflict
 			}
+			change.Replayed = true
+			meta = storedMeta
 			return change, nil
 		}
-		change, err = revisionedChange(ctx, tx, mutate)
+		var m *taskWriteMeta
+		change, err = revisionedChange(ctx, tx, func(tx *sql.Tx) (Change, error) {
+			var ch Change
+			var err error
+			ch, m, err = mutate(tx)
+			return ch, err
+		})
 		if err != nil {
 			return Change{}, err
 		}
-		return change, saveTaskWriteReceipt(ctx, tx, requestID, fingerprint, change)
+		meta = m
+		return change, saveTaskWriteReceiptWithMeta(ctx, tx, requestID, fingerprint, change, m)
 	})
+	if err != nil {
+		return Change{}, nil, err
+	}
+	return change, meta, nil
 }
 
 func (s *Store) TaskWriteReceipt(ctx context.Context, id string) (Change, bool, error) {
@@ -103,8 +156,24 @@ func readTaskWriteReceipt(row *sql.Row) ([]byte, Change, error) {
 	return fingerprint, change, err
 }
 
-func saveTaskWriteReceipt(ctx context.Context, tx *sql.Tx, id string, fingerprint [sha256.Size]byte, change Change) error {
-	payload, err := json.Marshal(change)
+func readTaskWriteReceiptWithMeta(row *sql.Row) ([]byte, Change, *taskWriteMeta, error) {
+	var fingerprint, payload []byte
+	if err := row.Scan(&fingerprint, &payload); errors.Is(err, sql.ErrNoRows) {
+		return nil, Change{}, nil, nil
+	} else if err != nil {
+		return nil, Change{}, nil, err
+	}
+	var stored taskWritePayload
+	err := json.Unmarshal(payload, &stored)
+	return fingerprint, stored.Change, stored.Meta, err
+}
+
+func saveTaskWriteReceiptWithMeta(ctx context.Context, tx *sql.Tx, id string, fingerprint [sha256.Size]byte, change Change, meta *taskWriteMeta) error {
+	var value any = change
+	if meta != nil {
+		value = taskWritePayload{Change: change, Meta: meta}
+	}
+	payload, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}

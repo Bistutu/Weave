@@ -31,8 +31,13 @@ func TestTaskWriteReceiptKeepsTheOriginalChangeAfterLaterEdits(t *testing.T) {
 	}
 	close(start)
 	writes.Wait()
-	first := combined[0].change
-	if combined[0].err != nil || combined[1].err != nil || !reflect.DeepEqual(combined[1].change, first) ||
+	first, second := combined[0].change, combined[1].change
+	if first.Replayed {
+		first, second = second, first
+	}
+	wantReplay := first
+	wantReplay.Replayed = true
+	if combined[0].err != nil || combined[1].err != nil || first.Replayed || !second.Replayed || !reflect.DeepEqual(second, wantReplay) ||
 		first.Revision != 3 || len(first.Tasks) != 1 || first.Tasks[0].Version != task.Version+1 {
 		t.Fatalf("two matching writes: %+v", combined)
 	}
@@ -45,7 +50,7 @@ func TestTaskWriteReceiptKeepsTheOriginalChangeAfterLaterEdits(t *testing.T) {
 		t.Fatalf("receipt after later modification: %+v (%t, %v)", got, found, err)
 	}
 	replayed, err := store.SetStatus(ctx, task.ID, edit)
-	if err != nil || !reflect.DeepEqual(replayed, first) {
+	if err != nil || !reflect.DeepEqual(replayed, wantReplay) {
 		t.Fatalf("replayed write: %+v (%v)", replayed, err)
 	}
 	changed := edit

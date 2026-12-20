@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +22,24 @@ const (
 	maxLeaseTTLSeconds     = 86400
 	maxRunTextRunes        = 4000
 	maxRunShortRunes       = 160
+	defaultAgentRunLimit   = 50
+	maxAgentRunLimit       = 200
+)
+
+const (
+	RunRunning  = "running"
+	RunReview   = "review"
+	RunApproved = "approved"
+	RunRejected = "rejected"
+	RunFailed   = "failed"
+)
+
+var (
+	// ErrLeaseOwnershipMismatch is returned when a caller omits or passes a different
+	// sessionId for a run lease locked to a specific session.
+	ErrLeaseOwnershipMismatch = errors.New("当前会话与该运行租约的持有会话不匹配。")
+	// ErrInvalidRunState is returned when a lease operation targets a run that is not running.
+	ErrInvalidRunState = errors.New("该运行记录当前状态不支持此操作。")
 )
 
 type taskEdgeCollector struct {
@@ -744,8 +763,11 @@ func (s *Store) AgentTaskInProjects(ctx context.Context, allowed []int64, id int
 		if err != nil {
 			return AgentTaskDetail{}, err
 		}
-		if r.Status == "running" && r.LeaseExpiresAt != "" && r.LeaseExpiresAt <= now {
-			r.Status = "failed"
+		if r.Status == RunRunning && r.LeaseExpiresAt != "" && r.LeaseExpiresAt <= now {
+			r.Status = RunFailed
+			if r.ReviewNote == "" {
+				r.ReviewNote = "lease expired"
+			}
 		}
 		runs = append(runs, r)
 	}
@@ -818,46 +840,41 @@ func (s *Store) ClaimTaskAt(ctx context.Context, allowed []int64, input ClaimTas
 
 	var outRun TaskRun
 	var outTask Task
-	change, err := s.writeTaskChange(ctx, input.RequestID, "claim", input.TaskID, input, func(tx *sql.Tx) (Change, error) {
-		if len(allowed) > 0 {
-			if err := requireAllowedProjects(ctx, tx, allowed, input.TaskID); err != nil {
-				return Change{}, err
-			}
-		}
+	change, meta, err := s.writeTaskChangeWithMeta(ctx, allowed, input.RequestID, "claim", input.TaskID, 0, input, func(tx *sql.Tx) (Change, *taskWriteMeta, error) {
 		var actualVersion int
 		var status string
 		err := tx.QueryRowContext(ctx, "SELECT version, status FROM tasks WHERE id = ?", input.TaskID).Scan(&actualVersion, &status)
 		if errors.Is(err, sql.ErrNoRows) {
-			return Change{}, ErrNotFound
+			return Change{}, nil, ErrNotFound
 		}
 		if err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
 		// Auto-release expired leases on this task before checking contention.
 		if _, err := tx.ExecContext(ctx, `UPDATE task_runs
 			SET status = 'failed', finished_at = ?, review_note = CASE WHEN review_note = '' THEN 'lease expired' ELSE review_note END
 			WHERE task_id = ? AND status = 'running' AND lease_expires_at != '' AND lease_expires_at <= ?`,
 			nowStr, input.TaskID, nowStr); err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
 		var activeLease bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM task_runs WHERE task_id = ? AND status = 'running' AND (lease_expires_at = '' OR lease_expires_at > ?)
 		)`, input.TaskID, nowStr).Scan(&activeLease); err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
 		if activeLease {
-			return Change{}, ErrLeaseConflict
+			return Change{}, nil, ErrLeaseConflict
 		}
 		if actualVersion != input.Version {
-			return Change{}, ErrConflict
+			return Change{}, nil, ErrConflict
 		}
 		if status == "done" {
-			return Change{}, InvalidInput("已完成的任务无法认领。")
+			return Change{}, nil, InvalidInput("已完成的任务无法认领。")
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'doing', updated_at = ?, version = version + 1 WHERE id = ?",
 			nowStr, input.TaskID); err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
 		var runID int64
 		err = tx.QueryRowContext(ctx, `INSERT INTO task_runs (
@@ -865,15 +882,15 @@ func (s *Store) ClaimTaskAt(ctx context.Context, allowed []int64, input ClaimTas
 		) VALUES (?, ?, ?, 'running', ?, ?, ?, ?) RETURNING id`,
 			input.TaskID, agentName, sessionID, branch, expiresStr, nowStr, nowStr).Scan(&runID)
 		if err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
 		outRun, err = readTaskRunByID(ctx, tx, runID)
 		if err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
 		outTask, err = readTask(ctx, tx, input.TaskID)
 		if err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
 		// Ensure ActiveRun reflects the lease at `now` (in case `now` is deterministic in tests).
 		outTask.ActiveRun = &ActiveRunSummary{
@@ -883,19 +900,18 @@ func (s *Store) ClaimTaskAt(ctx context.Context, allowed []int64, input ClaimTas
 			Branch:         outRun.Branch,
 			LeaseExpiresAt: outRun.LeaseExpiresAt,
 		}
-		return Change{Tasks: []Task{outTask}}, nil
+		runCopy := outRun
+		return Change{Tasks: []Task{outTask}}, &taskWriteMeta{Run: &runCopy}, nil
 	})
 	if err != nil {
 		return ClaimTaskResult{}, err
 	}
-	// If replayed from requestId receipt, hydrate task/run from change & DB.
+	// If replayed from requestId receipt, hydrate exact task/run recorded for that requestId.
 	if outTask.ID == 0 && len(change.Tasks) > 0 {
 		outTask = change.Tasks[0]
-		if outTask.ActiveRun != nil {
-			if runs, rerr := s.TaskRuns(ctx, outTask.ID); rerr == nil && len(runs) > 0 {
-				outRun = runs[0]
-			}
-		}
+	}
+	if outRun.ID == 0 && meta != nil && meta.Run != nil {
+		outRun = *meta.Run
 	}
 	return ClaimTaskResult{Change: change, Task: outTask, Run: outRun}, nil
 }
@@ -903,7 +919,7 @@ func (s *Store) ClaimTaskAt(ctx context.Context, allowed []int64, input ClaimTas
 type HeartbeatTaskInput struct {
 	TaskID      int64  `json:"taskId" jsonschema:"Task ID being worked on"`
 	RunID       int64  `json:"runId" jsonschema:"Active run ID returned by weave_claim_task"`
-	SessionID   string `json:"sessionId,omitempty" jsonschema:"Optional session ID matching the claimed run"`
+	SessionID   string `json:"sessionId,omitempty" jsonschema:"Session ID matching the claimed run (required when the lease is session-locked)"`
 	TTLSeconds  int    `json:"ttlSeconds,omitempty" jsonschema:"Extended lease duration in seconds (default 900, max 86400)"`
 	Branch      string `json:"branch,omitempty" jsonschema:"Optional updated git branch"`
 	CommitSHA   string `json:"commitSha,omitempty" jsonschema:"Optional latest commit SHA"`
@@ -929,6 +945,10 @@ func (s *Store) HeartbeatTaskAt(ctx context.Context, allowed []int64, input Hear
 	}
 	if ttl < minLeaseTTLSeconds || ttl > maxLeaseTTLSeconds {
 		return HeartbeatTaskResult{}, InvalidInput("租约时长须在 1 到 86400 秒之间。")
+	}
+	sessionID, err := validateShortText("sessionId", input.SessionID, maxRunShortRunes)
+	if err != nil {
+		return HeartbeatTaskResult{}, err
 	}
 	branch, err := validateShortText("branch", input.Branch, maxRunShortRunes)
 	if err != nil {
@@ -967,16 +987,16 @@ func (s *Store) HeartbeatTaskAt(ctx context.Context, allowed []int64, input Hear
 	if run.TaskID != input.TaskID {
 		return HeartbeatTaskResult{}, ErrNotFound
 	}
-	if run.Status != "running" {
-		return HeartbeatTaskResult{}, ErrLeaseConflict
+	if run.Status != RunRunning {
+		return HeartbeatTaskResult{}, ErrInvalidRunState
+	}
+	if run.SessionID != "" && sessionID != run.SessionID {
+		return HeartbeatTaskResult{}, ErrLeaseOwnershipMismatch
 	}
 	if run.LeaseExpiresAt != "" && run.LeaseExpiresAt <= nowStr {
 		_, _ = tx.ExecContext(ctx, `UPDATE task_runs SET status = 'failed', finished_at = ?,
 			review_note = CASE WHEN review_note = '' THEN 'lease expired' ELSE review_note END WHERE id = ?`, nowStr, run.ID)
 		_ = tx.Commit()
-		return HeartbeatTaskResult{}, ErrLeaseConflict
-	}
-	if run.SessionID != "" && input.SessionID != "" && run.SessionID != strings.TrimSpace(input.SessionID) {
 		return HeartbeatTaskResult{}, ErrLeaseConflict
 	}
 	if branch == "" {
@@ -1005,15 +1025,15 @@ func (s *Store) HeartbeatTaskAt(ctx context.Context, allowed []int64, input Hear
 }
 
 type SubmitReviewInput struct {
-	TaskID        int64      `json:"taskId" jsonschema:"Task ID to submit for human review"`
-	RunID         int64      `json:"runId,omitempty" jsonschema:"Optional active run ID from weave_claim_task"`
-	Version       int        `json:"version" jsonschema:"Current task version for CAS"`
-	AgentName     string     `json:"agentName,omitempty" jsonschema:"Agent name (used when creating a run directly)"`
-	SessionID     string     `json:"sessionId,omitempty" jsonschema:"Optional agent session ID"`
-	Branch        string     `json:"branch,omitempty" jsonschema:"Git branch name"`
-	CommitSHA     string     `json:"commitSha,omitempty" jsonschema:"Git commit SHA"`
-	DiffSummary   string     `json:"diffSummary,omitempty" jsonschema:"Summary of changes / diff"`
-	TestSummary   string     `json:"testSummary,omitempty" jsonschema:"Summary of verification / test results"`
+	TaskID             int64                  `json:"taskId" jsonschema:"Task ID to submit for human review"`
+	RunID              int64                  `json:"runId,omitempty" jsonschema:"Optional active run ID from weave_claim_task"`
+	Version            int                    `json:"version" jsonschema:"Current task version for CAS"`
+	AgentName          string                 `json:"agentName,omitempty" jsonschema:"Agent name (used when creating a run directly)"`
+	SessionID          string                 `json:"sessionId,omitempty" jsonschema:"Session ID matching the claimed run (required when the lease is session-locked)"`
+	Branch             string                 `json:"branch,omitempty" jsonschema:"Git branch name"`
+	CommitSHA          string                 `json:"commitSha,omitempty" jsonschema:"Git commit SHA"`
+	DiffSummary        string                 `json:"diffSummary,omitempty" jsonschema:"Summary of changes / diff"`
+	TestSummary        string                 `json:"testSummary,omitempty" jsonschema:"Summary of verification / test results"`
 	ArtifactLinks      []TaskLink             `json:"artifactLinks,omitempty" jsonschema:"Optional HTTP/HTTPS artifact links (PR, preview, logs)"`
 	Notes              *string                `json:"notes,omitempty" jsonschema:"Optional updated task notes"`
 	AcceptanceCriteria *[]AcceptanceCriterion `json:"acceptanceCriteria,omitempty" jsonschema:"Optional updated acceptance criteria checklist (up to 32 items)"`
@@ -1075,39 +1095,29 @@ func (s *Store) SubmitTaskForReview(ctx context.Context, allowed []int64, input 
 	nowStr := nowUTC()
 	var outTask Task
 	var outRun TaskRun
-	change, err := s.writeTaskChange(ctx, input.RequestID, "submit-review", input.TaskID, input, func(tx *sql.Tx) (Change, error) {
-		if len(allowed) > 0 {
-			if err := requireAllowedProjects(ctx, tx, allowed, input.TaskID); err != nil {
-				return Change{}, err
-			}
-		}
-		if err := checkVersion(tx.QueryRowContext(ctx, "SELECT version FROM tasks WHERE id = ?", input.TaskID), input.Version); err != nil {
-			return Change{}, err
-		}
-		setClauses := []string{"status = 'review'", "completed_at = ''", "updated_at = ?", "version = version + 1"}
-		updateArgs := []any{nowStr}
-		if input.Notes != nil {
-			setClauses = append(setClauses, "notes = ?")
-			updateArgs = append(updateArgs, strings.TrimSpace(*input.Notes))
-		}
-		if input.AcceptanceCriteria != nil {
-			setClauses = append(setClauses, "acceptance_criteria = ?")
-			updateArgs = append(updateArgs, encodeAcceptanceCriteria(cleanCriteria))
-		}
-		updateArgs = append(updateArgs, input.TaskID)
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET "+strings.Join(setClauses, ", ")+" WHERE id = ?", updateArgs...); err != nil {
-			return Change{}, err
+	change, meta, err := s.writeTaskChangeWithMeta(ctx, allowed, input.RequestID, "submit-review", input.TaskID, 0, input, func(tx *sql.Tx) (Change, *taskWriteMeta, error) {
+		var actualVersion int
+		if err := tx.QueryRowContext(ctx, "SELECT version FROM tasks WHERE id = ?", input.TaskID).Scan(&actualVersion); errors.Is(err, sql.ErrNoRows) {
+			return Change{}, nil, ErrNotFound
+		} else if err != nil {
+			return Change{}, nil, err
 		}
 
-		// Locate target run or latest running run on this task.
+		// Locate target run or latest active running run on this task.
 		var targetRunID int64
 		if input.RunID > 0 {
 			existing, err := readTaskRunByID(ctx, tx, input.RunID)
 			if err != nil {
-				return Change{}, err
+				return Change{}, nil, err
 			}
 			if existing.TaskID != input.TaskID {
-				return Change{}, ErrNotFound
+				return Change{}, nil, ErrNotFound
+			}
+			if existing.Status != RunRunning {
+				return Change{}, nil, ErrInvalidRunState
+			}
+			if existing.SessionID != "" && sessionID != existing.SessionID {
+				return Change{}, nil, ErrLeaseOwnershipMismatch
 			}
 			targetRunID = existing.ID
 			if branch == "" {
@@ -1126,22 +1136,76 @@ func (s *Store) SubmitTaskForReview(ctx context.Context, allowed []int64, input 
 				cleanArtifacts = existing.ArtifactLinks
 			}
 		} else {
+			// Auto-expire stale leases before checking ownership contention.
+			if _, err := tx.ExecContext(ctx, `UPDATE task_runs
+				SET status = 'failed', finished_at = ?, review_note = CASE WHEN review_note = '' THEN 'lease expired' ELSE review_note END
+				WHERE task_id = ? AND status = 'running' AND lease_expires_at != '' AND lease_expires_at <= ?`,
+				nowStr, input.TaskID, nowStr); err != nil {
+				return Change{}, nil, err
+			}
 			var foundID int64
-			err := tx.QueryRowContext(ctx, "SELECT id FROM task_runs WHERE task_id = ? AND status = 'running' ORDER BY id DESC LIMIT 1", input.TaskID).Scan(&foundID)
+			err := tx.QueryRowContext(ctx, `SELECT id FROM task_runs
+				WHERE task_id = ? AND status = 'running' AND (lease_expires_at = '' OR lease_expires_at > ?)
+				ORDER BY id DESC LIMIT 1`, input.TaskID, nowStr).Scan(&foundID)
 			if err == nil {
-				targetRunID = foundID
-				existing, rerr := readTaskRunByID(ctx, tx, targetRunID)
-				if rerr == nil {
-					if branch == "" {
-						branch = existing.Branch
-					}
-					if commitSHA == "" {
-						commitSHA = existing.CommitSHA
-					}
+				existing, rerr := readTaskRunByID(ctx, tx, foundID)
+				if rerr != nil {
+					return Change{}, nil, rerr
+				}
+				if existing.SessionID != "" && sessionID != existing.SessionID {
+					return Change{}, nil, ErrLeaseConflict
+				}
+				targetRunID = existing.ID
+				if branch == "" {
+					branch = existing.Branch
+				}
+				if commitSHA == "" {
+					commitSHA = existing.CommitSHA
+				}
+				if diffSummary == "" {
+					diffSummary = existing.DiffSummary
+				}
+				if testSummary == "" {
+					testSummary = existing.TestSummary
+				}
+				if len(cleanArtifacts) == 0 {
+					cleanArtifacts = existing.ArtifactLinks
 				}
 			} else if !errors.Is(err, sql.ErrNoRows) {
-				return Change{}, err
+				return Change{}, nil, err
 			}
+		}
+
+		// Never silently force-fail another session's active running lease.
+		var conflictingLease bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM task_runs
+			WHERE task_id = ? AND status = 'running' AND id <> ?
+			  AND session_id != '' AND session_id <> ?
+			  AND (lease_expires_at = '' OR lease_expires_at > ?)
+		)`, input.TaskID, targetRunID, sessionID, nowStr).Scan(&conflictingLease); err != nil {
+			return Change{}, nil, err
+		}
+		if conflictingLease {
+			return Change{}, nil, ErrLeaseConflict
+		}
+
+		if actualVersion != input.Version {
+			return Change{}, nil, ErrConflict
+		}
+		setClauses := []string{"status = 'review'", "completed_at = ''", "updated_at = ?", "version = version + 1"}
+		updateArgs := []any{nowStr}
+		if input.Notes != nil {
+			setClauses = append(setClauses, "notes = ?")
+			updateArgs = append(updateArgs, strings.TrimSpace(*input.Notes))
+		}
+		if input.AcceptanceCriteria != nil {
+			setClauses = append(setClauses, "acceptance_criteria = ?")
+			updateArgs = append(updateArgs, encodeAcceptanceCriteria(cleanCriteria))
+		}
+		updateArgs = append(updateArgs, input.TaskID)
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET "+strings.Join(setClauses, ", ")+" WHERE id = ?", updateArgs...); err != nil {
+			return Change{}, nil, err
 		}
 
 		if targetRunID > 0 {
@@ -1151,7 +1215,7 @@ func (s *Store) SubmitTaskForReview(ctx context.Context, allowed []int64, input 
 				WHERE id = ?`,
 				branch, commitSHA, diffSummary, testSummary, encodeTaskLinks(cleanArtifacts),
 				nowStr, nowStr, targetRunID); err != nil {
-				return Change{}, err
+				return Change{}, nil, err
 			}
 		} else {
 			if agentName == "" {
@@ -1163,33 +1227,34 @@ func (s *Store) SubmitTaskForReview(ctx context.Context, allowed []int64, input 
 			) VALUES (?, ?, ?, 'review', ?, ?, ?, ?, ?, '', ?, ?, ?) RETURNING id`,
 				input.TaskID, agentName, sessionID, branch, commitSHA, diffSummary, testSummary,
 				encodeTaskLinks(cleanArtifacts), nowStr, nowStr, nowStr).Scan(&targetRunID); err != nil {
-				return Change{}, err
+				return Change{}, nil, err
 			}
 		}
-		// Release any other lingering running leases on this task.
+		// Release any remaining non-conflicting lingering running leases on this task.
 		if _, err := tx.ExecContext(ctx, `UPDATE task_runs SET status = 'failed', lease_expires_at = '', finished_at = ?
 			WHERE task_id = ? AND status = 'running' AND id <> ?`, nowStr, input.TaskID, targetRunID); err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
 		var err error
 		outRun, err = readTaskRunByID(ctx, tx, targetRunID)
 		if err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
 		outTask, err = readTask(ctx, tx, input.TaskID)
 		if err != nil {
-			return Change{}, err
+			return Change{}, nil, err
 		}
-		return Change{Tasks: []Task{outTask}}, nil
+		runCopy := outRun
+		return Change{Tasks: []Task{outTask}}, &taskWriteMeta{Run: &runCopy}, nil
 	})
 	if err != nil {
 		return SubmitReviewResult{}, err
 	}
 	if outTask.ID == 0 && len(change.Tasks) > 0 {
 		outTask = change.Tasks[0]
-		if runs, rerr := s.TaskRuns(ctx, outTask.ID); rerr == nil && len(runs) > 0 {
-			outRun = runs[0]
-		}
+	}
+	if outRun.ID == 0 && meta != nil && meta.Run != nil {
+		outRun = *meta.Run
 	}
 	return SubmitReviewResult{Change: change, Task: outTask, Run: outRun}, nil
 }
@@ -1595,8 +1660,9 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 	fingerprint := sha256.Sum256(payload)
 
 	var result AgentBatchMutateResult
+	var replayMeta *taskWriteMeta
 	change, err := s.changeTransaction(ctx, func(tx *sql.Tx) (Change, error) {
-		stored, prevChange, err := readTaskWriteReceipt(tx.QueryRowContext(ctx, taskWriteReceiptQuery, input.RequestID))
+		stored, prevChange, storedMeta, err := readTaskWriteReceiptWithMeta(tx.QueryRowContext(ctx, taskWriteReceiptQuery, input.RequestID))
 		if err != nil {
 			return Change{}, err
 		}
@@ -1605,6 +1671,7 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 				return Change{}, ErrTaskWriteConflict
 			}
 			prevChange.Replayed = true
+			replayMeta = storedMeta
 			return prevChange, nil
 		}
 
@@ -1805,15 +1872,24 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 		if err != nil {
 			return Change{}, err
 		}
-		return ch, saveTaskWriteReceipt(ctx, tx, input.RequestID, fingerprint, ch)
+		return ch, saveTaskWriteReceiptWithMeta(ctx, tx, input.RequestID, fingerprint, ch, &taskWriteMeta{CreatedCount: len(result.CreatedTasks)})
 	})
 	if err != nil {
 		return AgentBatchMutateResult{}, err
 	}
 	result.Change = change
 	if change.Replayed && len(result.CreatedTasks) == 0 && len(result.UpdatedTasks) == 0 && len(result.TrashedIDs) == 0 {
-		for _, t := range change.Tasks {
-			result.UpdatedTasks = append(result.UpdatedTasks, taskToAgentRef(t))
+		createdCount := 0
+		if replayMeta != nil && replayMeta.CreatedCount >= 0 && replayMeta.CreatedCount <= len(change.Tasks) {
+			createdCount = replayMeta.CreatedCount
+		}
+		for i, t := range change.Tasks {
+			ref := taskToAgentRef(t)
+			if i < createdCount {
+				result.CreatedTasks = append(result.CreatedTasks, ref)
+			} else {
+				result.UpdatedTasks = append(result.UpdatedTasks, ref)
+			}
 		}
 		if change.RemovedTask != 0 {
 			result.TrashedIDs = []int64{change.RemovedTask}
@@ -1930,5 +2006,334 @@ func (s *Store) AgentAttachTaskImage(ctx context.Context, allowed []int64, taskI
 			MimeType:  mimeType,
 			SizeBytes: len(data),
 		},
+	}, nil
+}
+
+// --- Scoped Agent lease, run queue, backlink, and focus capabilities ---
+
+type AgentReleaseLeaseInput struct {
+	TaskID    int64  `json:"taskId" jsonschema:"Task ID whose active lease should be released"`
+	RunID     int64  `json:"runId" jsonschema:"Active run ID returned by weave_claim_task"`
+	SessionID string `json:"sessionId,omitempty" jsonschema:"Session ID matching the claimed run (required when the lease is session-locked)"`
+	Reason    string `json:"reason,omitempty" jsonschema:"Optional reason for releasing the lease"`
+	RequestID string `json:"requestId,omitempty" jsonschema:"Optional UUID for idempotent retry"`
+}
+
+type AgentReleaseLeaseResult struct {
+	Change
+	Task Task    `json:"task"`
+	Run  TaskRun `json:"run"`
+}
+
+// AgentReleaseLease lets an Agent cleanly release its own running lease,
+// marking the run failed with reviewNote "released by agent" (plus ": <reason>"
+// when given) and restoring the task status to todo if it was doing.
+func (s *Store) AgentReleaseLease(ctx context.Context, allowed []int64, input AgentReleaseLeaseInput) (AgentReleaseLeaseResult, error) {
+	if len(allowed) == 0 || input.TaskID < 1 || input.RunID < 1 {
+		return AgentReleaseLeaseResult{}, ErrNotFound
+	}
+	sessionID, err := validateShortText("sessionId", input.SessionID, maxRunShortRunes)
+	if err != nil {
+		return AgentReleaseLeaseResult{}, err
+	}
+	reason, err := validateShortText("reason", input.Reason, maxRunTextRunes)
+	if err != nil {
+		return AgentReleaseLeaseResult{}, err
+	}
+	note := "released by agent"
+	if reason != "" {
+		note = "released by agent: " + reason
+		if utf8.RuneCountInString(note) > maxRunTextRunes {
+			return AgentReleaseLeaseResult{}, InvalidInput(fmt.Sprintf("reason 最多 %d 个字符。", maxRunTextRunes-len("released by agent: ")))
+		}
+	}
+	nowStr := nowUTC()
+
+	var outTask Task
+	var outRun TaskRun
+	change, meta, err := s.writeTaskChangeWithMeta(ctx, allowed, input.RequestID, "release-lease", input.TaskID, 0, input, func(tx *sql.Tx) (Change, *taskWriteMeta, error) {
+		run, err := readTaskRunByID(ctx, tx, input.RunID)
+		if err != nil {
+			return Change{}, nil, err
+		}
+		if run.TaskID != input.TaskID {
+			return Change{}, nil, ErrNotFound
+		}
+		if run.Status != RunRunning {
+			return Change{}, nil, ErrInvalidRunState
+		}
+		if run.SessionID != "" && sessionID != run.SessionID {
+			return Change{}, nil, ErrLeaseOwnershipMismatch
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE task_runs
+			SET status = 'failed', review_note = ?, lease_expires_at = '', finished_at = ?
+			WHERE id = ?`, note, nowStr, run.ID); err != nil {
+			return Change{}, nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks
+			SET status = CASE WHEN status = 'doing' THEN 'todo' ELSE status END,
+			    updated_at = ?, version = version + 1
+			WHERE id = ?`, nowStr, input.TaskID); err != nil {
+			return Change{}, nil, err
+		}
+		outRun, err = readTaskRunByID(ctx, tx, run.ID)
+		if err != nil {
+			return Change{}, nil, err
+		}
+		outTask, err = readTask(ctx, tx, input.TaskID)
+		if err != nil {
+			return Change{}, nil, err
+		}
+		runCopy := outRun
+		return Change{Tasks: []Task{outTask}}, &taskWriteMeta{Run: &runCopy}, nil
+	})
+	if err != nil {
+		return AgentReleaseLeaseResult{}, err
+	}
+	if outTask.ID == 0 && len(change.Tasks) > 0 {
+		outTask = change.Tasks[0]
+	}
+	if outRun.ID == 0 && meta != nil && meta.Run != nil {
+		outRun = *meta.Run
+	}
+	return AgentReleaseLeaseResult{Change: change, Task: outTask, Run: outRun}, nil
+}
+
+type AgentRunItem struct {
+	Run              TaskRun `json:"run"`
+	TaskID           int64   `json:"taskId"`
+	TaskTitle        string  `json:"taskTitle"`
+	TaskStatus       string  `json:"taskStatus"`
+	TaskVersion      int     `json:"taskVersion"`
+	ProjectID        int64   `json:"projectId"`
+	ProjectName      string  `json:"projectName"`
+	ReviewNote       string  `json:"reviewNote,omitempty"`
+	LeaseExpiresAt   string  `json:"leaseExpiresAt,omitempty"`
+	RemainingSeconds int64   `json:"remainingSeconds,omitempty"`
+	AcceptanceTotal  int     `json:"acceptanceTotal,omitempty"`
+	AcceptanceDone   int     `json:"acceptanceDone,omitempty"`
+}
+
+type AgentListRunsResult struct {
+	GeneratedAt string         `json:"generatedAt"`
+	Runs        []AgentRunItem `json:"runs"`
+	Total       int            `json:"total"`
+}
+
+// AgentListRuns returns task runs across granted projects filtered by status:
+// "" returns unexpired running and review runs; otherwise any valid run status
+// ("running", "review", "approved", "rejected", "failed") is accepted.
+func (s *Store) AgentListRuns(ctx context.Context, allowed []int64, projectID int64, status string, limit int) (AgentListRunsResult, error) {
+	if len(allowed) == 0 {
+		return AgentListRunsResult{}, ErrNotFound
+	}
+	if projectID != 0 && !projectInScope(allowed, projectID) {
+		return AgentListRunsResult{}, ErrNotFound
+	}
+	status = strings.TrimSpace(status)
+	if status != "" {
+		if err := validateRunStatus(status); err != nil {
+			return AgentListRunsResult{}, err
+		}
+	}
+	if limit == 0 {
+		limit = defaultAgentRunLimit
+	}
+	if limit < 1 || limit > maxAgentRunLimit {
+		return AgentListRunsResult{}, InvalidInput("运行记录查询数量须在 1 到 200 之间。")
+	}
+
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
+	projPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(allowed)), ",")
+	args := make([]any, 0, len(allowed)+3)
+	var where []string
+	where = append(where, "t.project_id IN ("+projPlaceholders+")")
+	for _, pid := range allowed {
+		args = append(args, pid)
+	}
+	if projectID != 0 {
+		where = append(where, "t.project_id = ?")
+		args = append(args, projectID)
+	} else {
+		where = append(where, "p.archived = 0")
+	}
+	switch status {
+	case "":
+		where = append(where, "(r.status = 'review' OR (r.status = 'running' AND (r.lease_expires_at = '' OR r.lease_expires_at > ?)))")
+		args = append(args, nowStr)
+	case RunRunning:
+		where = append(where, "(r.status = 'running' AND (r.lease_expires_at = '' OR r.lease_expires_at > ?))")
+		args = append(args, nowStr)
+	case RunFailed:
+		where = append(where, "(r.status = 'failed' OR (r.status = 'running' AND r.lease_expires_at != '' AND r.lease_expires_at <= ?))")
+		args = append(args, nowStr)
+	default:
+		where = append(where, "r.status = ?")
+		args = append(args, status)
+	}
+
+	query := `SELECT
+		r.id, r.task_id, r.agent_name, r.session_id, r.status,
+		r.branch, r.commit_sha, r.diff_summary, r.test_summary, r.artifact_links,
+		r.review_note, r.lease_expires_at, r.heartbeat_at, r.started_at, r.finished_at,
+		t.title, t.status, t.version, t.project_id, p.name, t.acceptance_criteria
+		FROM task_runs AS r
+		JOIN tasks AS t ON t.id = r.task_id
+		JOIN projects AS p ON p.id = t.project_id
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY r.id DESC`
+
+	rows, err := s.reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return AgentListRunsResult{}, err
+	}
+	defer rows.Close()
+
+	items := []AgentRunItem{}
+	for rows.Next() {
+		var item AgentRunItem
+		var rawArtifacts, rawCriteria string
+		if err := rows.Scan(
+			&item.Run.ID, &item.Run.TaskID, &item.Run.AgentName, &item.Run.SessionID, &item.Run.Status,
+			&item.Run.Branch, &item.Run.CommitSHA, &item.Run.DiffSummary, &item.Run.TestSummary, &rawArtifacts,
+			&item.Run.ReviewNote, &item.Run.LeaseExpiresAt, &item.Run.HeartbeatAt, &item.Run.StartedAt, &item.Run.FinishedAt,
+			&item.TaskTitle, &item.TaskStatus, &item.TaskVersion, &item.ProjectID, &item.ProjectName, &rawCriteria,
+		); err != nil {
+			return AgentListRunsResult{}, err
+		}
+		item.Run.ArtifactLinks = decodeTaskLinks(rawArtifacts)
+		if item.Run.Status == RunRunning && item.Run.LeaseExpiresAt != "" && item.Run.LeaseExpiresAt <= nowStr {
+			item.Run.Status = RunFailed
+			if item.Run.ReviewNote == "" {
+				item.Run.ReviewNote = "lease expired"
+			}
+		}
+		item.TaskID = item.Run.TaskID
+		item.ReviewNote = item.Run.ReviewNote
+		item.LeaseExpiresAt = item.Run.LeaseExpiresAt
+		item.AcceptanceTotal, item.AcceptanceDone = countAcceptanceCriteria(decodeAcceptanceCriteria(rawCriteria))
+		if item.Run.Status == RunRunning && item.Run.LeaseExpiresAt != "" {
+			if expires, ok := parseOptionalRFC3339(item.Run.LeaseExpiresAt); ok {
+				rem := int64(math.Ceil(expires.Sub(now).Seconds()))
+				if rem < 0 {
+					rem = 0
+				}
+				item.RemainingSeconds = rem
+			}
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return AgentListRunsResult{}, err
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		aRunning, bRunning := a.Run.Status == RunRunning, b.Run.Status == RunRunning
+		if aRunning != bRunning {
+			return aRunning
+		}
+		if aRunning {
+			if a.Run.LeaseExpiresAt != b.Run.LeaseExpiresAt {
+				if a.Run.LeaseExpiresAt == "" {
+					return false
+				}
+				if b.Run.LeaseExpiresAt == "" {
+					return true
+				}
+				return a.Run.LeaseExpiresAt < b.Run.LeaseExpiresAt
+			}
+			return a.Run.ID > b.Run.ID
+		}
+		if a.Run.FinishedAt != b.Run.FinishedAt {
+			return a.Run.FinishedAt > b.Run.FinishedAt
+		}
+		return a.Run.ID > b.Run.ID
+	})
+
+	total := len(items)
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	return AgentListRunsResult{
+		GeneratedAt: nowStr,
+		Runs:        items,
+		Total:       total,
+	}, nil
+}
+
+// AgentTaskBacklinks returns backlinks for a task in allowed projects,
+// omitting backlinks from non-granted projects.
+func (s *Store) AgentTaskBacklinks(ctx context.Context, allowed []int64, taskID int64) (TaskBacklinksResult, error) {
+	if len(allowed) == 0 || taskID < 1 {
+		return TaskBacklinksResult{}, ErrNotFound
+	}
+	var projectID int64
+	if err := s.reader().QueryRowContext(ctx, "SELECT project_id FROM tasks WHERE id = ?", taskID).Scan(&projectID); errors.Is(err, sql.ErrNoRows) {
+		return TaskBacklinksResult{}, ErrNotFound
+	} else if err != nil {
+		return TaskBacklinksResult{}, err
+	}
+	if !projectInScope(allowed, projectID) {
+		return TaskBacklinksResult{}, ErrNotFound
+	}
+	res, err := s.TaskBacklinks(ctx, taskID)
+	if err != nil {
+		return TaskBacklinksResult{}, err
+	}
+	filtered := make([]TaskBacklink, 0, len(res.Backlinks))
+	for _, b := range res.Backlinks {
+		if projectInScope(allowed, b.ProjectID) {
+			filtered = append(filtered, b)
+		}
+	}
+	res.Backlinks = filtered
+	return res, nil
+}
+
+type AgentLogFocusResult struct {
+	Change
+	Task         Task  `json:"task"`
+	FocusSeconds int64 `json:"focusSeconds"`
+}
+
+// AgentLogFocus atomically increments focus_seconds by 1..28800 seconds on a
+// task in allowed projects with optional requestId idempotency.
+func (s *Store) AgentLogFocus(ctx context.Context, allowed []int64, taskID, seconds int64, requestID string) (AgentLogFocusResult, error) {
+	if len(allowed) == 0 || taskID < 1 {
+		return AgentLogFocusResult{}, ErrNotFound
+	}
+	if seconds < minFocusSeconds || seconds > maxFocusSeconds {
+		return AgentLogFocusResult{}, InvalidInput("专注时长须在 1 到 28800 秒（8 小时）之间。")
+	}
+	nowStr := nowUTC()
+	input := struct {
+		TaskID  int64
+		Seconds int64
+	}{taskID, seconds}
+	change, _, err := s.writeTaskChangeWithMeta(ctx, allowed, requestID, "log-focus", taskID, 0, input, func(tx *sql.Tx) (Change, *taskWriteMeta, error) {
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks
+			SET focus_seconds = focus_seconds + ?, updated_at = ?, version = version + 1
+			WHERE id = ?`, seconds, nowStr, taskID); err != nil {
+			return Change{}, nil, err
+		}
+		updated, err := readTask(ctx, tx, taskID)
+		if err != nil {
+			return Change{}, nil, err
+		}
+		return Change{Tasks: []Task{updated}}, nil, nil
+	})
+	if err != nil {
+		return AgentLogFocusResult{}, err
+	}
+	var outTask Task
+	if len(change.Tasks) > 0 {
+		outTask = change.Tasks[0]
+	}
+	return AgentLogFocusResult{
+		Change:       change,
+		Task:         outTask,
+		FocusSeconds: outTask.FocusSeconds,
 	}, nil
 }

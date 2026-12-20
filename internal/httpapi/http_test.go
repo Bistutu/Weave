@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -289,13 +290,21 @@ func TestTaskWriteReceiptContract(t *testing.T) {
 			change.Revision != int64(4+i) || len(change.Tasks) == 0 || change.Tasks[0].Version != 2+i {
 			t.Fatalf("%s %s: %d %s", step.method, step.path, first.Code, first.Body.String())
 		}
-		for _, replay := range []*httptest.ResponseRecorder{
-			request(h, step.method, step.path, origin, body), request(h, "GET", path, "", ""),
-		} {
-			if replay.Code != http.StatusOK || replay.Body.String() != first.Body.String() ||
-				replay.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("reply %d does not match committed change %s: %s", replay.Code, first.Body.String(), replay.Body.String())
-			}
+		replayed := request(h, step.method, step.path, origin, body)
+		var replayedChange workspace.Change
+		if replayed.Code != http.StatusOK || json.Unmarshal(replayed.Body.Bytes(), &replayedChange) != nil ||
+			!replayedChange.Replayed || replayedChange.Revision != change.Revision ||
+			replayed.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("replayed mutation %d does not match committed change %s: %s", replayed.Code, first.Body.String(), replayed.Body.String())
+		}
+		replayedChange.Replayed = false
+		if !reflect.DeepEqual(replayedChange, change) {
+			t.Fatalf("replayed mutation fields differ from committed change: got %+v, want %+v", replayedChange, change)
+		}
+		receipt := request(h, "GET", path, "", "")
+		if receipt.Code != http.StatusOK || receipt.Body.String() != first.Body.String() ||
+			receipt.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("receipt %d does not match committed change %s: %s", receipt.Code, first.Body.String(), receipt.Body.String())
 		}
 		reuse := request(h, "PATCH", "/api/tasks/2/title", origin, `{"title":"另一个操作","version":1,"requestId":"`+id+`"}`)
 		if reuse.Code != http.StatusConflict {

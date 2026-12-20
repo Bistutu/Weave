@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   UI["Desktop UI<br/>Vue 3 + Hybrid Canvas 2D LOD"] <--> Core["Local Go Core (127.0.0.1)<br/>256-Step SSE · FTS5 · Open Formats"]
-  Core <--> DB[("SQLite WAL Dual Pool<br/>workspace.db (schema v12)")]
+  Core <--> DB[("SQLite WAL Dual Pool<br/>workspace.db (schema v13)")]
   Core <--> Sync["Serverless Op-Log Sync<br/>LocalDir · WebDAV · S3 (AES-256-GCM)<br/>Git-Friendly JSONL"]
   DB --> Snap[".parallel Snapshot (VACUUM INTO)<br/>Markdown · XMind · OPML · Mermaid · HTML"]
 ```
@@ -16,7 +16,7 @@ flowchart LR
 
 > **Important**: Never put a live `workspace.db` directly inside iCloud Drive, Dropbox, or Syncthing — concurrent raw SQLite file sync causes corruption. Weave solves multi-device sync safely with an append-only Op-Log engine.
 
-- **How it works**: Schema v12 uses **Base-62 Fractional Indexing** (`sort_key`, so sibling reorders edit only 1 row), an append-only **`op_log`**, a **20-peer Vector Clock**, entity-level **LWW / Delete-Wins** conflict resolution, and **SHA-256 image deduplication**.
+- **How it works**: Schema v13 uses **Base-62 Fractional Indexing** (`sort_key`, so sibling reorders edit only 1 row), an append-only **`op_log`**, a **20-peer Vector Clock**, entity-level **LWW / Delete-Wins** conflict resolution, and **SHA-256 image deduplication**.
 - **Bring Your Own Storage (`Settings → Data & Sync`)**:
   - **Local Directory**: Point to any folder synced by **iCloud Drive**, **Syncthing**, or **Dropbox**.
   - **WebDAV**: Sync directly to Nextcloud, OwnCloud, or any standard WebDAV endpoint.
@@ -47,11 +47,11 @@ flowchart LR
 | **Debian 12 reports missing libraries** | Install with `sudo apt update && sudo apt install ./weave_*.deb` (not bare `dpkg -i`) so GTK 3, WebKitGTK 4.1, and SQLite 3.40.1+ resolve automatically. |
 | **Can I sync `workspace.db` directly in iCloud Drive or Dropbox?** | No — never sync an active SQLite database directly. Instead, configure **Settings → Data & Sync → Local Directory** pointing to a folder inside iCloud Drive / Syncthing / Dropbox so Weave exchanges safe Op-Log deltas. |
 | **Port `47633` (or `47634` / `47635`) is already in use** | Quit any other running Weave instance (<kbd>⌘</kbd>+<kbd>Q</kbd>). When running the CLI binary directly, pass `-port 0` to pick any free loopback port. |
-| **Upgrading from older versions (`0.1`–`0.8`)** | Schema migrations up to v12 run automatically on first launch while preserving tasks, images, dependencies, and ordering. Exporting a `.parallel` backup beforehand is recommended. |
+| **Upgrading from older versions (`0.1`–`0.8`)** | Schema migrations up to v13 run automatically on first launch while preserving tasks, images, dependencies, and ordering. Exporting a `.parallel` backup beforehand is recommended. |
 | **MCP client disconnects after restarting Weave on Windows/Linux** | Enable **Remember local MCP grant** in **Settings → Agent** and remove any hardcoded `-port` argument from your client config so `parallel-core agent` auto-discovers the active port from `runtime.json`. |
 
 For GitHub Actions CI/CD and Pages deployment details, see [Release & CI/CD Pipeline](../release-cicd.md). Need more help? Open an issue at [GitHub Issues](https://github.com/Bistutu/Weave/issues).
 
 ---
 
-← [AI Agents & MCP v2](./agent.md) · [Docs Hub](../index.md)
+← [AI Agents & Weave Agent Standard v1.0.0](./agent.md) · [Docs Hub](../index.md)

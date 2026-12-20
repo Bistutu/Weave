@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"parallel/internal/agentcontract"
 	"parallel/internal/runtimeinfo"
 	"parallel/internal/workspace"
 )
@@ -325,12 +327,18 @@ type agentClientConfigResponse struct {
 
 func (a *routes) agentClientConfig(connection AgentConnection) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		clientName := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("client")))
-		if clientName == "" {
-			clientName = "claude"
+		rawClient := strings.TrimSpace(r.URL.Query().Get("client"))
+		if rawClient == "" {
+			rawClient = "claude"
 		}
-		if clientName != "claude" && clientName != "cursor" && clientName != "codex" && clientName != "antigravity" {
-			result(w, 0, nil, workspace.InvalidInput("仅支持生成 claude、cursor、codex 或 antigravity 的 MCP 配置。"))
+		spec, ok := agentcontract.LookupClient(rawClient)
+		if !ok {
+			clients := agentcontract.Clients()
+			ids := make([]string, len(clients))
+			for i, c := range clients {
+				ids[i] = c.ID
+			}
+			result(w, 0, nil, workspace.InvalidInput("仅支持生成以下客户端的 MCP 配置："+strings.Join(ids, "、")+"。"))
 			return
 		}
 		command := connection.Command
@@ -339,7 +347,7 @@ func (a *routes) agentClientConfig(connection AgentConnection) http.HandlerFunc 
 		}
 		serverName := connection.Name
 		if serverName == "" || serverName == "parallel" {
-			serverName = "weave"
+			serverName = agentcontract.ServerName
 		}
 		a.agentGrant.mu.Lock()
 		access := a.agentGrant.access
@@ -369,68 +377,45 @@ func (a *routes) agentClientConfig(connection AgentConnection) http.HandlerFunc 
 		}
 
 		resp := agentClientConfigResponse{
-			Client:   clientName,
+			Client:   spec.ID,
+			Format:   spec.Format,
+			Filename: spec.DefaultFilename,
 			Command:  command,
 			Args:     args,
 			Env:      env,
 			Enabled:  access.Enabled,
 			Remember: access.Remember,
 		}
-		switch clientName {
-		case "claude":
-			resp.Format = "json"
-			resp.Filename = "claude_desktop_config.json"
-			encoded, _ := json.MarshalIndent(map[string]any{
-				"mcpServers": map[string]any{
-					serverName: map[string]any{
-						"command": command,
-						"args":    args,
-						"env":     env,
-					},
-				},
-			}, "", "  ")
-			resp.Snippet = string(encoded)
-		case "cursor":
-			resp.Format = "json"
-			resp.Filename = ".cursor/mcp.json"
-			encoded, _ := json.MarshalIndent(map[string]any{
-				"mcpServers": map[string]any{
-					serverName: map[string]any{
-						"command": command,
-						"args":    args,
-						"env":     env,
-					},
-				},
-			}, "", "  ")
-			resp.Snippet = string(encoded)
-		case "antigravity":
-			resp.Format = "json"
-			resp.Filename = "~/.gemini/antigravity/mcp_config.json"
-			encoded, _ := json.MarshalIndent(map[string]any{
-				"mcpServers": map[string]any{
-					serverName: map[string]any{
-						"command": command,
-						"args":    args,
-						"env":     env,
-					},
-				},
-			}, "", "  ")
-			resp.Snippet = string(encoded)
-		case "codex":
-			resp.Format = "toml"
-			resp.Filename = "~/.codex/config.toml"
+		if spec.Format == "toml" {
 			quotedArgs := make([]string, len(args))
 			for i, arg := range args {
 				quotedArgs[i] = strconv.Quote(arg)
 			}
 			resp.Snippet = fmt.Sprintf(
-				"[mcp_servers.%s]\ncommand = %s\nargs = [%s]\n\n[mcp_servers.%s.env]\nWEAVE_AGENT_TOKEN = %s\n",
+				"[%s.%s]\ncommand = %s\nargs = [%s]\n\n[%s.%s.env]\nWEAVE_AGENT_TOKEN = %s\n",
+				spec.RootKey,
 				serverName,
 				strconv.Quote(command),
 				strings.Join(quotedArgs, ", "),
+				spec.RootKey,
 				serverName,
 				strconv.Quote(tokenValue),
 			)
+		} else {
+			entry := map[string]any{
+				"command": command,
+				"args":    args,
+				"env":     env,
+			}
+			if spec.ID == "vscode" {
+				entry["type"] = "stdio"
+			}
+			encoded, _ := json.MarshalIndent(map[string]any{
+				spec.RootKey: map[string]any{
+					serverName: entry,
+				},
+			}, "", "  ")
+			resp.Snippet = string(encoded)
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}
@@ -468,20 +453,20 @@ func (a *routes) requireAgentScope(write, requireImages bool, next http.HandlerF
 		access, lifetime := a.agentGrant.access, a.agentGrant.lifetime
 		a.agentGrant.mu.Unlock()
 		if !access.Enabled {
-			writeError(w, http.StatusForbidden, "请先在 Weave 的「设置 → Agent」启用 MCP。")
+			writeAPIError(w, agentcontract.ErrScopeDisabled, "请先在 Weave 的「设置 → Agent」启用 MCP。", nil)
 			return
 		}
 		token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !bearer || !matchesKey(access.Token, token) {
-			writeError(w, http.StatusUnauthorized, "Agent 配置已失效，请在 Weave 中重新复制配置。")
+			writeAPIError(w, agentcontract.ErrUnauthorized, "Agent 配置已失效，请在 Weave 中重新复制配置。", nil)
 			return
 		}
 		if write && !access.AllowWrite {
-			writeError(w, http.StatusForbidden, "此 Agent 连接仅允许读取。")
+			writeAPIError(w, agentcontract.ErrScopeDisabled, "此 Agent 连接仅允许读取。", nil)
 			return
 		}
 		if requireImages && !access.AllowImages {
-			writeError(w, http.StatusForbidden, "此 Agent 连接未启用图片读写权限。")
+			writeAPIError(w, agentcontract.ErrScopeDisabled, "此 Agent 连接未启用图片读写权限。", nil)
 			return
 		}
 		ctx, cancel := context.WithCancel(lifetime)
@@ -499,19 +484,50 @@ func (a *routes) requireAgentScope(write, requireImages bool, next http.HandlerF
 }
 
 type AgentCapabilities struct {
-	ProtocolVersion string  `json:"protocolVersion"`
-	AllowWrite      bool    `json:"allowWrite"`
-	AllowImages     bool    `json:"allowImages"`
-	ProjectIDs      []int64 `json:"projectIds"`
+	ProtocolVersion     string               `json:"protocolVersion"`
+	AllowWrite          bool                 `json:"allowWrite"`
+	AllowImages         bool                 `json:"allowImages"`
+	ProjectIDs          []int64              `json:"projectIds"`
+	StandardVersion     string               `json:"standardVersion"`
+	MCPProtocolVersions []string             `json:"mcpProtocolVersions"`
+	SchemaVersion       int                  `json:"schemaVersion"`
+	AppVersion          string               `json:"appVersion"`
+	Build               int                  `json:"build"`
+	FTS5                bool                 `json:"fts5"`
+	ActiveScopes        []string             `json:"activeScopes"`
+	Limits              agentcontract.Limits `json:"limits"`
+	Enums               agentcontract.Enums  `json:"enums"`
 }
 
 func (a *routes) agentCapabilities(w http.ResponseWriter, r *http.Request) {
 	grant := agentGrantFromRequest(r)
+	fts5 := false
+	if a.store != nil {
+		fts5 = a.store.FTS5Enabled()
+	}
+	buildNum, _ := strconv.Atoi(strings.TrimSpace(a.releaseBuild))
+	manifest := agentcontract.BuildManifest(a.releaseVersion, buildNum, fts5)
+	scopes := []string{agentcontract.ScopeRead}
+	if grant.allowWrite {
+		scopes = append(scopes, agentcontract.ScopeWrite)
+	}
+	if grant.allowImages {
+		scopes = append(scopes, agentcontract.ScopeMedia)
+	}
 	agentReply(w, r, http.StatusOK, AgentCapabilities{
-		ProtocolVersion: runtimeinfo.ProtocolVersion,
-		AllowWrite:      grant.allowWrite,
-		AllowImages:     grant.allowImages,
-		ProjectIDs:      grant.projectIDs,
+		ProtocolVersion:     runtimeinfo.ProtocolVersion,
+		AllowWrite:          grant.allowWrite,
+		AllowImages:         grant.allowImages,
+		ProjectIDs:          grant.projectIDs,
+		StandardVersion:     manifest.StandardVersion,
+		MCPProtocolVersions: manifest.MCPProtocolVersions,
+		SchemaVersion:       workspace.SchemaVersion(),
+		AppVersion:          manifest.AppVersion,
+		Build:               manifest.Build,
+		FTS5:                manifest.FTS5,
+		ActiveScopes:        scopes,
+		Limits:              manifest.Limits,
+		Enums:               manifest.Enums,
 	}, nil)
 }
 
@@ -542,7 +558,7 @@ func (a *routes) agentTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	if (query.Get("afterId") != "" && afterErr != nil) ||
 		(query.Get("projectId") != "" && projectErr != nil) || limitErr != nil {
-		result(w, 0, nil, workspace.InvalidInput("项目、翻页位置或数量无效，每页可读取 1 到 200 项。"))
+		agentReply(w, r, 0, nil, workspace.InvalidInput("项目、翻页位置或数量无效，每页可读取 1 到 200 项。"))
 		return
 	}
 	blocked, err := parseOptionalBoolQuery(query.Get("blocked"))
@@ -754,6 +770,91 @@ func (a *routes) agentBatchMutate(w http.ResponseWriter, r *http.Request) {
 	}, nil)
 }
 
+func (a *routes) agentListRuns(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	var projectID int64
+	if raw := strings.TrimSpace(query.Get("projectId")); raw != "" {
+		var err error
+		projectID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || projectID < 0 {
+			agentReply(w, r, 0, nil, workspace.InvalidInput("项目编号无效。"))
+			return
+		}
+	}
+	limit := 0
+	if raw := strings.TrimSpace(query.Get("limit")); raw != "" {
+		var err error
+		limit, err = strconv.Atoi(raw)
+		if err != nil || limit < 1 {
+			agentReply(w, r, 0, nil, workspace.InvalidInput("运行记录查询数量须在 1 到 200 之间。"))
+			return
+		}
+	}
+	res, err := a.store.AgentListRuns(r.Context(), agentAllowedProjects(r), projectID, query.Get("status"), limit)
+	agentReply(w, r, http.StatusOK, res, err)
+}
+
+func (a *routes) agentReleaseLease(w http.ResponseWriter, r *http.Request, id int64) {
+	runID, err := strconv.ParseInt(r.PathValue("runId"), 10, 64)
+	if err != nil || runID < 1 {
+		agentReply(w, r, 0, nil, workspace.ErrNotFound)
+		return
+	}
+	var input struct {
+		SessionID string `json:"sessionId,omitempty"`
+		Reason    string `json:"reason,omitempty"`
+		RequestID string `json:"requestId,omitempty"`
+	}
+	if r.ContentLength != 0 || strings.TrimSpace(r.Header.Get("Content-Type")) != "" {
+		if !decode(w, r, &input) {
+			return
+		}
+	}
+	res, err := a.store.AgentReleaseLease(r.Context(), agentAllowedProjects(r), workspace.AgentReleaseLeaseInput{
+		TaskID:    id,
+		RunID:     runID,
+		SessionID: input.SessionID,
+		Reason:    input.Reason,
+		RequestID: input.RequestID,
+	})
+	if err != nil {
+		agentReply(w, r, 0, nil, err)
+		return
+	}
+	a.updates.publish(res.Change)
+	agentReply(w, r, http.StatusOK, struct {
+		Task     workspace.Task    `json:"task"`
+		Run      workspace.TaskRun `json:"run"`
+		Replayed bool              `json:"replayed,omitempty"`
+	}{Task: res.Task, Run: res.Run, Replayed: res.Replayed}, nil)
+}
+
+func (a *routes) agentTaskBacklinks(w http.ResponseWriter, r *http.Request, id int64) {
+	res, err := a.store.AgentTaskBacklinks(r.Context(), agentAllowedProjects(r), id)
+	agentReply(w, r, http.StatusOK, res, err)
+}
+
+func (a *routes) agentLogFocus(w http.ResponseWriter, r *http.Request, id int64) {
+	var input struct {
+		Seconds   int64  `json:"seconds"`
+		RequestID string `json:"requestId,omitempty"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	res, err := a.store.AgentLogFocus(r.Context(), agentAllowedProjects(r), id, input.Seconds, input.RequestID)
+	if err != nil {
+		agentReply(w, r, 0, nil, err)
+		return
+	}
+	a.updates.publish(res.Change)
+	agentReply(w, r, http.StatusOK, struct {
+		Task         workspace.Task `json:"task"`
+		FocusSeconds int64          `json:"focusSeconds"`
+		Replayed     bool           `json:"replayed,omitempty"`
+	}{Task: res.Task, FocusSeconds: res.FocusSeconds, Replayed: res.Replayed}, nil)
+}
+
 func (a *routes) agentGetTaskImages(w http.ResponseWriter, r *http.Request, id int64) {
 	preview := r.URL.Query().Get("preview") != "0"
 	includeData := r.URL.Query().Get("includeData") != "0"
@@ -764,22 +865,23 @@ func (a *routes) agentGetTaskImages(w http.ResponseWriter, r *http.Request, id i
 func (a *routes) agentAttachTaskImage(w http.ResponseWriter, r *http.Request, id int64) {
 	var name string
 	var data []byte
-	contentType := r.Header.Get("Content-Type")
-	if strings.HasPrefix(contentType, "application/json") {
+	rawContentType := strings.TrimSpace(r.Header.Get("Content-Type"))
+	var media string
+	var mediaErr error
+	if rawContentType != "" {
+		media, _, mediaErr = mime.ParseMediaType(rawContentType)
+		if mediaErr != nil {
+			writeError(w, http.StatusUnsupportedMediaType, "请提交 JSON 或图片二进制数据。")
+			return
+		}
+	}
+	if media == "application/json" {
 		var input struct {
 			Name       string `json:"name"`
 			DataBase64 string `json:"dataBase64"`
 		}
 		// Allow up to ~14 MiB JSON body for 10 MiB base64 image.
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 15*1024*1024))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				writeError(w, http.StatusRequestEntityTooLarge, "每张图片不能超过 10 MB。")
-				return
-			}
-			writeError(w, http.StatusBadRequest, "提交的图片 JSON 格式不正确。")
+		if !decodeWithLimit(w, r, &input, 15*1024*1024, "每张图片不能超过 10 MB。", "提交的图片 JSON 格式不正确。") {
 			return
 		}
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(input.DataBase64))
@@ -837,7 +939,7 @@ func (a *routes) agentResult(w http.ResponseWriter, r *http.Request, status int,
 
 func agentReply(w http.ResponseWriter, r *http.Request, status int, value any, err error) {
 	if r.Context().Err() != nil {
-		writeError(w, http.StatusForbidden, "此 Agent 授权已结束。")
+		writeAPIError(w, agentcontract.ErrScopeDisabled, "此 Agent 授权已结束。", nil)
 		return
 	}
 	result(w, status, value, err)
