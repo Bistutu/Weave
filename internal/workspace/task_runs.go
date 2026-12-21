@@ -231,17 +231,19 @@ func (s *Store) ProjectSnapshot(ctx context.Context, projectID int64, detail boo
 	data.Projects = []Project{project}
 
 	columns := taskSummaryColumns
+	from := "tasks AS t"
 	if detail {
-		columns = taskColumns + ", notes, link, links"
+		columns = taskDetailColumns
+		from = taskDetailJoin
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+columns+" FROM tasks WHERE project_id = ? ORDER BY id", projectID)
+	rows, err := tx.QueryContext(ctx, "SELECT "+columns+" FROM "+from+" WHERE t.project_id = ? ORDER BY t.id", projectID)
 	if err != nil {
 		return data, false, err
 	}
 	byID := make(map[int64]int)
 	for rows.Next() {
 		var t Task
-		if err := scanTask(rows, &t, detail); err != nil {
+		if err := scanTaskV14(rows, &t, detail); err != nil {
 			rows.Close()
 			return data, false, err
 		}
@@ -249,9 +251,6 @@ func (s *Store) ProjectSnapshot(ctx context.Context, projectID int64, detail boo
 		data.Tasks = append(data.Tasks, t)
 	}
 	if err := rows.Err(); err != nil {
-		return data, false, err
-	}
-	if err := fillSnapshotImageStats(ctx, tx, data.Tasks, byID); err != nil {
 		return data, false, err
 	}
 	if err := readPageDependencies(ctx, tx, data.Tasks, 0); err != nil {
@@ -458,7 +457,7 @@ func (s *Store) AgentSearchTasks(ctx context.Context, allowed []int64, q AgentSe
 		return AgentTaskPage{}, err
 	}
 	now := time.Now().UTC()
-	_, infos, err := s.loadEvalSnapshot(ctx, q.ProjectID, now)
+	_, infos, err := s.loadEvalSnapshot(ctx, q.ProjectID, now, len(terms) > 0)
 	if err != nil {
 		return AgentTaskPage{}, err
 	}
@@ -507,14 +506,8 @@ func (s *Store) AgentSearchTasks(ctx context.Context, allowed []int64, q AgentSe
 		if q.Leaf != nil && info.leaf != *q.Leaf {
 			continue
 		}
-		if len(terms) > 0 {
-			rawMarkers := encodeMarkers(t.Markers)
-			rawTags := encodeTags(t.Tags)
-			rawLinks := encodeTaskLinks(t.Links)
-			matched, _, _ := matchTaskFields(t.ID, t.Title, t.Notes, t.Owner, rawMarkers, rawTags, t.Link, rawLinks, terms)
-			if !matched {
-				continue
-			}
+		if len(terms) > 0 && !matchTaskDirect(t, terms) {
+			continue
 		}
 		// Summarize notes & strip foreign dependencies to preserve project scope isolation.
 		t.Notes = ""
@@ -576,7 +569,7 @@ func (s *Store) ReadyLeaves(ctx context.Context, allowed []int64, projectID int6
 	} else {
 		now = now.UTC()
 	}
-	_, infos, err := s.loadEvalSnapshot(ctx, projectID, now)
+	_, infos, err := s.loadEvalSnapshot(ctx, projectID, now, false)
 	if err != nil {
 		return ReadyLeavesResult{}, err
 	}
@@ -696,10 +689,6 @@ func (s *Store) AgentTaskInProjects(ctx context.Context, allowed []int64, id int
 	}
 	if !projectInScope(allowed, task.ProjectID) {
 		return AgentTaskDetail{}, ErrNotFound
-	}
-	task.ImageCount, task.CoverImageID, err = readTaskImageStats(ctx, tx, id)
-	if err != nil {
-		return AgentTaskDetail{}, err
 	}
 	task.Images, err = readTaskImages(ctx, tx, id)
 	if err != nil {
@@ -1195,13 +1184,39 @@ func (s *Store) SubmitTaskForReview(ctx context.Context, allowed []int64, input 
 		}
 		setClauses := []string{"status = 'review'", "completed_at = ''", "updated_at = ?", "version = version + 1"}
 		updateArgs := []any{nowStr}
-		if input.Notes != nil {
-			setClauses = append(setClauses, "notes = ?")
-			updateArgs = append(updateArgs, strings.TrimSpace(*input.Notes))
-		}
-		if input.AcceptanceCriteria != nil {
-			setClauses = append(setClauses, "acceptance_criteria = ?")
-			updateArgs = append(updateArgs, encodeAcceptanceCriteria(cleanCriteria))
+		if input.Notes != nil || input.AcceptanceCriteria != nil {
+			curTask, err := readTaskDetails(ctx, tx, input.TaskID, 0)
+			if err != nil {
+				return Change{}, nil, err
+			}
+			newNotes := curTask.Notes
+			if input.Notes != nil {
+				newNotes = strings.TrimSpace(*input.Notes)
+			}
+			rawCriteria := encodeAcceptanceCriteria(curTask.AcceptanceCriteria)
+			if input.AcceptanceCriteria != nil {
+				rawCriteria = encodeAcceptanceCriteria(cleanCriteria)
+			}
+			rawLinks := encodeTaskLinks(curTask.Links)
+			snippet, hasLinkInt, accTotal, accDone := recomputeTaskDenorm(newNotes, curTask.Link, rawLinks, rawCriteria)
+			if err := upsertTaskBodyTx(ctx, tx, input.TaskID, newNotes, curTask.Link, rawLinks, rawCriteria); err != nil {
+				return Change{}, nil, err
+			}
+			setClauses = append(setClauses, "note_snippet = ?", "has_link = ?", "acceptance_total = ?", "acceptance_done = ?")
+			updateArgs = append(updateArgs, snippet, hasLinkInt, accTotal, accDone)
+			if input.Notes != nil && newNotes != curTask.Notes {
+				rawMarkers := encodeMarkers(curTask.Markers)
+				rawTags := encodeTags(curTask.Tags)
+				oldText := taskSearchText{
+					title: curTask.Title, notes: curTask.Notes, owner: curTask.Owner,
+					rawMarkers: rawMarkers, rawTags: rawTags, link: curTask.Link, rawLinks: rawLinks,
+				}
+				newText := oldText
+				newText.notes = newNotes
+				if err := syncTaskSearchAndRefsTx(ctx, tx, s.fts5, input.TaskID, &oldText, newText); err != nil {
+					return Change{}, nil, err
+				}
+			}
 		}
 		updateArgs = append(updateArgs, input.TaskID)
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET "+strings.Join(setClauses, ", ")+" WHERE id = ?", updateArgs...); err != nil {
@@ -1500,7 +1515,7 @@ func (s *Store) ReportDiscoveredTask(ctx context.Context, allowed []int64, input
 		if err != nil {
 			return Change{}, err
 		}
-		created, err := insertTaskWithSortKey(ctx, tx, title, fields, parentID, pos, sortKeys[0])
+		created, err := insertTaskWithSortKey(ctx, tx, s.fts5, title, fields, parentID, pos, sortKeys[0])
 		if err != nil {
 			return Change{}, err
 		}
@@ -1675,7 +1690,7 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 			return prevChange, nil
 		}
 
-		ch, err := revisionedChange(ctx, tx, func(tx *sql.Tx) (Change, error) {
+		ch, err := s.revisionedChange(ctx, tx, func(tx *sql.Tx) (Change, error) {
 			var combined Change
 			createdRefs := []AgentTaskRef{}
 			updatedRefs := []AgentTaskRef{}
@@ -1735,12 +1750,15 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 					combined.includeTaskPositions(positions)
 					for offset, sibling := range siblings {
 						item := plan.Items[sibling]
-						task, err := insertTaskWithSortKey(ctx, tx, item.Title, item.fields(subProject), parentID, first+int64(offset)*gap, sortKeys[offset])
+						task, err := insertTaskWithSortKey(ctx, tx, s.fts5, item.Title, item.fields(subProject), parentID, first+int64(offset)*gap, sortKeys[offset])
 						if err != nil {
 							return Change{}, err
 						}
 						createdTasks[sibling] = task
 					}
+				}
+				if err := validatePlanKeyCycles(plan.Items, keys); err != nil {
+					return Change{}, err
 				}
 				for index, item := range plan.Items {
 					if len(item.DependsOnKeys) == 0 {
@@ -1753,11 +1771,6 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 					}
 					task.DependsOn = append(task.DependsOn, added...)
 					slices.Sort(task.DependsOn)
-					fields := item.fields(subProject)
-					fields.DependsOn = task.DependsOn
-					if err := validateReferences(ctx, tx, task.ID, fields); err != nil {
-						return Change{}, err
-					}
 					if err := insertEdges(ctx, tx, task.ID, added); err != nil {
 						return Change{}, err
 					}
@@ -1771,39 +1784,44 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 			// 2. Batch status updates.
 			nowStr := nowUTC()
 			for _, u := range input.StatusUpdates {
-				if err := requireAllowedProjects(ctx, tx, allowed, u.ID); err != nil {
-					return Change{}, err
-				}
-				var actual int
-				var oldStatus, oldCompletedAt string
-				err := tx.QueryRowContext(ctx, "SELECT version, status, completed_at FROM tasks WHERE id = ?", u.ID).Scan(&actual, &oldStatus, &oldCompletedAt)
-				if errors.Is(err, sql.ErrNoRows) {
-					return Change{}, ErrNotFound
-				}
+				oldTask, err := readTask(ctx, tx, u.ID)
 				if err != nil {
 					return Change{}, err
 				}
-				if actual != u.Version {
+				if !projectInScope(allowed, oldTask.ProjectID) {
+					return Change{}, ErrNotFound
+				}
+				if oldTask.Version != u.Version {
 					return Change{}, ErrConflict
 				}
-				if err := rememberTaskVersion(ctx, tx, u.ID, "status"); err != nil {
+				if err := rememberTaskVersionTask(ctx, tx, oldTask, "status"); err != nil {
 					return Change{}, err
 				}
-				completedAt := nextCompletedTimestamp(oldStatus, u.Status, oldCompletedAt, nowStr)
+				completedAt := nextCompletedTimestamp(oldTask.Status, u.Status, oldTask.CompletedAt, nowStr)
+				task := oldTask
+				task.Status = u.Status
+				task.UpdatedAt = nowStr
+				task.CompletedAt = completedAt
+				task.Version = oldTask.Version + 1
 				if u.AcceptanceCriteria != nil {
-					if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = ?, acceptance_criteria = ?, updated_at = ?, completed_at = ?, version = version + 1 WHERE id = ?",
-						u.Status, encodeAcceptanceCriteria(*u.AcceptanceCriteria), nowStr, completedAt, u.ID); err != nil {
+					rawCriteria := encodeAcceptanceCriteria(*u.AcceptanceCriteria)
+					rawLinks := encodeTaskLinks(oldTask.Links)
+					_, _, accTotal, accDone := recomputeTaskDenorm(oldTask.Notes, oldTask.Link, rawLinks, rawCriteria)
+					if err := upsertTaskBodyTx(ctx, tx, u.ID, oldTask.Notes, oldTask.Link, rawLinks, rawCriteria); err != nil {
 						return Change{}, err
 					}
+					if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = ?, acceptance_total = ?, acceptance_done = ?, updated_at = ?, completed_at = ?, version = version + 1 WHERE id = ?",
+						u.Status, accTotal, accDone, nowStr, completedAt, u.ID); err != nil {
+						return Change{}, err
+					}
+					task.AcceptanceCriteria = *u.AcceptanceCriteria
+					task.AcceptanceTotal = accTotal
+					task.AcceptanceDone = accDone
 				} else {
 					if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = ?, updated_at = ?, completed_at = ?, version = version + 1 WHERE id = ?",
 						u.Status, nowStr, completedAt, u.ID); err != nil {
 						return Change{}, err
 					}
-				}
-				task, err := readTask(ctx, tx, u.ID)
-				if err != nil {
-					return Change{}, err
 				}
 				combined.Tasks = append(combined.Tasks, task)
 				updatedRefs = append(updatedRefs, taskToAgentRef(task))
@@ -1811,19 +1829,23 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 
 			// 3. Sibling reorders / reparenting via beforeId / afterId.
 			for _, r := range input.Reorders {
-				if err := requireAllowedProjects(ctx, tx, allowed, r.ID); err != nil {
-					return Change{}, err
-				}
-				from, err := checkedTopicLocation(ctx, tx, r.ID, r.Version)
+				oldTask, err := readTask(ctx, tx, r.ID)
 				if err != nil {
 					return Change{}, err
 				}
+				if !projectInScope(allowed, oldTask.ProjectID) {
+					return Change{}, ErrNotFound
+				}
+				if oldTask.Version != r.Version {
+					return Change{}, ErrConflict
+				}
+				from := topicLocation{projectID: oldTask.ProjectID, parentID: oldTask.ParentID, position: oldTask.Position, sortKey: oldTask.SortKey}
 				if r.ParentID != 0 {
 					if err := requireProjectTasks(ctx, tx, from.projectID, r.ParentID); err != nil {
 						return Change{}, err
 					}
 				}
-				if err := rememberTaskVersion(ctx, tx, r.ID, "placement"); err != nil {
+				if err := rememberTaskVersionTask(ctx, tx, oldTask, "placement"); err != nil {
 					return Change{}, err
 				}
 				to := TopicPlacement{
@@ -1839,10 +1861,12 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 					return Change{}, err
 				}
 				combined.includeTaskPositions(moveChange.TaskPositions)
-				task, err := readTask(ctx, tx, r.ID)
-				if err != nil {
-					return Change{}, err
-				}
+				task := oldTask
+				task.ParentID = r.ParentID
+				task.Position = position
+				task.SortKey = sortKey
+				task.UpdatedAt = nowStr
+				task.Version = oldTask.Version + 1
 				combined.Tasks = append(combined.Tasks, task)
 				updatedRefs = append(updatedRefs, taskToAgentRef(task))
 			}
@@ -1853,7 +1877,7 @@ func (s *Store) AgentBatchMutate(ctx context.Context, allowed []int64, input Age
 				if err := requireAllowedProjects(ctx, tx, allowed, tr.ID); err != nil {
 					return Change{}, err
 				}
-				if err := deleteArchivedTask(ctx, tx, TopicVersion{ID: tr.ID, Version: tr.Version}, "", &budget); err != nil {
+				if err := deleteArchivedTask(ctx, tx, s.fts5, TopicVersion{ID: tr.ID, Version: tr.Version}, "", &budget); err != nil {
 					return Change{}, err
 				}
 				trashedIDs = append(trashedIDs, tr.ID)
@@ -1929,9 +1953,30 @@ func (s *Store) AgentTaskImages(ctx context.Context, allowed []int64, taskID int
 	}
 	col := "original"
 	mimeCol := "mime"
+	sizeExpr := "size_bytes"
 	if preview {
 		col = "thumbnail"
 		mimeCol = "'image/png'"
+		sizeExpr = "length(thumbnail)"
+	}
+	if !includeData {
+		rows, err := tx.QueryContext(ctx, "SELECT id, name, "+mimeCol+", "+sizeExpr+" FROM task_images WHERE task_id = ? ORDER BY id", taskID)
+		if err != nil {
+			return AgentTaskImageList{}, err
+		}
+		defer rows.Close()
+		images := []AgentTaskImage{}
+		for rows.Next() {
+			var item AgentTaskImage
+			if err := rows.Scan(&item.ID, &item.Name, &item.MimeType, &item.SizeBytes); err != nil {
+				return AgentTaskImageList{}, err
+			}
+			images = append(images, item)
+		}
+		if err := rows.Err(); err != nil {
+			return AgentTaskImageList{}, err
+		}
+		return AgentTaskImageList{TaskID: taskID, Images: images}, tx.Commit()
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT id, name, "+mimeCol+", "+col+" FROM task_images WHERE task_id = ? ORDER BY id", taskID)
 	if err != nil {
@@ -1946,9 +1991,7 @@ func (s *Store) AgentTaskImages(ctx context.Context, allowed []int64, taskID int
 			return AgentTaskImageList{}, err
 		}
 		item.SizeBytes = len(raw)
-		if includeData {
-			item.DataBase64 = base64.StdEncoding.EncodeToString(raw)
-		}
+		item.DataBase64 = base64.StdEncoding.EncodeToString(raw)
 		images = append(images, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -1975,6 +2018,8 @@ func (s *Store) AgentAttachTaskImage(ctx context.Context, allowed []int64, taskI
 		return AgentAttachImageResult{}, err
 	}
 	cleanName := imageName(name)
+	shaHex := computeSHA256Hex(data)
+	sizeBytes := int64(len(data))
 	var imageID int64
 	change, err := s.write(ctx, func(tx *sql.Tx) (Change, error) {
 		if err := requireAllowedProjects(ctx, tx, allowed, taskID); err != nil {
@@ -1984,8 +2029,11 @@ func (s *Store) AgentAttachTaskImage(ctx context.Context, allowed []int64, taskI
 			return Change{}, err
 		}
 		if err := tx.QueryRowContext(ctx,
-			"INSERT INTO task_images(task_id, name, mime, original, thumbnail) VALUES (?, ?, ?, ?, ?) RETURNING id",
-			taskID, cleanName, mimeType, data, preview).Scan(&imageID); err != nil {
+			"INSERT INTO task_images(task_id, name, mime, original, thumbnail, sha256, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+			taskID, cleanName, mimeType, data, preview, shaHex, sizeBytes).Scan(&imageID); err != nil {
+			return Change{}, err
+		}
+		if err := updateTaskImageStatsTx(ctx, tx, taskID); err != nil {
 			return Change{}, err
 		}
 		task, err := readTask(ctx, tx, taskID)
@@ -2177,7 +2225,7 @@ func (s *Store) AgentListRuns(ctx context.Context, allowed []int64, projectID in
 		r.id, r.task_id, r.agent_name, r.session_id, r.status,
 		r.branch, r.commit_sha, r.diff_summary, r.test_summary, r.artifact_links,
 		r.review_note, r.lease_expires_at, r.heartbeat_at, r.started_at, r.finished_at,
-		t.title, t.status, t.version, t.project_id, p.name, t.acceptance_criteria
+		t.title, t.status, t.version, t.project_id, p.name, t.acceptance_total, t.acceptance_done
 		FROM task_runs AS r
 		JOIN tasks AS t ON t.id = r.task_id
 		JOIN projects AS p ON p.id = t.project_id
@@ -2193,12 +2241,12 @@ func (s *Store) AgentListRuns(ctx context.Context, allowed []int64, projectID in
 	items := []AgentRunItem{}
 	for rows.Next() {
 		var item AgentRunItem
-		var rawArtifacts, rawCriteria string
+		var rawArtifacts string
 		if err := rows.Scan(
 			&item.Run.ID, &item.Run.TaskID, &item.Run.AgentName, &item.Run.SessionID, &item.Run.Status,
 			&item.Run.Branch, &item.Run.CommitSHA, &item.Run.DiffSummary, &item.Run.TestSummary, &rawArtifacts,
 			&item.Run.ReviewNote, &item.Run.LeaseExpiresAt, &item.Run.HeartbeatAt, &item.Run.StartedAt, &item.Run.FinishedAt,
-			&item.TaskTitle, &item.TaskStatus, &item.TaskVersion, &item.ProjectID, &item.ProjectName, &rawCriteria,
+			&item.TaskTitle, &item.TaskStatus, &item.TaskVersion, &item.ProjectID, &item.ProjectName, &item.AcceptanceTotal, &item.AcceptanceDone,
 		); err != nil {
 			return AgentListRunsResult{}, err
 		}
@@ -2212,7 +2260,6 @@ func (s *Store) AgentListRuns(ctx context.Context, allowed []int64, projectID in
 		item.TaskID = item.Run.TaskID
 		item.ReviewNote = item.Run.ReviewNote
 		item.LeaseExpiresAt = item.Run.LeaseExpiresAt
-		item.AcceptanceTotal, item.AcceptanceDone = countAcceptanceCriteria(decodeAcceptanceCriteria(rawCriteria))
 		if item.Run.Status == RunRunning && item.Run.LeaseExpiresAt != "" {
 			if expires, ok := parseOptionalRFC3339(item.Run.LeaseExpiresAt); ok {
 				rem := int64(math.Ceil(expires.Sub(now).Seconds()))

@@ -1,5 +1,6 @@
 import { firstAtOrAfter } from './layout.ts'
 import type { Box, Point } from './layout.ts'
+import { getIndexChangedTasks } from './model.ts'
 import type { Project, Task, TaskIndex } from './model.ts'
 import { cardMarkersHeight, cardPreviewHeight, cardTitleHeight, defaultCardHeight, defaultCardWidth, hasCardMarkers, hasCardPreview } from './cardWidths.ts'
 import type { CardSize, MindAlign, MindLayout } from './preferences.ts'
@@ -26,12 +27,32 @@ export interface Outline {
   topics: Map<string, Topic>
   filtered: boolean
   projectTasks?: Task[]
+  structureRev?: number
+  contentRev?: number
 }
 export interface OutlineOptions {
   projectId?: number
   branch?: number | null
 }
 export type TopicAction = 'child' | 'before' | 'after' | 'outdent' | 'indent' | 'up' | 'down'
+
+interface OutlineCacheMeta {
+  projects: readonly Project[]
+  projectId?: number
+  branch?: number | null
+  structureRev?: number
+  contentRev?: number
+  tasksRef?: readonly Task[]
+}
+
+const outlineMeta = new WeakMap<Outline, OutlineCacheMeta>()
+
+function sameProjectRefs(a: readonly Project[], b: readonly Project[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
 
 export function* topicsInScope(graph: Outline, stopAt?: ReadonlySet<string>) {
   const visit = [graph.root]
@@ -48,27 +69,42 @@ export function outline(projects: Project[], tasks: Task[], options: OutlineOpti
   const topics = new Map<string, Topic>()
   const home: Topic = { key: workspaceKey, title: '工作总览', projectId: 0, children: [], context: false }
   topics.set(home.key, home)
+  const projectTopics = new Map<number, Topic>()
   for (const project of projects) {
     const key = projectKey(project.id)
-    topics.set(key, { key, title: project.name, projectId: project.id, project, parentKey: home.key, children: [], context: false })
+    const pTopic: Topic = { key, title: project.name, projectId: project.id, project, parentKey: home.key, children: [], context: false }
+    topics.set(key, pTopic)
+    projectTopics.set(project.id, pTopic)
     home.children.push(key)
   }
+  const taskTopics = new Array<Topic>()
+  const taskByKey = new Map<number, Topic>()
   for (const task of tasks) {
-    const owner = topics.get(projectKey(task.projectId))
+    const owner = projectTopics.get(task.projectId)
     if (!owner) continue
     const key = topicKey(task.id)
-    topics.set(key, { key, title: task.title, task, project: owner.project, projectId: task.projectId, children: [], context: false })
+    const tTopic: Topic = { key, title: task.title, task, project: owner.project, projectId: task.projectId, children: [], context: false }
+    topics.set(key, tTopic)
+    taskByKey.set(task.id, tTopic)
+    taskTopics.push(tTopic)
   }
-  for (const topic of topics.values()) {
-    const task = topic.task
-    if (!task) continue
-    const parent = task.parentId ? topics.get(topicKey(task.parentId)) : undefined
-    const owner = parent?.projectId === task.projectId ? parent : topics.get(projectKey(task.projectId))!
+  const childLists = new Map<Topic, Topic[]>()
+  for (const topic of taskTopics) {
+    const task = topic.task!
+    const parent = task.parentId ? taskByKey.get(task.parentId) : undefined
+    const owner = parent?.projectId === task.projectId ? parent : projectTopics.get(task.projectId)!
     topic.parentKey = owner.key
-    owner.children.push(topic.key)
+    let list = childLists.get(owner)
+    if (!list) childLists.set(owner, list = [])
+    list.push(topic)
   }
-  for (const topic of topics.values()) {
-    if (topic.children.length > 1 && topic !== home) orderChildren(topic.children, topics)
+  for (const [owner, list] of childLists) {
+    if (list.length > 1) {
+      list.sort((a, b) => a.task!.position - b.task!.position || a.task!.id - b.task!.id)
+    }
+    const keys = new Array<string>(list.length)
+    for (let i = 0; i < list.length; i++) keys[i] = list[i].key
+    owner.children = keys
   }
   const branch = options.branch ? topicKey(options.branch) : ''
   const project = options.projectId ? projectKey(options.projectId) : ''
@@ -84,18 +120,93 @@ export function orderChildren(children: string[], topics: ReadonlyMap<string, To
   })
 }
 
-export function scopedOutline(projects: Project[], tasks: Task[], options: OutlineOptions, previous?: Outline): Outline {
-  const branch = options.branch ? tasks.find(task => task.id === options.branch) : undefined
+export function scopedOutline(
+  projects: Project[],
+  tasks: Task[],
+  options: OutlineOptions,
+  previous?: Outline,
+  index?: TaskIndex,
+): Outline {
+  // Fast incremental reuse when caller supplies an incrementally maintained TaskIndex.
+  if (index && previous && !previous.filtered && !previous.topics.has(draftKey)) {
+    const meta = outlineMeta.get(previous)
+    if (meta && meta.projectId === options.projectId && meta.branch === options.branch &&
+        meta.structureRev !== undefined && meta.structureRev === index.structureRev &&
+        sameProjectRefs(meta.projects, projects)) {
+      if (meta.tasksRef === tasks) return previous
+      const delta = getIndexChangedTasks(index)
+      if (delta && meta.contentRev !== undefined && meta.contentRev === index.contentRev) {
+        return previous
+      }
+      if (delta && delta.removed.length === 0) {
+        let updated = false
+        for (const task of delta.changed) {
+          const tTopic = previous.topics.get(topicKey(task.id))
+          if (!tTopic || tTopic.task === task) continue
+          tTopic.task = task
+          tTopic.title = task.title
+          updated = true
+        }
+        const nextProjectTasks = previous.projectTasks && updated
+          ? previous.projectTasks.map(item => index.tasks.get(item.id) ?? item)
+          : previous.projectTasks
+        if (!updated) {
+          meta.tasksRef = tasks
+          meta.contentRev = index.contentRev
+          return previous
+        }
+        const nextOutline: Outline = {
+          root: previous.root,
+          topics: previous.topics,
+          filtered: false,
+          ...(nextProjectTasks ? { projectTasks: nextProjectTasks } : {}),
+          structureRev: index.structureRev,
+          contentRev: index.contentRev,
+        }
+        outlineMeta.set(nextOutline, {
+          projects,
+          projectId: options.projectId,
+          branch: options.branch,
+          structureRev: index.structureRev,
+          contentRev: index.contentRev,
+          tasksRef: tasks,
+        })
+        return nextOutline
+      }
+    }
+  }
+
+  const branch = options.branch ? (index ? index.tasks.get(options.branch) : tasks.find(task => task.id === options.branch)) : undefined
   const projectId = branch?.projectId ?? options.projectId
   const project = projectId && projects.find(project => project.id === projectId)
-  if (!project) return outline(projects, tasks, options)
+  if (!project) {
+    const result = outline(projects, tasks, options)
+    if (index) {
+      result.structureRev = index.structureRev
+      result.contentRev = index.contentRev
+      outlineMeta.set(result, {
+        projects, projectId: options.projectId, branch: options.branch,
+        structureRev: index.structureRev, contentRev: index.contentRev, tasksRef: tasks,
+      })
+    }
+    return result
+  }
   const scoped = tasks.filter(task => task.projectId === projectId)
   const key = projectKey(project.id)
   const earlier = previous?.projectTasks
   // Workspace deltas preserve the objects of untouched tasks, in their snapshot order.
   if (earlier?.length === scoped.length && previous?.root === (branch ? topicKey(branch.id) : key) &&
       previous.topics.get(key)?.project === project && scoped.every((task, i) => task === earlier[i])) return previous
-  return { ...outline([project], scoped, options), projectTasks: scoped }
+  const result: Outline = { ...outline([project], scoped, options), projectTasks: scoped }
+  if (index) {
+    result.structureRev = index.structureRev
+    result.contentRev = index.contentRev
+    outlineMeta.set(result, {
+      projects, projectId: options.projectId, branch: options.branch,
+      structureRev: index.structureRev, contentRev: index.contentRev, tasksRef: tasks,
+    })
+  }
+  return result
 }
 
 export function outlineCompletion(graph: Outline, completed: TaskIndex['completed'], previous?: ReadonlySet<number>): ReadonlySet<number> {
@@ -286,6 +397,7 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
     return column
   })
   const columnByRank = new Map(columns.map((col, i) => [col.rank, i]))
+  const useExtraLayout = layout === 'mind' && Boolean(options.mindLayout && options.mindLayout !== 'right' && options.extraLayout)
   let y = 83
   for (const lane of lanes) {
     if (lane.heading) {
@@ -294,16 +406,41 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
       nodes.set(lane.heading.topic.key, lane.heading)
       y += headingHeight+7
     }
+    if (useExtraLayout) {
+      for (const items of lane.byRank.values()) {
+        for (const node of items) nodes.set(node.topic.key, node)
+      }
+      y += 16
+      continue
+    }
     const groups = [...lane.byRank].sort(([a], [b]) => a-b)
     if (options.mindAlign === 'compact' && options.flextree && groups.length) {
       const laneNodes = new Map<string, MindNode>()
       for (const [, items] of groups) for (const node of items) laneNodes.set(node.topic.key, node)
-      const toInput = (node: MindNode): FlexTreeInput => ({
-        key: node.topic.key,
-        height: node.height,
-        children: node.children.map(k => laneNodes.get(k)).filter((c): c is MindNode => Boolean(c)).map(toInput),
-      })
-      const placed = options.flextree(groups[0][1].map(toInput), rowGap, y)
+      const order: MindNode[] = []
+      const stack: MindNode[] = []
+      const roots = groups[0][1]
+      for (let i = roots.length - 1; i >= 0; i--) stack.push(roots[i])
+      while (stack.length) {
+        const cur = stack.pop()!
+        order.push(cur)
+        const kids = cur.children
+        for (let i = 0; i < kids.length; i++) {
+          const child = laneNodes.get(kids[i])
+          if (child) stack.push(child)
+        }
+      }
+      const built = new Map<string, FlexTreeInput>()
+      for (let i = order.length - 1; i >= 0; i--) {
+        const node = order[i]
+        const children: FlexTreeInput[] = []
+        for (let j = 0; j < node.children.length; j++) {
+          const childInput = built.get(node.children[j])
+          if (childInput) children.push(childInput)
+        }
+        built.set(node.topic.key, { key: node.topic.key, height: node.height, children })
+      }
+      const placed = options.flextree(roots.map(r => built.get(r.topic.key)!), rowGap, y)
       let laneBottom = y
       for (const [rank, items] of groups) {
         const colIndex = columnByRank.get(rank)!, col = columns[colIndex]
@@ -344,22 +481,27 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
     y += 16
   }
 
+  const rootChildren = rootTopic.task || hideProjectHeading
+    ? (useExtraLayout ? lanes.flatMap(l => l.byRank.get(0) ?? []).map(node => node.topic.key) : columns[0]?.nodes.map(node => node.topic.key) ?? [])
+    : rootProjects
   const root: MindNode = nodes.get(graph.root) ?? {
     topic: rootTopic, layer: 1, step: 1, siblings: 1,
-    children: rootTopic.task || hideProjectHeading ? columns[0]?.nodes.map(node => node.topic.key) ?? [] : rootProjects,
+    children: rootChildren,
     x: margin, y: 66, width: 0, height: 0, rank: -1, row: 0,
   }
   nodes.set(root.topic.key, root)
   const incoming = new Map<string, FlowLink[]>(), outgoing = new Map<string, FlowLink[]>(), links: FlowLink[] = []
-  const pushLink = (map: Map<string, FlowLink[]>, key: string, link: FlowLink) => { const b = map.get(key); b ? b.push(link) : map.set(key, [link]) }
-  function addLink(from: MindNode, to: MindNode, style: LineStyle) {
-    const link = { from, to, style, points: routeLink(from, to, to.rank-from.rank, gap, columns[from.rank].right) }
-    pushLink(incoming, to.topic.key, link); pushLink(outgoing, from.topic.key, link); links.push(link)
-  }
-  for (const to of nodes.values()) {
-    if (to.rank < 0) continue
-    const from = nodes.get(to.parentKey ?? '')
-    if (from && from.rank >= 0) addLink(from, to, 'hierarchy')
+  if (!useExtraLayout) {
+    const pushLink = (map: Map<string, FlowLink[]>, key: string, link: FlowLink) => { const b = map.get(key); b ? b.push(link) : map.set(key, [link]) }
+    function addLink(from: MindNode, to: MindNode, style: LineStyle) {
+      const link = { from, to, style, points: routeLink(from, to, to.rank-from.rank, gap, columns[from.rank].right) }
+      pushLink(incoming, to.topic.key, link); pushLink(outgoing, from.topic.key, link); links.push(link)
+    }
+    for (const to of nodes.values()) {
+      if (to.rank < 0) continue
+      const from = nodes.get(to.parentKey ?? '')
+      if (from && from.rank >= 0) addLink(from, to, 'hierarchy')
+    }
   }
 
   const scene: MindScene = { root, nodes, columns, headings, links, incoming, outgoing, layout, cardWidth, margin, gap,

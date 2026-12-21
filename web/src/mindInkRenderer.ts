@@ -360,8 +360,9 @@ export function createMindInkRenderer(host: InkRendererHost) {
 
   function paint(time: number, zooming = false, inputs: InkInputs = [host.scene.value, host.origin.value, host.zoom.value, host.canvas.value]) {
     const el = host.viewport.value, surface = host.canvas.value, preview = host.dragPreview()
+    const dragRect = el && preview && dropTools ? el.getBoundingClientRect() : undefined
     if (el && preview && dropTools) {
-      if (dropTools.stepDragPan(el, preview.point, time)) host.schedule()
+      if (dropTools.stepDragPan(el, preview.point, time, dragRect)) host.schedule()
     } else dropTools?.resetDragPan()
     const moved = (!zooming || preview) && host.readCamera()
     const view = host.camera.value, { width, height, left, top } = view
@@ -455,14 +456,14 @@ export function createMindInkRenderer(host: InkRendererHost) {
     const traced = linkPaths(tracedLinks(traceState.links, host.traceKey.value, data), clip)
     paintLinkPaths(ctx, traced, true)
     if (selectedEdge) {
-      const picked = data.links.filter(l => l.from.topic.key === selectedEdge.fromKey && l.to.topic.key === selectedEdge.toKey)
+      const picked = data.links.filter(link => link.style !== 'hierarchy' && link.from.topic.key === selectedEdge.fromKey && link.to.topic.key === selectedEdge.toKey)
       if (picked.length) paintLinkPaths(ctx, linkPaths(movingLinks(picked, data), clip), true, 2.2)
     }
     ctx.globalAlpha = 1
     animator?.paintMotionEffects(ctx, traced, start, streamActive ? host.flowStart.value : undefined, host.visible.value, traceState.nodes,
       host.coordinates, host.bounds.value, time, inkColor('pulse') || undefined, Boolean(front),
       () => { host.hoverPulse.value = undefined }, () => { host.flowStart.value = undefined }, host.schedule)
-    if (preview) dropTools?.paintDragAt(ctx, el, offset, magnification, data, host.dragSource(), preview, host.coordinates, host.theme() === 'dark')
+    if (preview) dropTools?.paintDragAt(ctx, el, offset, magnification, data, host.dragSource(), preview, host.coordinates, host.theme() === 'dark', dragRect)
     markReady(el)
   }
 

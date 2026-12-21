@@ -1,5 +1,5 @@
 import { ref, shallowRef, watch } from 'vue'
-import type { Change, Snapshot } from './model.ts'
+import type { Change, Snapshot, Task } from './model.ts'
 import { message } from './api.ts'
 
 export const workspaceChannel = 'parallel-workspace'
@@ -10,15 +10,31 @@ function isRevision(value: unknown): value is number {
 
 export function useWorkspaceSync(load: (knownRevision?: number) => Promise<Snapshot | undefined>, reportError: (error: string) => void) {
   const snapshot = shallowRef<Snapshot>()
+  const lastDelta = shallowRef<{
+    fromRevision: number
+    revision: number
+    changedTasks: readonly Task[]
+    removedTaskIds: readonly number[]
+    patch?: typeof import('./modelIncremental.ts')['indexTasksIncremental']
+  }>()
   const loading = ref(false)
   let pendingRevision = -1
   let refreshRequest: Promise<void> | undefined
   let changesModule: typeof import('./workspaceChanges.ts') | undefined
-  const loadChanges = () => import('./workspaceChanges.ts').catch(() => undefined)
+  let incrementalPatch: typeof import('./modelIncremental.ts')['indexTasksIncremental'] | undefined
+  let loadingIncremental = false
+  const loadChanges = () => {
+    if (!loadingIncremental && (snapshot.value?.tasks.length ?? 0) >= 256) {
+      loadingIncremental = true
+      void import('./modelIncremental.ts').then(m => { incrementalPatch = m.indexTasksIncremental }, () => { loadingIncremental = false })
+    }
+    return import('./workspaceChanges.ts').catch(() => undefined)
+  }
 
   function adoptSnapshot(data: Snapshot) {
     const current = snapshot.value
     if (current && current.revision >= data.revision) return current
+    lastDelta.value = undefined
     snapshot.value = data
     return data
   }
@@ -56,13 +72,16 @@ export function useWorkspaceSync(load: (knownRevision?: number) => Promise<Snaps
   function applyChanges(changes: readonly Change[]) {
     const before = snapshot.value
     if (!before || !changesModule) return
-    let next = before
-    for (const change of changes) {
-      const updated = changesModule.applyChange(next, change)
-      if (!updated) return
-      next = updated
+    const result = changesModule.applyChangesBatchDetailed(before, changes)
+    if (!result) return
+    lastDelta.value = {
+      fromRevision: before.revision,
+      revision: result.snapshot.revision,
+      changedTasks: result.delta.changedTasks,
+      removedTaskIds: result.delta.removedTaskIds,
+      patch: incrementalPatch,
     }
-    snapshot.value = next
+    snapshot.value = result.snapshot
     return before.revision
   }
 
@@ -97,5 +116,5 @@ export function useWorkspaceSync(load: (knownRevision?: number) => Promise<Snaps
     }
   }
 
-  return { snapshot, loading, refresh, observeRevision, accept, adoptSnapshot, receive }
+  return { snapshot, lastDelta, loading, refresh, observeRevision, accept, adoptSnapshot, receive }
 }

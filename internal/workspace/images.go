@@ -3,7 +3,6 @@ package workspace
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"image"
@@ -129,23 +128,31 @@ func (s *Store) AddTaskImageWithReceipt(ctx context.Context, taskID int64, name 
 		return Change{}, err
 	}
 	name = imageName(name)
+	shaHex := computeSHA256Hex(data)
+	sizeBytes := int64(len(data))
 	input := struct {
 		ClientID string
 		Name     string
-		Digest   [sha256.Size]byte
+		Digest   string
 	}{ClientID: request.ClientID, Name: name}
 	if request.RequestID != "" {
-		input.Digest = sha256.Sum256(data)
+		input.Digest = shaHex
 	}
 	return s.writeTaskChange(ctx, request.RequestID, "add-image", taskID, input, func(tx *sql.Tx) (Change, error) {
 		if err := checkImageRoom(ctx, tx, taskID, 1); err != nil {
 			return Change{}, err
 		}
 		var id int64
-		err := tx.QueryRowContext(ctx, `INSERT INTO task_images(task_id, name, mime, original, thumbnail) VALUES (?, ?, ?, ?, ?)
-			RETURNING id`, taskID, name, mime, data, preview).Scan(&id)
-		if err != nil || request.ClientID == "" {
+		err := tx.QueryRowContext(ctx, `INSERT INTO task_images(task_id, name, mime, original, thumbnail, sha256, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)
+			RETURNING id`, taskID, name, mime, data, preview, shaHex, sizeBytes).Scan(&id)
+		if err != nil {
 			return Change{}, err
+		}
+		if err := updateTaskImageStatsTx(ctx, tx, taskID); err != nil {
+			return Change{}, err
+		}
+		if request.ClientID == "" {
+			return Change{}, nil
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO temp.task_image_history (id, task_id, client_id) VALUES (?, ?, ?)",
 			id, taskID, request.ClientID); err != nil {
@@ -156,19 +163,42 @@ func (s *Store) AddTaskImageWithReceipt(ctx context.Context, taskID int64, name 
 }
 
 func (s *Store) TaskImage(ctx context.Context, taskID, imageID int64, thumbnail bool) (TaskImage, string, []byte, error) {
-	columns := "name, mime, original"
+	item, mime, _, data, err := s.TaskImageWithHash(ctx, taskID, imageID, thumbnail)
+	return item, mime, data, err
+}
+
+// TaskImageWithHash returns the image bytes alongside its stored immutable SHA-256 hex digest.
+func (s *Store) TaskImageWithHash(ctx context.Context, taskID, imageID int64, thumbnail bool) (TaskImage, string, string, []byte, error) {
+	columns := "name, mime, sha256, original"
 	if thumbnail {
-		columns = "name, 'image/png', thumbnail"
+		columns = "name, 'image/png', sha256, thumbnail"
 	}
 	item := TaskImage{ID: imageID}
-	var mime string
+	var mime, shaHex string
 	var data []byte
 	err := s.reader().QueryRowContext(ctx, "SELECT "+columns+" FROM task_images WHERE task_id = ? AND id = ?", taskID, imageID).
-		Scan(&item.Name, &mime, &data)
+		Scan(&item.Name, &mime, &shaHex, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
-	return item, mime, data, err
+	return item, mime, shaHex, data, err
+}
+
+// TaskImageETag returns a stable ETag token ("<sha256>" or "<sha256>-thumb")
+// without loading BLOB bytes from SQLite.
+func (s *Store) TaskImageETag(ctx context.Context, taskID, imageID int64, thumbnail bool) (string, error) {
+	var shaHex string
+	err := s.reader().QueryRowContext(ctx, "SELECT sha256 FROM task_images WHERE task_id = ? AND id = ?", taskID, imageID).Scan(&shaHex)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil || shaHex == "" {
+		return "", err
+	}
+	if thumbnail {
+		return shaHex + "-thumb", nil
+	}
+	return shaHex, nil
 }
 
 func (s *Store) DeleteTaskImage(ctx context.Context, taskID, imageID int64) (Change, error) {
@@ -188,6 +218,9 @@ func (s *Store) DeleteTaskImageWithReceipt(ctx context.Context, taskID, imageID 
 			if err := detachImage(ctx, tx, taskID, imageID, request.ClientID); err != nil {
 				return Change{}, err
 			}
+			if err := updateTaskImageStatsTx(ctx, tx, taskID); err != nil {
+				return Change{}, err
+			}
 			change, err := imageChange(ctx, tx, taskID, []int64{imageID}, false)
 			if err != nil {
 				return Change{}, err
@@ -195,6 +228,9 @@ func (s *Store) DeleteTaskImageWithReceipt(ctx context.Context, taskID, imageID 
 			return change, trimImageHistory(ctx, tx)
 		}
 		if err := deleteImageRow(ctx, tx, taskID, imageID); err != nil {
+			return Change{}, err
+		}
+		if err := updateTaskImageStatsTx(ctx, tx, taskID); err != nil {
 			return Change{}, err
 		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM temp.task_image_history WHERE id = ?", imageID)

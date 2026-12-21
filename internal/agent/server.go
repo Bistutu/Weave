@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -188,7 +189,11 @@ func Run(ctx context.Context, version string, args []string) error {
 	if err != nil {
 		return err
 	}
-	transport := &http.Transport{MaxIdleConnsPerHost: 4, IdleConnTimeout: 30 * time.Second}
+	transport := &http.Transport{
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     30 * time.Second,
+	}
 	defer transport.CloseIdleConnections()
 	api := &client{
 		base:         base,
@@ -201,7 +206,8 @@ func Run(ctx context.Context, version string, args []string) error {
 
 	opts := serverOptions{readOnly: *readOnly, allowImages: *allowImages}
 	// Sync exposed tools with the active server grant without broadening an explicit -read-only flag.
-	probeCtx, cancelProbe := context.WithTimeout(ctx, 1500*time.Millisecond)
+	// Short loopback probe so a hung local socket never stalls MCP initialization.
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 250*time.Millisecond)
 	if caps, cerr := api.capabilities(probeCtx); cerr == nil {
 		opts = applyGrantCapabilities(opts, caps)
 	}
@@ -223,76 +229,74 @@ type toolRegistrar func(server *mcp.Server, spec agentcontract.ToolSpec, api *cl
 var toolRegistrars = map[string]toolRegistrar{
 	// --- Core Tier (15 weave_* tools) ---
 	"weave_get_capabilities": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, func(ctx context.Context, _ struct{}) (capabilitiesResponse, error) {
-			return api.capabilities(ctx)
-		})
+		addRawTool[struct{}, capabilitiesResponse](s, spec, api.capabilitiesRaw)
 	},
 	"weave_list_projects": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.projects)
+		addRawTool[struct{}, workspace.AgentProjectList](s, spec, api.projectsRaw)
 	},
 	"weave_search_tasks": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.searchTasks)
+		addRawTool[searchTasksInput, workspace.AgentTaskPage](s, spec, api.searchTasksRaw)
 	},
 	"weave_ready_leaves": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.readyLeaves)
+		addRawTool[readyLeavesInput, workspace.ReadyLeavesResult](s, spec, api.readyLeavesRaw)
 	},
 	"weave_get_task": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.taskDetail)
+		addRawTool[taskID, workspace.AgentTaskDetail](s, spec, api.taskRaw)
 	},
 	"weave_get_backlinks": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.taskBacklinks)
+		addRawTool[taskID, workspace.TaskBacklinksResult](s, spec, api.taskBacklinksRaw)
 	},
 	"weave_list_runs": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.listRuns)
+		addRawTool[listRunsInput, workspace.AgentListRunsResult](s, spec, api.listRunsRaw)
 	},
 	"weave_update_task": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.updateTask)
+		addRawTool[taskUpdate, workspace.AgentChange](s, spec, api.updateTaskRaw)
 	},
 	"weave_log_focus": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.logFocus)
+		addRawTool[logFocusInput, logFocusOutput](s, spec, api.logFocusRaw)
 	},
 	"weave_claim_task": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.claimTask)
+		addRawTool[claimTaskInput, claimOutput](s, spec, api.claimTaskRaw)
 	},
 	"weave_heartbeat_task": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.heartbeatTask)
+		addRawTool[workspace.HeartbeatTaskInput, workspace.HeartbeatTaskResult](s, spec, api.heartbeatTaskRaw)
 	},
 	"weave_release_lease": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.releaseLease)
+		addRawTool[workspace.AgentReleaseLeaseInput, claimOutput](s, spec, api.releaseLeaseRaw)
 	},
 	"weave_submit_for_review": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.submitForReview)
+		addRawTool[workspace.SubmitReviewInput, claimOutput](s, spec, api.submitForReviewRaw)
 	},
 	"weave_report_discovered_task": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.reportDiscoveredTask)
+		addRawTool[workspace.ReportDiscoveredInput, discoveredOutput](s, spec, api.reportDiscoveredTaskRaw)
 	},
 	"weave_batch_mutate": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.batchMutate)
+		addRawTool[workspace.AgentBatchMutateInput, batchMutateOutput](s, spec, api.batchMutateRaw)
 	},
 
 	// --- Media Tier (2 weave_* tools) ---
 	"weave_get_task_images": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.getTaskImages)
+		addRawTool[getTaskImagesInput, workspace.AgentTaskImageList](s, spec, api.getTaskImagesRaw)
 	},
 	"weave_attach_image": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.attachImage)
+		addRawTool[attachImageInput, attachImageOutput](s, spec, api.attachImageRaw)
 	},
 
 	// --- Legacy Tier (5 deprecated parallel_* aliases) ---
 	"parallel_list_projects": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.projects)
+		addRawTool[struct{}, workspace.AgentProjectList](s, spec, api.projectsRaw)
 	},
 	"parallel_list_tasks": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.tasks)
+		addRawTool[taskList, workspace.AgentTaskPage](s, spec, api.tasksRaw)
 	},
 	"parallel_get_task": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.task)
+		addRawTool[taskID, workspace.Task](s, spec, api.taskRaw)
 	},
 	"parallel_create_plan": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.createPlan)
+		addRawTool[workspace.AgentPlanInput, workspace.AgentChange](s, spec, api.createPlanRaw)
 	},
 	"parallel_update_task": func(s *mcp.Server, spec agentcontract.ToolSpec, api *client) {
-		addTool(s, spec, api.updateTask)
+		addRawTool[taskUpdate, workspace.AgentChange](s, spec, api.updateTaskRaw)
 	},
 }
 
@@ -348,13 +352,117 @@ func formatToolError(err error) error {
 	return structuredToolError{payload: string(encoded)}
 }
 
-func addTool[In, Out any](server *mcp.Server, spec agentcontract.ToolSpec, handle func(context.Context, In) (Out, error)) {
+var (
+	schemaCacheMu sync.Mutex
+	schemaCache   = make(map[reflect.Type]map[string]any)
+)
+
+func cachedSchemaFor[In any]() map[string]any {
+	rt := reflect.TypeFor[In]()
+	schemaCacheMu.Lock()
+	defer schemaCacheMu.Unlock()
+	if s, ok := schemaCache[rt]; ok {
+		return s
+	}
+	s := buildSchema(rt, make(map[reflect.Type]bool))
+	if s["type"] != "object" {
+		s = map[string]any{"type": "object"}
+	}
+	schemaCache[rt] = s
+	return s
+}
+
+func buildSchema(t reflect.Type, seen map[reflect.Type]bool) map[string]any {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.String:
+		return map[string]any{"type": "string"}
+	case reflect.Bool:
+		return map[string]any{"type": "boolean"}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return map[string]any{"type": "integer"}
+	case reflect.Float32, reflect.Float64:
+		return map[string]any{"type": "number"}
+	case reflect.Slice, reflect.Array:
+		return map[string]any{"type": "array", "items": buildSchema(t.Elem(), seen)}
+	case reflect.Map:
+		return map[string]any{"type": "object", "additionalProperties": buildSchema(t.Elem(), seen)}
+	case reflect.Struct:
+		if seen[t] {
+			return map[string]any{"type": "object"}
+		}
+		seen[t] = true
+		defer delete(seen, t)
+		props := make(map[string]any)
+		var req []string
+		collectStructSchemaFields(t, props, &req, seen)
+		schema := map[string]any{"type": "object"}
+		if len(props) > 0 {
+			schema["properties"] = props
+		}
+		if len(req) > 0 {
+			schema["required"] = req
+		}
+		return schema
+	default:
+		return map[string]any{}
+	}
+}
+
+func collectStructSchemaFields(t reflect.Type, props map[string]any, req *[]string, seen map[reflect.Type]bool) {
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		if f.Anonymous && (tag == "" || strings.HasPrefix(tag, ",")) {
+			ft := f.Type
+			for ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if ft.Kind() == reflect.Struct {
+				collectStructSchemaFields(ft, props, req, seen)
+				continue
+			}
+		}
+		name, opts, _ := strings.Cut(tag, ",")
+		if name == "" {
+			name = f.Name
+		}
+		omitEmpty := strings.Contains(opts, "omitempty")
+		fs := buildSchema(f.Type, seen)
+		if desc := f.Tag.Get("jsonschema"); desc != "" {
+			fs["description"] = desc
+		}
+		props[name] = fs
+		if !omitEmpty && f.Type.Kind() != reflect.Pointer {
+			*req = append(*req, name)
+		}
+	}
+}
+
+// addRawTool uses Server.AddTool directly so HTTP JSON responses pass through as
+// json.RawMessage without decoding into Out structs, re-marshaling, or running
+// go-sdk's map[string]any output schema round-trip, while still advertising both
+// InputSchema and OutputSchema and preserving exact agentcontract ToolAnnotations
+// and structured APIError envelopes.
+func addRawTool[In, Out any](server *mcp.Server, spec agentcontract.ToolSpec,
+	handle func(context.Context, In) (json.RawMessage, error)) {
 	destructive := spec.Annotations.DestructiveHint
 	openWorld := spec.Annotations.OpenWorldHint
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        spec.Name,
-		Title:       spec.Title,
-		Description: spec.Summary,
+	server.AddTool(&mcp.Tool{
+		Name:         spec.Name,
+		Title:        spec.Title,
+		Description:  spec.Summary,
+		InputSchema:  cachedSchemaFor[In](),
+		OutputSchema: cachedSchemaFor[Out](),
 		Annotations: &mcp.ToolAnnotations{
 			Title:           spec.Annotations.Title,
 			ReadOnlyHint:    spec.Annotations.ReadOnlyHint,
@@ -362,13 +470,26 @@ func addTool[In, Out any](server *mcp.Server, spec agentcontract.ToolSpec, handl
 			IdempotentHint:  spec.Annotations.IdempotentHint,
 			OpenWorldHint:   &openWorld,
 		},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input In) (*mcp.CallToolResult, Out, error) {
-		output, err := handle(ctx, input)
-		if err != nil {
-			var zero Out
-			return nil, zero, formatToolError(err)
+	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var in In
+		if req != nil && req.Params != nil && len(req.Params.Arguments) > 0 {
+			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
+				var errRes mcp.CallToolResult
+				errRes.SetError(formatToolError(agentcontract.NewAPIError(agentcontract.ErrInvalidInput, fmt.Sprintf("invalid arguments: %v", err), nil)))
+				return &errRes, nil
+			}
 		}
-		return nil, output, nil
+		raw, err := handle(ctx, in)
+		if err != nil {
+			var errRes mcp.CallToolResult
+			errRes.SetError(formatToolError(err))
+			return &errRes, nil
+		}
+		trimmed := bytes.TrimSpace(raw)
+		return &mcp.CallToolResult{
+			StructuredContent: json.RawMessage(trimmed),
+			Content:           []mcp.Content{&mcp.TextContent{Text: string(trimmed)}},
+		}, nil
 	})
 }
 
@@ -692,8 +813,16 @@ func (c *client) capabilities(ctx context.Context) (capabilitiesResponse, error)
 	return call[capabilitiesResponse](ctx, c, http.MethodGet, "/capabilities", nil)
 }
 
+func (c *client) capabilitiesRaw(ctx context.Context, _ struct{}) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodGet, "/capabilities", nil)
+}
+
 func (c *client) projects(ctx context.Context, _ struct{}) (workspace.AgentProjectList, error) {
 	return call[workspace.AgentProjectList](ctx, c, http.MethodGet, "/projects", nil)
+}
+
+func (c *client) projectsRaw(ctx context.Context, _ struct{}) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodGet, "/projects", nil)
 }
 
 type taskList struct {
@@ -706,7 +835,7 @@ type taskList struct {
 	Limit     int    `json:"limit,omitempty" jsonschema:"From 1 to 200 tasks (default 60)"`
 }
 
-func (c *client) tasks(ctx context.Context, input taskList) (workspace.AgentTaskPage, error) {
+func (c *client) tasksRaw(ctx context.Context, input taskList) (json.RawMessage, error) {
 	query := url.Values{
 		"projectId": {strconv.FormatInt(input.ProjectID, 10)}, "afterId": {strconv.FormatInt(input.AfterID, 10)},
 		"q": {input.Query}, "status": {input.Status}, "priority": {input.Priority}, "tag": {input.Tag},
@@ -714,7 +843,7 @@ func (c *client) tasks(ctx context.Context, input taskList) (workspace.AgentTask
 	if input.Limit != 0 {
 		query.Set("limit", strconv.Itoa(input.Limit))
 	}
-	return call[workspace.AgentTaskPage](ctx, c, http.MethodGet, "/tasks?"+query.Encode(), nil)
+	return callRaw(ctx, c, http.MethodGet, "/tasks?"+query.Encode(), nil)
 }
 
 type searchTasksInput struct {
@@ -730,7 +859,7 @@ type searchTasksInput struct {
 	Limit     int    `json:"limit,omitempty" jsonschema:"From 1 to 200 tasks (default 60)"`
 }
 
-func (c *client) searchTasks(ctx context.Context, input searchTasksInput) (workspace.AgentTaskPage, error) {
+func (c *client) searchTasksRaw(ctx context.Context, input searchTasksInput) (json.RawMessage, error) {
 	query := url.Values{}
 	if input.ProjectID != 0 {
 		query.Set("projectId", strconv.FormatInt(input.ProjectID, 10))
@@ -766,7 +895,7 @@ func (c *client) searchTasks(ctx context.Context, input searchTasksInput) (works
 	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
-	return call[workspace.AgentTaskPage](ctx, c, http.MethodGet, path, nil)
+	return callRaw(ctx, c, http.MethodGet, path, nil)
 }
 
 type readyLeavesInput struct {
@@ -774,7 +903,7 @@ type readyLeavesInput struct {
 	Limit     int   `json:"limit,omitempty" jsonschema:"Max ready leaves to return (1 to 100, default 20)"`
 }
 
-func (c *client) readyLeaves(ctx context.Context, input readyLeavesInput) (workspace.ReadyLeavesResult, error) {
+func (c *client) readyLeavesRaw(ctx context.Context, input readyLeavesInput) (json.RawMessage, error) {
 	query := url.Values{}
 	if input.ProjectID != 0 {
 		query.Set("projectId", strconv.FormatInt(input.ProjectID, 10))
@@ -786,23 +915,32 @@ func (c *client) readyLeaves(ctx context.Context, input readyLeavesInput) (works
 	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
-	return call[workspace.ReadyLeavesResult](ctx, c, http.MethodGet, path, nil)
+	return callRaw(ctx, c, http.MethodGet, path, nil)
+}
+
+func (c *client) readyLeaves(ctx context.Context, input readyLeavesInput) (workspace.ReadyLeavesResult, error) {
+	var out workspace.ReadyLeavesResult
+	raw, err := c.readyLeavesRaw(ctx, input)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
 }
 
 type taskID struct {
 	ID int64 `json:"id" jsonschema:"Stable task ID, as returned by weave_search_tasks or parallel_list_tasks"`
 }
 
-func (c *client) task(ctx context.Context, input taskID) (workspace.Task, error) {
-	return call[workspace.Task](ctx, c, http.MethodGet, "/tasks/"+strconv.FormatInt(input.ID, 10), nil)
+func (c *client) taskRaw(ctx context.Context, input taskID) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodGet, "/tasks/"+strconv.FormatInt(input.ID, 10), nil)
 }
 
 func (c *client) taskDetail(ctx context.Context, input taskID) (workspace.AgentTaskDetail, error) {
 	return call[workspace.AgentTaskDetail](ctx, c, http.MethodGet, "/tasks/"+strconv.FormatInt(input.ID, 10), nil)
 }
 
-func (c *client) taskBacklinks(ctx context.Context, input taskID) (workspace.TaskBacklinksResult, error) {
-	return call[workspace.TaskBacklinksResult](ctx, c, http.MethodGet, "/tasks/"+strconv.FormatInt(input.ID, 10)+"/backlinks", nil)
+func (c *client) taskBacklinksRaw(ctx context.Context, input taskID) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodGet, "/tasks/"+strconv.FormatInt(input.ID, 10)+"/backlinks", nil)
 }
 
 type listRunsInput struct {
@@ -811,7 +949,7 @@ type listRunsInput struct {
 	Limit     int    `json:"limit,omitempty" jsonschema:"Max runs to return (1 to 200, default 50)"`
 }
 
-func (c *client) listRuns(ctx context.Context, input listRunsInput) (workspace.AgentListRunsResult, error) {
+func (c *client) listRunsRaw(ctx context.Context, input listRunsInput) (json.RawMessage, error) {
 	query := url.Values{}
 	if input.ProjectID != 0 {
 		query.Set("projectId", strconv.FormatInt(input.ProjectID, 10))
@@ -826,11 +964,20 @@ func (c *client) listRuns(ctx context.Context, input listRunsInput) (workspace.A
 	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
-	return call[workspace.AgentListRunsResult](ctx, c, http.MethodGet, path, nil)
+	return callRaw(ctx, c, http.MethodGet, path, nil)
 }
 
-func (c *client) createPlan(ctx context.Context, input workspace.AgentPlanInput) (workspace.AgentChange, error) {
-	return call[workspace.AgentChange](ctx, c, http.MethodPost, "/plans", input)
+func (c *client) listRuns(ctx context.Context, input listRunsInput) (workspace.AgentListRunsResult, error) {
+	var out workspace.AgentListRunsResult
+	raw, err := c.listRunsRaw(ctx, input)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
+}
+
+func (c *client) createPlanRaw(ctx context.Context, input workspace.AgentPlanInput) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodPost, "/plans", input)
 }
 
 type taskUpdate struct {
@@ -838,8 +985,8 @@ type taskUpdate struct {
 	workspace.TaskPatch
 }
 
-func (c *client) updateTask(ctx context.Context, input taskUpdate) (workspace.AgentChange, error) {
-	return call[workspace.AgentChange](ctx, c, http.MethodPatch, "/tasks/"+strconv.FormatInt(input.ID, 10), input.TaskPatch)
+func (c *client) updateTaskRaw(ctx context.Context, input taskUpdate) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodPatch, "/tasks/"+strconv.FormatInt(input.ID, 10), input.TaskPatch)
 }
 
 type logFocusInput struct {
@@ -854,12 +1001,12 @@ type logFocusOutput struct {
 	Replayed     bool           `json:"replayed,omitempty"`
 }
 
-func (c *client) logFocus(ctx context.Context, input logFocusInput) (logFocusOutput, error) {
+func (c *client) logFocusRaw(ctx context.Context, input logFocusInput) (json.RawMessage, error) {
 	payload := struct {
 		Seconds   int64  `json:"seconds"`
 		RequestID string `json:"requestId,omitempty"`
 	}{Seconds: input.Seconds, RequestID: input.RequestID}
-	return call[logFocusOutput](ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/focus", payload)
+	return callRaw(ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/focus", payload)
 }
 
 // claimTaskInput mirrors workspace.ClaimTaskInput with agentName optional so
@@ -880,26 +1027,26 @@ type claimOutput struct {
 	Replayed bool              `json:"replayed,omitempty"`
 }
 
-func (c *client) claimTask(ctx context.Context, input claimTaskInput) (claimOutput, error) {
-	return call[claimOutput](ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/claim", input)
+func (c *client) claimTaskRaw(ctx context.Context, input claimTaskInput) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/claim", input)
 }
 
-func (c *client) heartbeatTask(ctx context.Context, input workspace.HeartbeatTaskInput) (workspace.HeartbeatTaskResult, error) {
-	return call[workspace.HeartbeatTaskResult](ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/heartbeat", input)
+func (c *client) heartbeatTaskRaw(ctx context.Context, input workspace.HeartbeatTaskInput) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/heartbeat", input)
 }
 
-func (c *client) releaseLease(ctx context.Context, input workspace.AgentReleaseLeaseInput) (claimOutput, error) {
+func (c *client) releaseLeaseRaw(ctx context.Context, input workspace.AgentReleaseLeaseInput) (json.RawMessage, error) {
 	payload := struct {
 		SessionID string `json:"sessionId,omitempty"`
 		Reason    string `json:"reason,omitempty"`
 		RequestID string `json:"requestId,omitempty"`
 	}{SessionID: input.SessionID, Reason: input.Reason, RequestID: input.RequestID}
 	path := "/tasks/" + strconv.FormatInt(input.TaskID, 10) + "/runs/" + strconv.FormatInt(input.RunID, 10) + "/release"
-	return call[claimOutput](ctx, c, http.MethodPost, path, payload)
+	return callRaw(ctx, c, http.MethodPost, path, payload)
 }
 
-func (c *client) submitForReview(ctx context.Context, input workspace.SubmitReviewInput) (claimOutput, error) {
-	return call[claimOutput](ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/submit-review", input)
+func (c *client) submitForReviewRaw(ctx context.Context, input workspace.SubmitReviewInput) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/submit-review", input)
 }
 
 type discoveredOutput struct {
@@ -910,8 +1057,8 @@ type discoveredOutput struct {
 	Replayed     bool                       `json:"replayed,omitempty"`
 }
 
-func (c *client) reportDiscoveredTask(ctx context.Context, input workspace.ReportDiscoveredInput) (discoveredOutput, error) {
-	return call[discoveredOutput](ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.SourceTaskID, 10)+"/discovered", input)
+func (c *client) reportDiscoveredTaskRaw(ctx context.Context, input workspace.ReportDiscoveredInput) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.SourceTaskID, 10)+"/discovered", input)
 }
 
 type batchMutateOutput struct {
@@ -921,8 +1068,8 @@ type batchMutateOutput struct {
 	Replayed     bool                     `json:"replayed,omitempty"`
 }
 
-func (c *client) batchMutate(ctx context.Context, input workspace.AgentBatchMutateInput) (batchMutateOutput, error) {
-	return call[batchMutateOutput](ctx, c, http.MethodPost, "/batch-mutate", input)
+func (c *client) batchMutateRaw(ctx context.Context, input workspace.AgentBatchMutateInput) (json.RawMessage, error) {
+	return callRaw(ctx, c, http.MethodPost, "/batch-mutate", input)
 }
 
 type getTaskImagesInput struct {
@@ -931,7 +1078,7 @@ type getTaskImagesInput struct {
 	IncludeData *bool `json:"includeData,omitempty" jsonschema:"Include base64 image data (default true)"`
 }
 
-func (c *client) getTaskImages(ctx context.Context, input getTaskImagesInput) (workspace.AgentTaskImageList, error) {
+func (c *client) getTaskImagesRaw(ctx context.Context, input getTaskImagesInput) (json.RawMessage, error) {
 	query := url.Values{}
 	if input.Preview != nil && !*input.Preview {
 		query.Set("preview", "0")
@@ -943,7 +1090,7 @@ func (c *client) getTaskImages(ctx context.Context, input getTaskImagesInput) (w
 	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
-	return call[workspace.AgentTaskImageList](ctx, c, http.MethodGet, path, nil)
+	return callRaw(ctx, c, http.MethodGet, path, nil)
 }
 
 type attachImageInput struct {
@@ -957,12 +1104,12 @@ type attachImageOutput struct {
 	Image  workspace.AgentTaskImage `json:"image"`
 }
 
-func (c *client) attachImage(ctx context.Context, input attachImageInput) (attachImageOutput, error) {
+func (c *client) attachImageRaw(ctx context.Context, input attachImageInput) (json.RawMessage, error) {
 	payload := struct {
 		Name       string `json:"name"`
 		DataBase64 string `json:"dataBase64"`
 	}{Name: input.Name, DataBase64: input.DataBase64}
-	return call[attachImageOutput](ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/images", payload)
+	return callRaw(ctx, c, http.MethodPost, "/tasks/"+strconv.FormatInt(input.TaskID, 10)+"/images", payload)
 }
 
 func isDialError(err error) bool {
@@ -1035,14 +1182,13 @@ func parseAPIErrorBody(status int, raw []byte) agentcontract.APIError {
 	return apiErr
 }
 
-func call[Out any](ctx context.Context, c *client, method, path string, input any) (Out, error) {
-	var output Out
+func callRaw(ctx context.Context, c *client, method, path string, input any) (json.RawMessage, error) {
 	var payload []byte
 	if input != nil {
 		var err error
 		payload, err = json.Marshal(input)
 		if err != nil {
-			return output, agentcontract.NewAPIError(agentcontract.ErrInvalidInput, err.Error(), nil)
+			return nil, agentcontract.NewAPIError(agentcontract.ErrInvalidInput, err.Error(), nil)
 		}
 	}
 
@@ -1071,7 +1217,7 @@ func call[Out any](ctx context.Context, c *client, method, path string, input an
 		response, err = attempt()
 	}
 	if err != nil {
-		return output, agentcontract.NewAPIError(
+		return nil, agentcontract.NewAPIError(
 			agentcontract.ErrInstanceUnavailable,
 			fmt.Sprintf("暂时无法连接本机的 Weave 工作区，请确认 App 已打开并核对端口: %s", err.Error()),
 			nil,
@@ -1084,32 +1230,44 @@ func call[Out any](ctx context.Context, c *client, method, path string, input an
 		response.Body.Close()
 		response, err = attempt()
 		if err != nil {
-			return output, agentcontract.NewAPIError(
+			return nil, agentcontract.NewAPIError(
 				agentcontract.ErrInstanceUnavailable,
 				fmt.Sprintf("暂时无法连接本机的 Weave 工作区，请确认 App 已打开并核对端口: %s", err.Error()),
 				nil,
 			)
 		}
 	}
-	defer response.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		_ = response.Body.Close()
+	}()
 
 	maxBytes := int64(agentcontract.DefaultLimits().MaxMCPResponseBytes)
 	raw, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
 	if err != nil {
-		return output, agentcontract.NewAPIError(agentcontract.ErrInstanceUnavailable, err.Error(), nil)
+		return nil, agentcontract.NewAPIError(agentcontract.ErrInstanceUnavailable, err.Error(), nil)
 	}
 	if int64(len(raw)) > maxBytes {
-		return output, agentcontract.NewAPIError(
+		return nil, agentcontract.NewAPIError(
 			agentcontract.ErrPayloadTooLarge,
 			fmt.Sprintf("Weave response exceeded maximum MCP response size of %d bytes", maxBytes),
 			map[string]any{"maxBytes": maxBytes},
 		)
 	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
-		if err := json.Unmarshal(raw, &output); err != nil {
-			return output, agentcontract.NewAPIError(agentcontract.ErrInternalError, err.Error(), nil)
-		}
-		return output, nil
+		return json.RawMessage(raw), nil
 	}
-	return output, parseAPIErrorBody(response.StatusCode, raw)
+	return nil, parseAPIErrorBody(response.StatusCode, raw)
+}
+
+func call[Out any](ctx context.Context, c *client, method, path string, input any) (Out, error) {
+	var output Out
+	raw, err := callRaw(ctx, c, method, path, input)
+	if err != nil {
+		return output, err
+	}
+	if err := json.Unmarshal(raw, &output); err != nil {
+		return output, agentcontract.NewAPIError(agentcontract.ErrInternalError, err.Error(), nil)
+	}
+	return output, nil
 }

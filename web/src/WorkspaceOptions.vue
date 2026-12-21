@@ -11,7 +11,21 @@ const props = defineProps<{
   filter: Filter; priority: PriorityFilter; owner: string; tasks: readonly Task[]; filtered: boolean
   visibleCount: number; overviewOpen?: boolean
 }>()
-const owners = computed(() => [...new Set(props.tasks.map(t => t.owner).filter(Boolean))].sort((a, b) => a.localeCompare(b, currentLocale.value)))
+const collators = new Map<string, Intl.Collator>()
+function getCollator(locale: string) {
+  let c = collators.get(locale)
+  if (!c) collators.set(locale, c = new Intl.Collator(locale))
+  return c
+}
+const owners = computed(() => {
+  const unique = new Set<string>()
+  const tasks = props.tasks
+  for (let i = 0; i < tasks.length; i++) {
+    const owner = tasks[i].owner
+    if (owner) unique.add(owner)
+  }
+  return [...unique].sort(getCollator(currentLocale.value).compare)
+})
 const emit = defineEmits<{
   filter: [Event, 'filter' | 'priority' | 'owner']; reset: []; overview: []; help: []; settings: []
 }>()

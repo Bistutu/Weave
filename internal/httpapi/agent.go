@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -37,9 +38,13 @@ type agentAccess struct {
 	AllowImages bool    `json:"allowImages,omitempty"`
 	Remember    bool    `json:"remember,omitempty"`
 	Token       string  `json:"token,omitempty"`
+	allowed     []int64
 }
 
 func (a agentAccess) allowedProjects() []int64 {
+	if len(a.allowed) > 0 {
+		return a.allowed
+	}
 	if len(a.ProjectIDs) > 0 {
 		return slices.Clone(a.ProjectIDs)
 	}
@@ -89,14 +94,16 @@ func (g *agentAuthorization) init(store *workspace.Store) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.lifetime, g.cancel = context.WithCancel(context.Background())
+	immutableIDs := slices.Clone(validIDs)
 	g.access = agentAccess{
 		Enabled:     true,
-		ProjectID:   validIDs[0],
-		ProjectIDs:  validIDs,
+		ProjectID:   immutableIDs[0],
+		ProjectIDs:  immutableIDs,
 		AllowWrite:  saved.AllowWrite,
 		AllowImages: saved.AllowImages,
 		Remember:    true,
 		Token:       saved.Token,
+		allowed:     immutableIDs,
 	}
 }
 
@@ -143,8 +150,10 @@ func (g *agentAuthorization) revokeProject(id int64) {
 		_ = g.persistLocked()
 		return
 	}
-	g.access.ProjectID = filtered[0]
-	g.access.ProjectIDs = filtered
+	immutableIDs := slices.Clone(filtered)
+	g.access.ProjectID = immutableIDs[0]
+	g.access.ProjectIDs = immutableIDs
+	g.access.allowed = immutableIDs
 	_ = g.persistLocked()
 }
 
@@ -248,10 +257,12 @@ func (g *agentAuthorization) set(ctx context.Context, store *workspace.Store, en
 	if err != nil {
 		return agentAccess{}, err
 	}
-	for _, pid := range ids {
-		if _, err := store.AgentProject(ctx, pid); err != nil {
-			return agentAccess{}, err
-		}
+	validIDs, err := store.FilterExistingProjects(ctx, ids)
+	if err != nil {
+		return agentAccess{}, err
+	}
+	if len(validIDs) != len(ids) {
+		return agentAccess{}, workspace.ErrNotFound
 	}
 	if remember && g.runtimeDir == "" {
 		return agentAccess{}, workspace.InvalidInput("内存工作区无法持久化保存 MCP 授权。")
@@ -266,14 +277,16 @@ func (g *agentAuthorization) set(ctx context.Context, store *workspace.Store, en
 	}
 	g.clear()
 	g.lifetime, g.cancel = context.WithCancel(context.Background())
+	immutableIDs := slices.Clone(ids)
 	g.access = agentAccess{
 		Enabled:     true,
-		ProjectID:   ids[0],
-		ProjectIDs:  ids,
+		ProjectID:   immutableIDs[0],
+		ProjectIDs:  immutableIDs,
 		AllowWrite:  allowWrite,
 		AllowImages: allowImages,
 		Remember:    remember,
 		Token:       token,
+		allowed:     immutableIDs,
 	}
 	if err := g.persistLocked(); err != nil {
 		g.clear()
@@ -659,14 +672,7 @@ func (a *routes) agentPatchTask(w http.ResponseWriter, r *http.Request, id int64
 	if !decode(w, r, &input) {
 		return
 	}
-	allowed := agentAllowedProjects(r)
-	// Resolve the task's project within allowed projects so multi-project grants work seamlessly.
-	detail, err := a.store.AgentTaskInProjects(r.Context(), allowed, id)
-	if err != nil {
-		agentReply(w, r, 0, nil, err)
-		return
-	}
-	change, err := a.store.PatchAgentTask(r.Context(), detail.ProjectID, id, input)
+	change, err := a.store.PatchAgentTaskInProjects(r.Context(), agentAllowedProjects(r), id, input)
 	a.agentResult(w, r, http.StatusOK, change, err)
 }
 
@@ -969,14 +975,113 @@ func (a *routes) reviewTask(w http.ResponseWriter, r *http.Request, id int64) {
 
 // --- Scoped per-project snapshot endpoint ---
 
+const (
+	maxCachedProjectSnapshots = 32
+	maxProjectSnapshotBytes   = 16 * 1024 * 1024
+)
+
+type projectSnapshotKey struct {
+	projectID int64
+	detail    bool
+}
+
+type projectSnapshotEntry struct {
+	projRev      int64
+	workspaceRev int64
+	etag         string
+	body         []byte
+}
+
+type projectSnapshotCache struct {
+	mu      sync.Mutex
+	entries map[projectSnapshotKey]*projectSnapshotEntry
+	order   []projectSnapshotKey
+}
+
+func (c *projectSnapshotCache) get(k projectSnapshotKey) *projectSnapshotEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		return nil
+	}
+	return c.entries[k]
+}
+
+func (c *projectSnapshotCache) put(k projectSnapshotKey, entry *projectSnapshotEntry) {
+	if len(entry.body) > maxProjectSnapshotBytes {
+		entry = &projectSnapshotEntry{
+			projRev:      entry.projRev,
+			workspaceRev: entry.workspaceRev,
+			etag:         entry.etag,
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[projectSnapshotKey]*projectSnapshotEntry)
+	}
+	if cur, ok := c.entries[k]; ok {
+		if cur.projRev > entry.projRev || (cur.projRev == entry.projRev && cur.workspaceRev > entry.workspaceRev) {
+			return
+		}
+		c.entries[k] = entry
+		return
+	}
+	if len(c.order) >= maxCachedProjectSnapshots {
+		oldest := c.order[0]
+		c.order = c.order[1:]
+		delete(c.entries, oldest)
+	}
+	c.entries[k] = entry
+	c.order = append(c.order, k)
+}
+
+func formatProjectETag(projectID, projRev int64, detail bool) string {
+	mode := "s"
+	if detail {
+		mode = "d"
+	}
+	return `"proj-` + strconv.FormatInt(projectID, 10) + `-` + mode + `-rev-` + strconv.FormatInt(projRev, 10) + `"`
+}
+
 func (a *routes) projectSnapshot(w http.ResponseWriter, r *http.Request, id int64) {
 	clientRevision, parseErr := strconv.ParseInt(r.URL.Query().Get("knownRevision"), 10, 64)
 	conditional := parseErr == nil && clientRevision >= 0
+	detail := r.URL.Query().Get("detail") == "1"
+	key := projectSnapshotKey{projectID: id, detail: detail}
+
+	projRev, revErr := a.store.ProjectRevision(r.Context(), id)
+	if revErr != nil {
+		result(w, http.StatusOK, nil, revErr)
+		return
+	}
+	etag := formatProjectETag(id, projRev, detail)
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.Header().Set("ETag", etag)
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	cached := a.projectCaches.get(key)
+	if cached != nil && cached.projRev == projRev {
+		if conditional && clientRevision == cached.workspaceRev {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if len(cached.body) > 0 {
+			w.Header().Set("ETag", cached.etag)
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Content-Length", strconv.Itoa(len(cached.body)))
+			if _, err := w.Write(cached.body); err != nil {
+				log.Printf("send response: %v", err)
+			}
+			return
+		}
+	}
+
 	var known []int64
 	if conditional {
 		known = []int64{clientRevision}
 	}
-	detail := r.URL.Query().Get("detail") == "1"
 	snap, changed, err := a.store.ProjectSnapshot(r.Context(), id, detail, known...)
 	if err != nil {
 		result(w, http.StatusOK, nil, err)
@@ -986,5 +1091,24 @@ func (a *routes) projectSnapshot(w http.ResponseWriter, r *http.Request, id int6
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, http.StatusOK, snap)
+	var encoded bytes.Buffer
+	encoded.Grow(len(snap.Tasks)*210 + 256)
+	if err := json.NewEncoder(&encoded).Encode(snap); err != nil {
+		result(w, http.StatusOK, nil, err)
+		return
+	}
+	body := slices.Clip(encoded.Bytes())
+	entry := &projectSnapshotEntry{
+		projRev:      projRev,
+		workspaceRev: snap.Revision,
+		etag:         etag,
+		body:         body,
+	}
+	a.projectCaches.put(key, entry)
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	if _, err := w.Write(body); err != nil {
+		log.Printf("send response: %v", err)
+	}
 }

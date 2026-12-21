@@ -12,7 +12,7 @@ const (
 	// HTTPProtocolVersion matches runtimeinfo.ProtocolVersion for the local HTTP API.
 	HTTPProtocolVersion = "2"
 	// SchemaVersion matches the current SQLite workspace schema version.
-	SchemaVersion = 13
+	SchemaVersion = 14
 	// ServerName is the MCP server identifier.
 	ServerName = "weave"
 	// ServerTitle is the human-readable MCP server title.

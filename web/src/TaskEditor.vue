@@ -14,7 +14,7 @@ import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, sha
 import EditorDialog from './EditorDialog.vue'
 import Icon from './Icon.vue'
 import { statuses, statusLabels } from './model'
-import type { Change, Project, Status, Task, TaskBatch, TaskVersion } from './model'
+import type { Change, Project, Status, Task, TaskBatch, TaskIndex, TaskVersion } from './model'
 import type { TaskDetails } from './taskUndo'
 import { inboxProjectName, taskDestination } from './taskCreation'
 import type { TaskDestination } from './taskCreation'
@@ -31,6 +31,7 @@ const loadConfirmation = () => import('./TaskEditorConfirmation.vue')
 const TaskEditorConfirmation = defineAsyncComponent(loadConfirmation)
 const props = defineProps<{
   task?: Task; destination?: TaskDestination; draftSlot: TaskDraftSlot; defaultStatus: Status; projects: Project[]; tasks: Task[]
+  taskIndex?: TaskIndex; projectIndex?: ReadonlyMap<number, Project>
   create: (batch: TaskBatch) => Promise<Change>
   update: (task: Task, details: TaskDetails) => Promise<Change | undefined>
   removeTask: (task: Task, descendants: TaskVersion[]) => Promise<Change | undefined>
@@ -64,7 +65,10 @@ type DetailKey = typeof detailChoices[number]['key']
 const content = ref<'existing' | DetailKey | undefined>(
   hasContent(form) || hasContent(original.value) ? 'existing' : undefined,
 )
-const branch = computed(() => branchId ? props.tasks.find(t => t.id === branchId) : undefined)
+const branch = computed(() => branchId ? (props.taskIndex?.tasks.get(branchId) ?? props.tasks.find(t => t.id === branchId)) : undefined)
+const branchLabel = computed(() => branch.value
+  ? ((props.projectIndex?.get(branch.value.projectId) ?? props.projects.find(p => p.id === branch.value!.projectId))?.name ?? '') + ' › ' + branch.value.title
+  : t('原分支已移除'))
 const inboxId = computed(() => props.projects.find(p => p.name === inboxProjectName)?.id)
 const selectedLocation = computed(() => form.location || (!task.value && inboxId.value) || 0)
 const target = computed(() => attempt.value ?? taskDestination(form.location, props.projects, branch.value, !task.value))
@@ -157,7 +161,7 @@ function applyReload(current: Task, keepChanges: boolean) {
         <div class="task-editor-meta">
           <label class="field task-editor-location"><span>{{ t(branchId ? '位置' : '项目') }}</span>
             <select :value="selectedLocation" required @change="form.location = +fieldValue($event)">
-              <option v-if="branchId" :value="-branchId" :disabled="!branch">{{ branch ? (projects.find(p => p.id === branch?.projectId)?.name ?? '') + ' › ' + branch.title : t('原分支已移除') }}</option>
+              <option v-if="branchId" :value="-branchId" :disabled="!branch">{{ branchLabel }}</option>
               <option v-if="!task && !inboxId" :value="0">{{ t(inboxProjectName) }}</option>
               <option v-for="project in projects" :key="project.id" :value="project.id">{{ project.name }}</option>
             </select>
@@ -172,7 +176,7 @@ function applyReload(current: Task, keepChanges: boolean) {
           </label>
         </div>
         <small v-if="!target" class="field-hint" role="status">{{ t('请选择新任务的位置。') }}</small>
-        <TaskEditorDetails v-if="content" :form :initial="original" :initial-detail="content === 'existing' ? undefined : content" :task-id="task?.id" :tasks :projects>
+        <TaskEditorDetails v-if="content" :form :initial="original" :initial-detail="content === 'existing' ? undefined : content" :task-id="task?.id" :tasks :projects :task-index :project-index>
           <TaskEditorMarksField :form />
         </TaskEditorDetails>
         <div v-else class="task-detail-options" role="group" :aria-label="t('可添加内容')">

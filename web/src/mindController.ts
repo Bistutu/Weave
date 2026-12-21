@@ -386,11 +386,11 @@ export function createMindController(s: MindState) {
     event.preventDefault()
     const modReady = marqueeMod ? Promise.resolve(marqueeMod) : import('./canvasMarquee.ts').then(m => marqueeMod = m)
     const start = { x: event.clientX, y: event.clientY }
+    const vpRect = el.getBoundingClientRect()
     let moved = false
     let lastClient = start
     const applyHits = (mod: typeof import('./canvasMarquee.ts'), current: Point) => {
       const rect = mod.normalizeMarqueeRect(start, current)
-      const vpRect = el.getBoundingClientRect()
       const box = mod.clientRectToSceneBox(
         rect,
         { x: vpRect.left, y: vpRect.top },
@@ -412,7 +412,6 @@ export function createMindController(s: MindState) {
       const width = Math.abs(clientX - start.x), height = Math.abs(clientY - start.y)
       if (!moved && width + height <= 4) return
       moved = true
-      const vpRect = el.getBoundingClientRect()
       s.marquee.value = {
         left: x - vpRect.left + el.scrollLeft,
         top: y - vpRect.top + el.scrollTop,

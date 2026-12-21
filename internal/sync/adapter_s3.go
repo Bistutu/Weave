@@ -14,6 +14,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,6 +43,10 @@ type S3Adapter struct {
 	usePathStyle bool
 	client       *http.Client
 	now          func() time.Time
+
+	signMu       sync.Mutex
+	cachedDate   string
+	cachedSignK  []byte
 }
 
 // NewS3Adapter validates options and constructs an S3Adapter.
@@ -93,6 +98,21 @@ func NewS3Adapter(opts S3Options) (*S3Adapter, error) {
 		client:       client,
 		now:          nowFn,
 	}, nil
+}
+
+func (a *S3Adapter) signingKey(dateStamp string) []byte {
+	a.signMu.Lock()
+	defer a.signMu.Unlock()
+	if a.cachedDate == dateStamp && len(a.cachedSignK) > 0 {
+		return a.cachedSignK
+	}
+	kDate := hmacSHA256([]byte("AWS4"+a.secretKey), []byte(dateStamp))
+	kRegion := hmacSHA256(kDate, []byte(a.region))
+	kService := hmacSHA256(kRegion, []byte("s3"))
+	kSigning := hmacSHA256(kService, []byte("aws4_request"))
+	a.cachedDate = dateStamp
+	a.cachedSignK = kSigning
+	return kSigning
 }
 
 func (a *S3Adapter) objectURL(relPath string) (*url.URL, error) {
@@ -167,10 +187,7 @@ func (a *S3Adapter) signAWSV4(req *http.Request, payloadHash string, ts time.Tim
 		hex.EncodeToString(reqHash[:]),
 	}, "\n")
 
-	kDate := hmacSHA256([]byte("AWS4"+a.secretKey), []byte(dateStamp))
-	kRegion := hmacSHA256(kDate, []byte(a.region))
-	kService := hmacSHA256(kRegion, []byte("s3"))
-	kSigning := hmacSHA256(kService, []byte("aws4_request"))
+	kSigning := a.signingKey(dateStamp)
 	signature := hex.EncodeToString(hmacSHA256(kSigning, []byte(stringToSign)))
 
 	authHeader := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
@@ -254,12 +271,14 @@ func (a *S3Adapter) ReadFile(ctx context.Context, relPath string) ([]byte, error
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
+		drainBody(resp.Body)
 		return nil, ErrNotFound
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		drainBody(resp.Body)
 		return nil, fmt.Errorf("s3 GET %s: status %d", u.Path, resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 32*1024*1024))
+	return readBounded(resp.Body, maxSyncReadBytes, "s3 GET "+relPath)
 }
 
 // WriteFile uploads relPath via SigV4-signed PUT.

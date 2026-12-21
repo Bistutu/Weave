@@ -100,27 +100,62 @@ const activeSavedView = computed(() => savedViews.value.find(v => v.id === activ
 const sparkline = computed(() => buildSparklineGeometry(analyticsData.value?.dailyCompleted ?? [], 280, 56))
 const topAnalyticsTags = computed(() => (analyticsData.value?.tagCounts ?? []).slice(0, 6))
 
+const defaultSectionLimit = 100
+const sectionLimits = ref<Record<string, number>>({})
+function limitFor(key: string) {
+  return sectionLimits.value[key] ?? defaultSectionLimit
+}
+function expandSection(key: string) {
+  sectionLimits.value = { ...sectionLimits.value, [key]: limitFor(key) + 200 }
+}
+
+interface DailyRowItem {
+  task: Task
+  state: ReturnType<typeof taskState>
+  project?: Project
+  inherited: boolean
+}
+function enrichTasks(tasks: readonly Task[], limit: number): { items: DailyRowItem[]; total: number; hidden: number } {
+  const total = tasks.length
+  const count = Math.min(total, limit)
+  const items: DailyRowItem[] = new Array(count)
+  for (let i = 0; i < count; i++) {
+    const task = tasks[i]
+    const indexed = props.index.tasks.get(task.id) ?? task
+    items[i] = {
+      task,
+      state: taskState(indexed, props.index),
+      project: props.projects.get(task.projectId),
+      inherited: inheritsCompletion(task, props.index),
+    }
+  }
+  return { items, total, hidden: total - count }
+}
+
+const customFilterRows = computed(() =>
+  enrichTasks(customFilterData.value?.tasks ?? [], limitFor('custom')))
+
 const todaySections = computed(() => {
   const d = todayData.value
   if (!d) return []
   return [
-    { key: 'overdue', label: t('已逾期'), tone: 'blocked', tasks: d.overdue ?? [] },
-    { key: 'dueToday', label: t('今日到期'), tone: 'waiting', tasks: d.dueToday ?? [] },
-    { key: 'doing', label: t('进行中'), tone: 'doing', tasks: d.doing ?? [] },
-    { key: 'review', label: t('待验收'), tone: 'review', tasks: d.review ?? [] },
-    { key: 'readyLeaves', label: t('可立即开始'), tone: 'todo', tasks: d.readyLeaves ?? [] },
-  ].filter(s => s.tasks.length > 0)
+    { key: 'overdue', label: t('已逾期'), tone: 'blocked', ...enrichTasks(d.overdue ?? [], limitFor('today:overdue')) },
+    { key: 'dueToday', label: t('今日到期'), tone: 'waiting', ...enrichTasks(d.dueToday ?? [], limitFor('today:dueToday')) },
+    { key: 'doing', label: t('进行中'), tone: 'doing', ...enrichTasks(d.doing ?? [], limitFor('today:doing')) },
+    { key: 'review', label: t('待验收'), tone: 'review', ...enrichTasks(d.review ?? [], limitFor('today:review')) },
+    { key: 'readyLeaves', label: t('可立即开始'), tone: 'todo', ...enrichTasks(d.readyLeaves ?? [], limitFor('today:readyLeaves')) },
+  ].filter(s => s.total > 0)
 })
 
 const reviewSections = computed(() => {
   const d = reviewData.value
   if (!d) return []
   return [
-    { key: 'completedRecently', label: t('近期已完成'), tone: 'done', tasks: d.completedRecently ?? [] },
-    { key: 'blocked', label: t('受阻任务'), tone: 'blocked', tasks: d.blocked ?? [] },
-    { key: 'waiting', label: t('等待中'), tone: 'waiting', tasks: d.waiting ?? [] },
-    { key: 'overdue', label: t('已逾期'), tone: 'blocked', tasks: d.overdue ?? [] },
-  ].filter(s => s.tasks.length > 0)
+    { key: 'completedRecently', label: t('近期已完成'), tone: 'done', ...enrichTasks(d.completedRecently ?? [], limitFor('review:completedRecently')) },
+    { key: 'blocked', label: t('受阻任务'), tone: 'blocked', ...enrichTasks(d.blocked ?? [], limitFor('review:blocked')) },
+    { key: 'waiting', label: t('等待中'), tone: 'waiting', ...enrichTasks(d.waiting ?? [], limitFor('review:waiting')) },
+    { key: 'overdue', label: t('已逾期'), tone: 'blocked', ...enrichTasks(d.overdue ?? [], limitFor('review:overdue')) },
+  ].filter(s => s.total > 0)
 })
 
 function openSavedView(id: number) {
@@ -184,11 +219,6 @@ async function removeSavedView(id: number) {
 function toggleTaskDone(task: Task) {
   if (props.busy || inheritsCompletion(task, props.index)) return
   emit('status', task, toggledCompletion(task.status))
-}
-
-function stateOf(task: Task) {
-  const indexed = props.index.tasks.get(task.id) ?? task
-  return taskState(indexed, props.index)
 }
 </script>
 
@@ -277,20 +307,20 @@ function stateOf(task: Task) {
             </button>
           </div>
         </div>
-        <div v-if="customFilterData.tasks.length" class="daily-list">
-          <div v-for="task in customFilterData.tasks" :key="task.id" class="daily-row"
-            :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="stateOf(task)"
+        <div v-if="customFilterRows.items.length" class="daily-list">
+          <div v-for="{ task, state, project, inherited } in customFilterRows.items" :key="task.id" class="daily-row"
+            :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="state"
             @click="emit('select', task.id)">
             <button type="button" class="daily-check" :aria-label="t('切换完成状态') + ' ' + task.title"
-              :disabled="busy || inheritsCompletion(task, index)" @click.stop="toggleTaskDone(task)">
-              <Icon :name="stateOf(task)" :size="15" />
+              :disabled="busy || inherited" @click.stop="toggleTaskDone(task)">
+              <Icon :name="state" :size="15" />
             </button>
             <div class="daily-row-main">
               <span class="daily-row-title">{{ task.title }}</span>
               <span class="daily-row-meta">
-                <span v-if="stateOf(task) !== 'todo'" class="task-state" :data-state="stateOf(task)">{{ t(statusLabels[stateOf(task)]) }}</span>
-                <span v-if="projects.get(task.projectId)" class="inline-project">
-                  <i :data-color="projects.get(task.projectId)!.color"></i>{{ projects.get(task.projectId)!.name }}
+                <span v-if="state !== 'todo'" class="task-state" :data-state="state">{{ t(statusLabels[state]) }}</span>
+                <span v-if="project" class="inline-project">
+                  <i :data-color="project.color"></i>{{ project.name }}
                 </span>
                 <span v-if="task.dueAt" class="daily-due" :class="{ overdue: isDateOverdue(task.dueAt) && task.status !== 'done' }">
                   {{ formatShortDate(task.dueAt) }}
@@ -305,7 +335,7 @@ function stateOf(task: Task) {
               </span>
             </div>
             <div class="daily-row-actions">
-              <button v-if="stateOf(task) !== 'done'" type="button" class="icon-button daily-focus-btn" :aria-label="t('开始专注')"
+              <button v-if="state !== 'done'" type="button" class="icon-button daily-focus-btn" :aria-label="t('开始专注')"
                 :title="t('开始专注')" @click.stop="emit('startFocus', task.id)">
                 <Icon name="timer" :size="14" />
               </button>
@@ -315,6 +345,8 @@ function stateOf(task: Task) {
               </button>
             </div>
           </div>
+          <button v-if="customFilterRows.hidden > 0" type="button" class="button quiet daily-expand-btn"
+            @click="expandSection('custom')">+{{ customFilterRows.hidden }}</button>
         </div>
         <p v-else class="daily-empty">{{ t('没有符合该筛选表达式的任务') }}</p>
       </template>
@@ -334,20 +366,20 @@ function stateOf(task: Task) {
         </div>
         <template v-if="todaySections.length">
           <section v-for="sec in todaySections" :key="sec.key" class="daily-section" :data-daily-section="sec.key">
-            <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.tasks.length }}</small></h3>
+            <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.total }}</small></h3>
             <div class="daily-list">
-              <div v-for="task in sec.tasks" :key="task.id" class="daily-row"
-                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="stateOf(task)"
+              <div v-for="{ task, state, project, inherited } in sec.items" :key="task.id" class="daily-row"
+                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="state"
                 @click="emit('select', task.id)">
                 <button type="button" class="daily-check" :aria-label="t('切换完成状态') + ' ' + task.title"
-                  :disabled="busy || inheritsCompletion(task, index)" @click.stop="toggleTaskDone(task)">
-                  <Icon :name="stateOf(task)" :size="15" />
+                  :disabled="busy || inherited" @click.stop="toggleTaskDone(task)">
+                  <Icon :name="state" :size="15" />
                 </button>
                 <div class="daily-row-main">
                   <span class="daily-row-title">{{ task.title }}</span>
                   <span class="daily-row-meta">
-                    <span v-if="projects.get(task.projectId)" class="inline-project">
-                      <i :data-color="projects.get(task.projectId)!.color"></i>{{ projects.get(task.projectId)!.name }}
+                    <span v-if="project" class="inline-project">
+                      <i :data-color="project.color"></i>{{ project.name }}
                     </span>
                     <span v-if="task.dueAt" class="daily-due" :class="{ overdue: isDateOverdue(task.dueAt) && task.status !== 'done' }">
                       {{ formatShortDate(task.dueAt) }}
@@ -362,7 +394,7 @@ function stateOf(task: Task) {
                   </span>
                 </div>
                 <div class="daily-row-actions">
-                  <button v-if="stateOf(task) !== 'done'" type="button" class="icon-button daily-focus-btn" :aria-label="t('开始专注')"
+                  <button v-if="state !== 'done'" type="button" class="icon-button daily-focus-btn" :aria-label="t('开始专注')"
                     :title="t('开始专注')" @click.stop="emit('startFocus', task.id)">
                     <Icon name="timer" :size="14" />
                   </button>
@@ -372,6 +404,8 @@ function stateOf(task: Task) {
                   </button>
                 </div>
               </div>
+              <button v-if="sec.hidden > 0" type="button" class="button quiet daily-expand-btn"
+                @click="expandSection('today:' + sec.key)">+{{ sec.hidden }}</button>
             </div>
           </section>
         </template>
@@ -426,21 +460,21 @@ function stateOf(task: Task) {
         </section>
         <template v-if="reviewSections.length">
           <section v-for="sec in reviewSections" :key="sec.key" class="daily-section" :data-daily-section="sec.key">
-            <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.tasks.length }}</small></h3>
+            <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.total }}</small></h3>
             <div class="daily-list">
-              <div v-for="task in sec.tasks" :key="task.id" class="daily-row"
-                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="stateOf(task)"
+              <div v-for="{ task, state, project, inherited } in sec.items" :key="task.id" class="daily-row"
+                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="state"
                 @click="emit('select', task.id)">
                 <button type="button" class="daily-check" :aria-label="t('切换完成状态') + ' ' + task.title"
-                  :disabled="busy || inheritsCompletion(task, index)" @click.stop="toggleTaskDone(task)">
-                  <Icon :name="stateOf(task)" :size="15" />
+                  :disabled="busy || inherited" @click.stop="toggleTaskDone(task)">
+                  <Icon :name="state" :size="15" />
                 </button>
                 <div class="daily-row-main">
                   <span class="daily-row-title">{{ task.title }}</span>
                   <span class="daily-row-meta">
-                    <span class="task-state" :data-state="stateOf(task)">{{ t(statusLabels[stateOf(task)]) }}</span>
-                    <span v-if="projects.get(task.projectId)" class="inline-project">
-                      <i :data-color="projects.get(task.projectId)!.color"></i>{{ projects.get(task.projectId)!.name }}
+                    <span class="task-state" :data-state="state">{{ t(statusLabels[state]) }}</span>
+                    <span v-if="project" class="inline-project">
+                      <i :data-color="project.color"></i>{{ project.name }}
                     </span>
                     <span v-if="task.completedAt" class="daily-due">{{ formatShortDate(task.completedAt) }}</span>
                     <span v-else-if="task.dueAt" class="daily-due" :class="{ overdue: isDateOverdue(task.dueAt) && task.status !== 'done' }">
@@ -452,7 +486,7 @@ function stateOf(task: Task) {
                   </span>
                 </div>
                 <div class="daily-row-actions">
-                  <button v-if="stateOf(task) !== 'done'" type="button" class="icon-button daily-focus-btn" :aria-label="t('开始专注')"
+                  <button v-if="state !== 'done'" type="button" class="icon-button daily-focus-btn" :aria-label="t('开始专注')"
                     :title="t('开始专注')" @click.stop="emit('startFocus', task.id)">
                     <Icon name="timer" :size="14" />
                   </button>
@@ -462,6 +496,8 @@ function stateOf(task: Task) {
                   </button>
                 </div>
               </div>
+              <button v-if="sec.hidden > 0" type="button" class="button quiet daily-expand-btn"
+                @click="expandSection('review:' + sec.key)">+{{ sec.hidden }}</button>
             </div>
           </section>
         </template>
@@ -668,8 +704,10 @@ button.daily-stat:disabled strong { opacity: .48; }
   border-radius: var(--ui-radius-card);
   background: var(--ui-paper);
   cursor: pointer;
+  contain: layout style;
   transition: background-color .14s ease, border-color .14s ease;
 }
+.daily-expand-btn { justify-self: start; min-height: 30px; padding: 0 12px; font-size: 12px; }
 .daily-row:hover { background: var(--ui-hover); border-color: var(--ui-line); }
 .daily-row.selected { background: var(--ui-selection); border-color: color-mix(in srgb, var(--ui-brand) 45%, transparent); }
 .daily-check {

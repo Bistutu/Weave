@@ -198,12 +198,15 @@ func (s *Store) createPlan(ctx context.Context, input PlanInput, scope int64) (C
 			}
 			for offset, sibling := range siblings {
 				item := input.Items[sibling]
-				task, err := insertTaskWithSortKey(ctx, tx, item.Title, item.fields(projectID), parentID, first+int64(offset)*gap, sortKeys[offset])
+				task, err := insertTaskWithSortKey(ctx, tx, s.fts5, item.Title, item.fields(projectID), parentID, first+int64(offset)*gap, sortKeys[offset])
 				if err != nil {
 					return Change{}, err
 				}
 				change.Tasks[sibling] = task
 			}
+		}
+		if err := validatePlanKeyCycles(input.Items, keys); err != nil {
+			return Change{}, err
 		}
 		for index, item := range input.Items {
 			if len(item.DependsOnKeys) == 0 {
@@ -216,15 +219,46 @@ func (s *Store) createPlan(ctx context.Context, input PlanInput, scope int64) (C
 			}
 			task.DependsOn = append(task.DependsOn, added...)
 			slices.Sort(task.DependsOn)
-			fields := item.fields(projectID)
-			fields.DependsOn = task.DependsOn
-			if err := validateReferences(ctx, tx, task.ID, fields); err != nil {
-				return Change{}, err
-			}
 			if err := insertEdges(ctx, tx, task.ID, added); err != nil {
 				return Change{}, err
 			}
 		}
 		return change, saveCreationReceipt(ctx, tx, input.RequestID, fingerprint[:], change.Tasks)
 	})
+}
+
+func validatePlanKeyCycles(items []PlanItem, keys map[string]int) error {
+	// Plan items only depend on preexisting DB tasks (no outgoing edges into the plan)
+	// or other plan items via DependsOnKeys, so plan-internal acyclicity is pure in-memory O(V+E).
+	indeg := make([]int, len(items))
+	adj := make([][]int, len(items))
+	for i, item := range items {
+		for _, depKey := range item.DependsOnKeys {
+			j := keys[depKey]
+			adj[j] = append(adj[j], i)
+			indeg[i]++
+		}
+	}
+	queue := make([]int, 0, len(items))
+	for i, d := range indeg {
+		if d == 0 {
+			queue = append(queue, i)
+		}
+	}
+	visited := 0
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		visited++
+		for _, v := range adj[u] {
+			indeg[v]--
+			if indeg[v] == 0 {
+				queue = append(queue, v)
+			}
+		}
+	}
+	if visited != len(items) {
+		return InvalidInput("这项依赖会形成循环，请选择其他前置任务。")
+	}
+	return nil
 }

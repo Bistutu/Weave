@@ -27,11 +27,23 @@ const width = ref(232)
 const canDrop = ref(false)
 const dropTarget = ref<{ taskId: number; position: 'before' | 'after' } | null>(null)
 const focused = ref<number | null>(null)
+const pendingIds = computed<ReadonlySet<number>>(prev => {
+  const pending = props.index.pending
+  if (!pending.size) return prev?.size === 0 ? prev : new Set()
+  const ids: number[] = []
+  for (let i = 0; i < props.tasks.length; i++) {
+    const id = props.tasks[i].id
+    if (pending.has(id)) ids.push(id)
+  }
+  if (prev && prev.size === ids.length && ids.every(id => prev.has(id))) return prev
+  return new Set(ids)
+})
 const layout = computed(() => {
+  const pending = pendingIds.value
   let bottom = 0
   const rows = new Map<number, number>()
   const cards = props.tasks.map((task, index) => {
-    const minimum = (props.index.pending.has(task.id) ? 60 : 40) + props.cardFontSize +
+    const minimum = (pending.has(task.id) ? 60 : 40) + props.cardFontSize +
       (hasCardMarkers(task) ? cardMarkersHeight : 0)
     const height = cardTitleHeight(task.title, width.value, minimum, props.cardFontSize)
     const card = { task, top: bottom, height }
@@ -249,7 +261,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
           :data-task="task.id" :data-state="taskState(task, index)"
           :data-drop-position="dropTarget?.taskId === task.id ? dropTarget.position : undefined"
           :title="inheritsCompletion(task, index) ? task.title + ' · ' + t('随上级任务完成') : task.title" data-testid="board-card" :aria-pressed="selected === task.id"
-          :class="{ selected: selected === task.id }" :style="{ top: cardTop + 'px', height: height + 'px' }"
+          :class="{ selected: selected === task.id }" :style="{ transform: 'translateY(' + cardTop + 'px)', height: height + 'px' }"
           @click="emit('select', task.id)" @dragstart="startDrag($event, task)" @dragend="emit('start', null)">
           <span v-if="index.pending.has(task.id)" class="task-state"><Icon name="blocked" :size="14" />{{ t('受阻') }}</span>
           <span class="board-title">{{ task.title }}</span>

@@ -96,53 +96,74 @@ func isCaseInvariantNonASCII(s string) bool {
 }
 
 // appendSearchSQLFilter pushes exact, zero-false-negative pre-filters into SQLite
-// so large workspaces (5,000+ tasks) avoid crossing CGO for non-matching rows.
-// When useFTS5 is true, >= 3-rune terms route to the FTS5 trigram index while
-// < 3-rune terms (e.g. short CJK "同步", "发布") stay on normalized instr()/LIKE.
-func appendSearchSQLFilter(clauses *[]string, args *[]any, terms []searchTerm, useFTS5 bool) {
+// with zero OR ... GLOB full-table scans:
+//   - >= 3-rune terms route directly to the normalized internal-content tasks_fts trigram index.
+//   - Pure 2-rune CJK terms route to the task_cjk_bigrams WITHOUT ROWID inverted index.
+//   - #id terms expand into <= 19 disjoint INTEGER PRIMARY KEY [lo, hi] intervals
+//     UNIONed with normalized tasks_fts (or instr() only for 2-rune "#1".."#9").
+//   - Other < 3-rune terms fall back to normalized instr() on task_bodies join.
+func appendSearchSQLFilter(clauses *[]string, args *[]any, terms []searchTerm, useFTS5 bool, maxID int64) {
+	const allFieldsConcat = "(t.title || char(10) || COALESCE(b.notes, '') || char(10) || t.owner || char(10) || t.markers || char(10) || t.tags || char(10) || COALESCE(b.link, '') || char(10) || COALESCE(b.links, '[]'))"
 	const fullWidthGlob = "*[\uFF01-\uFF5E\u0130\u212A]*"
-	const allFieldsConcat = "(title || char(10) || notes || char(10) || owner || char(10) || markers || char(10) || tags || char(10) || link || char(10) || links)"
-	const allFieldsGlob = "(title || notes || owner || markers || tags || link || links)"
 
-	// First pass: FTS5 trigram clauses for eligible >= 3-rune terms when FTS5 is available.
+	// First pass: normalized FTS5 trigram clauses for all >= 3-rune non-#id terms.
 	if useFTS5 {
 		for _, term := range terms {
 			if !canRouteToFTS5(term) {
 				continue
 			}
 			literal := fts5PhraseLiteral(term.text)
-			if isCaseInvariantNonASCII(term.text) {
-				*clauses = append(*clauses, "id IN (SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ?)")
-				*args = append(*args, literal)
-			} else {
-				*clauses = append(*clauses, "(id IN (SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ?) OR "+allFieldsGlob+" GLOB ?)")
-				*args = append(*args, literal, fullWidthGlob)
-			}
+			*clauses = append(*clauses, "t.id IN (SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ?)")
+			*args = append(*args, literal)
 		}
 	}
 
-	// Second pass: short (< 3 rune) or fallback case-invariant non-ASCII terms via fast instr().
+	// Second pass: 2-rune pure CJK terms via task_cjk_bigrams inverted index.
 	for _, term := range terms {
 		if useFTS5 && canRouteToFTS5(term) {
 			continue
 		}
-		if term.idPrefix == "" && isCaseInvariantNonASCII(term.text) {
-			*clauses = append(*clauses, `(instr(title, ?) > 0 OR (notes != '' AND instr(notes, ?) > 0) OR (owner != '' AND instr(owner, ?) > 0) OR (markers != '' AND instr(markers, ?) > 0) OR (tags != '[]' AND instr(tags, ?) > 0) OR (link != '' AND instr(link, ?) > 0) OR (links != '[]' AND instr(links, ?) > 0))`)
-			*args = append(*args, term.text, term.text, term.text, term.text, term.text, term.text, term.text)
+		if term.idPrefix == "" && isPureCJKBigram(term.text) {
+			*clauses = append(*clauses, "t.id IN (SELECT task_id FROM task_cjk_bigrams WHERE bigram = ?)")
+			*args = append(*args, term.text)
 		}
 	}
 
-	// Third pass: #id terms and short/fallback pure ASCII terms via lower() + full-width guard.
+	// Third pass: #id terms (PK interval UNION normalized FTS5) and fallback short terms.
 	for _, term := range terms {
 		if useFTS5 && canRouteToFTS5(term) {
+			continue
+		}
+		if term.idPrefix == "" && isPureCJKBigram(term.text) {
 			continue
 		}
 		switch {
 		case term.idPrefix != "":
-			*clauses = append(*clauses, "(CAST(id AS TEXT) LIKE ? OR instr(lower("+allFieldsConcat+"), ?) > 0 OR "+allFieldsGlob+" GLOB ?)")
-			*args = append(*args, term.idPrefix+"%", term.text, fullWidthGlob)
+			ranges := idPrefixRanges(term.idPrefix, maxID)
+			branches := make([]string, 0, len(ranges)+1)
+			for _, r := range ranges {
+				branches = append(branches, "SELECT id FROM tasks WHERE id BETWEEN ? AND ?")
+				*args = append(*args, r[0], r[1])
+			}
+			if useFTS5 && utf8.RuneCountInString(term.text) >= 3 {
+				branches = append(branches, "SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ?")
+				*args = append(*args, fts5PhraseLiteral(term.text))
+				*clauses = append(*clauses, "t.id IN ("+strings.Join(branches, " UNION ")+")")
+			} else {
+				// 2-rune #1..#9 or non-FTS5 fallback: union PK intervals with text match.
+				if len(ranges) > 0 {
+					idBranch := "t.id IN (" + strings.Join(branches[:len(ranges)], " UNION ") + ")"
+					*clauses = append(*clauses, "("+idBranch+" OR instr(lower("+allFieldsConcat+"), ?) > 0 OR "+allFieldsConcat+" GLOB ?)")
+				} else {
+					*clauses = append(*clauses, "(instr(lower("+allFieldsConcat+"), ?) > 0 OR "+allFieldsConcat+" GLOB ?)")
+				}
+				*args = append(*args, term.text, fullWidthGlob)
+			}
+		case isCaseInvariantNonASCII(term.text):
+			*clauses = append(*clauses, `(instr(t.title, ?) > 0 OR (COALESCE(b.notes, '') != '' AND instr(b.notes, ?) > 0) OR (t.owner != '' AND instr(t.owner, ?) > 0) OR (t.markers != '' AND instr(t.markers, ?) > 0) OR (t.tags != '[]' AND instr(t.tags, ?) > 0) OR (COALESCE(b.link, '') != '' AND instr(b.link, ?) > 0) OR (COALESCE(b.links, '[]') != '[]' AND instr(b.links, ?) > 0))`)
+			*args = append(*args, term.text, term.text, term.text, term.text, term.text, term.text, term.text)
 		case isPureASCII(term.text):
-			*clauses = append(*clauses, "(instr(lower("+allFieldsConcat+"), ?) > 0 OR "+allFieldsGlob+" GLOB ?)")
+			*clauses = append(*clauses, "(instr(lower("+allFieldsConcat+"), ?) > 0 OR "+allFieldsConcat+" GLOB ?)")
 			*args = append(*args, term.text, fullWidthGlob)
 		}
 	}
@@ -179,6 +200,120 @@ func parseSearchTerms(raw string) ([]searchTerm, string, error) {
 func isASCIIDigits(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func matchTaskDirect(t Task, terms []searchTerm) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	var (
+		idStr       string
+		lowerTitle  string
+		lowerNotes  string
+		lowerOwner  string
+		lowerLink   string
+		titleReady  bool
+		notesReady  bool
+		ownerReady  bool
+		linkReady   bool
+		markersNorm []string
+		tagsNorm    []string
+		linksNorm   []string
+		idReady     bool
+		mReady      bool
+		tgReady     bool
+		lkReady     bool
+	)
+	for _, term := range terms {
+		matched := false
+		if term.idPrefix != "" {
+			if !idReady {
+				idStr = strconv.FormatInt(t.ID, 10)
+				idReady = true
+			}
+			matched = strings.HasPrefix(idStr, term.idPrefix)
+		}
+		if !matched && t.Title != "" {
+			if !titleReady {
+				lowerTitle = normalizeSearchText(t.Title)
+				titleReady = true
+			}
+			matched = strings.Contains(lowerTitle, term.text)
+		}
+		if !matched && t.Notes != "" {
+			if !notesReady {
+				lowerNotes = normalizeSearchText(t.Notes)
+				notesReady = true
+			}
+			matched = strings.Contains(lowerNotes, term.text)
+		}
+		if !matched && t.Owner != "" {
+			if !ownerReady {
+				lowerOwner = normalizeSearchText(t.Owner)
+				ownerReady = true
+			}
+			matched = strings.Contains(lowerOwner, term.text)
+		}
+		if !matched && len(t.Markers) > 0 {
+			if !mReady {
+				markersNorm = make([]string, len(t.Markers))
+				for i, m := range t.Markers {
+					markersNorm[i] = normalizeSearchText(m)
+				}
+				mReady = true
+			}
+			for _, m := range markersNorm {
+				if strings.Contains(m, term.text) {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched && len(t.Tags) > 0 {
+			if !tgReady {
+				tagsNorm = make([]string, len(t.Tags))
+				for i, tg := range t.Tags {
+					tagsNorm[i] = normalizeSearchText(tg)
+				}
+				tgReady = true
+			}
+			for _, tg := range tagsNorm {
+				if strings.Contains(tg, term.text) {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched && t.Link != "" {
+			if !linkReady {
+				lowerLink = normalizeSearchText(t.Link)
+				linkReady = true
+			}
+			matched = strings.Contains(lowerLink, term.text)
+		}
+		if !matched && len(t.Links) > 0 {
+			if !lkReady {
+				linksNorm = make([]string, 0, len(t.Links)*2)
+				for _, entry := range t.Links {
+					linksNorm = append(linksNorm, normalizeSearchText(entry.URL))
+					if entry.Label != "" {
+						linksNorm = append(linksNorm, normalizeSearchText(entry.Label))
+					}
+				}
+				lkReady = true
+			}
+			for _, s := range linksNorm {
+				if strings.Contains(s, term.text) {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
 			return false
 		}
 	}
@@ -422,15 +557,22 @@ func (s *Store) Search(ctx context.Context, rawQuery string, projectID int64) (S
 	var clauses []string
 	var args []any
 	if projectID != 0 {
-		clauses = append(clauses, "project_id = ?")
+		clauses = append(clauses, "t.project_id = ?")
 		args = append(args, projectID)
 	}
-	appendSearchSQLFilter(&clauses, &args, terms, s.fts5)
-	q := "SELECT id, project_id, title, notes, owner, markers, tags, link, links FROM tasks"
+	maxID := int64(0)
+	for _, term := range terms {
+		if term.idPrefix != "" {
+			_ = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) FROM tasks").Scan(&maxID)
+			break
+		}
+	}
+	appendSearchSQLFilter(&clauses, &args, terms, s.fts5, maxID)
+	q := "SELECT t.id, t.project_id, t.title, COALESCE(b.notes, ''), t.owner, t.markers, t.tags, COALESCE(b.link, ''), COALESCE(b.links, '[]') FROM " + taskDetailJoin
 	if len(clauses) > 0 {
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
-	q += " ORDER BY id"
+	q += " ORDER BY t.id"
 	rows, err := tx.QueryContext(ctx, q, args...)
 	if err != nil {
 		return SearchResult{}, err

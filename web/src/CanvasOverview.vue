@@ -14,29 +14,39 @@ const surface = ref<HTMLElement>()
 const canvas = ref<HTMLCanvasElement>()
 const viewfinder = ref<HTMLElement>()
 const dragging = ref(false)
-const width = computed(() => Math.max(1, props.frame.width, props.extent.width))
-const height = computed(() => Math.max(1, props.frame.height, props.extent.height))
+const overviewOrigin: Point = { x: 0, y: 0 }
+const sceneWidth = computed(() => Math.max(1, props.scene.width))
+const sceneHeight = computed(() => Math.max(1, props.scene.height))
 const origin = computed<Point>(previous => {
   const next = props.origin
   return previous?.x === next.x && previous.y === next.y ? previous : next
 })
-const projection = computed(() => projectOverview(props.scene, origin.value, props.zoom, { width: width.value, height: height.value }))
+// Project strictly in scene space so pinch-zoom and scrolling only move the CSS viewport marker (zero O(N+E) work per zoom frame).
+const projection = computed(() => projectOverview(props.scene, overviewOrigin, 1, { width: sceneWidth.value, height: sceneHeight.value }))
 const minimumMarker = 4
 const percent = (value: number, extent: number) => 100 * value / extent + '%'
 const marker = computed(() => {
   const { left, top, width: viewWidth, height: viewHeight } = props.frame
+  const zoom = props.zoom || 1
+  const ox = origin.value.x
+  const oy = origin.value.y
+  const sLeft = Math.max(0, (left - ox) / zoom)
+  const sTop = Math.max(0, (top - oy) / zoom)
+  const sWidth = viewWidth / zoom
+  const sHeight = viewHeight / zoom
   const y = projection.value.y
-  const topEdge = y(top)
+  const topEdge = y(sTop)
   return {
     '--overview-minimum': minimumMarker + 'px',
-    '--overview-x': percent(left, width.value), '--overview-y': percent(topEdge, diagram.height),
-    width: percent(viewWidth, width.value), height: percent(y(top + viewHeight) - topEdge, diagram.height),
+    '--overview-x': percent(sLeft, sceneWidth.value), '--overview-y': percent(topEdge, diagram.height),
+    width: percent(sWidth, sceneWidth.value), height: percent(Math.max(0, y(sTop + sHeight) - topEdge), diagram.height),
   }
 })
 const projectInk: Record<'light' | 'dark', Record<ProjectColor, string>> = {
   light: { violet: '#8c75c2', blue: '#5a81bf', amber: '#bd8553', green: '#5d9a76', rose: '#bd7391', slate: '#7b8e9b' },
   dark: { violet: '#a38ad6', blue: '#6c9ce0', amber: '#d0945c', green: '#62b588', rose: '#ce7f9d', slate: '#8698ab' },
 }
+const linkInkCache: Partial<Record<'light' | 'dark', string>> = {}
 function draw() {
   const ink = canvas.value
   if (!ink) return
@@ -47,36 +57,61 @@ function draw() {
   if (!context) return
   context.scale(ink.width / diagram.width, ink.height / diagram.height)
   const { x, y, marks, linkable } = projection.value
-  const { x: ox, y: oy } = origin.value
-  const { zoom } = props
-  const palette = projectInk[props.theme === 'dark' ? 'dark' : 'light']
+  const themeKey = props.theme === 'dark' ? 'dark' : 'light'
+  const palette = projectInk[themeKey]
   if (linkable.size) {
-    context.strokeStyle = getComputedStyle(ink).getPropertyValue('--ui-ink-hierarchy').trim() || '#a8b7cc'
+    context.strokeStyle = linkInkCache[themeKey] ||= getComputedStyle(ink).getPropertyValue('--ui-ink-hierarchy').trim() || '#a8b7cc'
     context.globalAlpha = .42
     context.lineWidth = .7
     context.beginPath()
     for (const { from, to, points } of props.scene.links) {
       const first = points[0]
       if (!first || !linkable.has(from.topic.key) || !linkable.has(to.topic.key)) continue
-      context.moveTo(x(ox + first.x * zoom), y(oy + first.y * zoom))
-      for (let i = 1; i < points.length; i++) context.lineTo(x(ox + points[i].x * zoom), y(oy + points[i].y * zoom))
+      context.moveTo(x(first.x), y(first.y))
+      for (let i = 1; i < points.length; i++) context.lineTo(x(points[i].x), y(points[i].y))
     }
     context.stroke()
   }
-  for (const { x: left, y: top, width: w, height: h, color, center } of marks) {
-    const outline = w > 3 && h > 3
-    context.fillStyle = palette[color]
-    context.globalAlpha = center ? (outline ? .27 : .55) : .43
-    context.fillRect(left, top, w, h)
+  // Batch rects by (color, alpha) to avoid thousands of fillStyle/globalAlpha switches
+  const fillBuckets = new Map<string, [number, number, number, number][]>()
+  const strokeBuckets = new Map<string, [number, number, number, number][]>()
+  for (let i = 0; i < marks.length; i++) {
+    const m = marks[i]
+    const outline = m.width > 3 && m.height > 3
+    const alpha = m.center ? (outline ? .27 : .55) : .43
+    const fKey = m.color + '|' + alpha
+    const fb = fillBuckets.get(fKey)
+    if (fb) fb.push([m.x, m.y, m.width, m.height])
+    else fillBuckets.set(fKey, [[m.x, m.y, m.width, m.height]])
     if (outline) {
-      context.globalAlpha = center ? .78 : .64
-      context.strokeStyle = context.fillStyle
-      context.lineWidth = .7
-      context.strokeRect(left + .35, top + .35, w - .7, h - .7)
+      const sAlpha = m.center ? .78 : .64
+      const sKey = m.color + '|' + sAlpha
+      const sb = strokeBuckets.get(sKey)
+      if (sb) sb.push([m.x + .35, m.y + .35, m.width - .7, m.height - .7])
+      else strokeBuckets.set(sKey, [[m.x + .35, m.y + .35, m.width - .7, m.height - .7]])
+    }
+  }
+  for (const [key, rects] of fillBuckets) {
+    const sep = key.indexOf('|')
+    context.fillStyle = palette[key.slice(0, sep) as ProjectColor]
+    context.globalAlpha = Number(key.slice(sep + 1))
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i]
+      context.fillRect(r[0], r[1], r[2], r[3])
+    }
+  }
+  context.lineWidth = .7
+  for (const [key, rects] of strokeBuckets) {
+    const sep = key.indexOf('|')
+    context.strokeStyle = palette[key.slice(0, sep) as ProjectColor]
+    context.globalAlpha = Number(key.slice(sep + 1))
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i]
+      context.strokeRect(r[0], r[1], r[2], r[3])
     }
   }
 }
-// Drawing depends on layout, size and theme. Scrolling only moves the viewport marker.
+// Drawing depends only on scene geometry and theme. Scrolling and zooming only move the viewport marker.
 watch([projection, () => props.theme], draw, { flush: 'post' })
 
 let gesture: { id: number; offsetX: number; grip: number; top: number; start: Point; grabbed: boolean; moved: boolean } | undefined
@@ -93,10 +128,14 @@ function flush() {
   if (!at || !gesture || !surface.value) return
   const rect = surface.value.getBoundingClientRect()
   const { x, y } = point(at, rect)
-  const left = x * width.value / diagram.width - gesture.offsetX
-  const top = gesture.grabbed && at.y === gesture.start.y ? gesture.top :
-    overviewDragTop(y, gesture.grip, props.frame.height, height.value, minimumMarker * diagram.height / rect.height, projection.value.y)
-  emit('pan', left, top)
+  const zoom = props.zoom || 1
+  const ox = origin.value.x
+  const oy = origin.value.y
+  const left = ox + x * sceneWidth.value / diagram.width * zoom - gesture.offsetX
+  const sTop = gesture.grabbed && at.y === gesture.start.y
+    ? (gesture.top - oy) / zoom
+    : overviewDragTop(y, gesture.grip, props.frame.height / zoom, sceneHeight.value, minimumMarker * diagram.height / rect.height, projection.value.y)
+  emit('pan', left, oy + sTop * zoom)
 }
 function move(event: PointerEvent) {
   if (gesture?.id !== event.pointerId) return
@@ -112,12 +151,13 @@ function begin(event: PointerEvent) {
   const start = clientPoint(event)
   const at = point(start, surface.value.getBoundingClientRect())
   const { left, top, width: viewWidth } = props.frame
+  const zoom = props.zoom || 1
   // Use the displayed frame so its minimum-size edge remains draggable on tall canvases.
   const box = viewfinder.value?.getBoundingClientRect()
   const inView = !!box && event.clientX >= box.left && event.clientX <= box.right &&
     event.clientY >= box.top && event.clientY <= box.bottom
   gesture = { id: event.pointerId, start, top, grabbed: inView, moved: false,
-    offsetX: inView ? at.x * width.value / diagram.width - left : viewWidth / 2,
+    offsetX: inView ? origin.value.x + at.x * sceneWidth.value / diagram.width * zoom - left : viewWidth / 2,
     grip: inView ? (start.y - box.top) / box.height : .5 }
   surface.value.focus({ preventScroll: true })
   surface.value.setPointerCapture(event.pointerId)
@@ -130,8 +170,9 @@ function finish(event: PointerEvent) {
       const at = point(clientPoint(event), surface.value.getBoundingClientRect())
       const mark = overviewMarkAt(projection.value.marks, at)?.center
       if (mark || !gesture.grabbed) {
-        const center = mark ?? projection.value.world(at)
-        emit('pan', center.x - props.frame.width / 2, center.y - props.frame.height / 2)
+        const sceneCenter = mark ?? projection.value.world(at)
+        const zoom = props.zoom || 1
+        emit('pan', origin.value.x + sceneCenter.x * zoom - props.frame.width / 2, origin.value.y + sceneCenter.y * zoom - props.frame.height / 2)
       }
     }
   } else pointer = undefined

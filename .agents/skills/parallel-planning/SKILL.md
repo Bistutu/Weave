@@ -12,7 +12,7 @@ This skill keeps the directory and skill name `parallel-planning` for backward c
 Weave exposes **22 tools** (filtered by active grant scopes): **15 core**, **2 media**, and **5 deprecated legacy `parallel_*` aliases**. Always use canonical `weave_*` tools; never call legacy `parallel_*` names in new workflows.
 
 - **Core Read (7)**:
-  - `weave_get_capabilities` — inspect `standardVersion`, `schemaVersion` (`13`), `activeScopes`, `projectIds`, `limits`, and `enums`.
+  - `weave_get_capabilities` — inspect `standardVersion`, `schemaVersion` (`14`), `activeScopes`, `projectIds`, `limits`, and `enums`.
   - `weave_list_projects` — list approved projects and stable IDs.
   - `weave_search_tasks` — filter tasks by `projectId`, `query`, `status`, `priority`, `tag`, `blocked`, `ready`, or `leaf`.
   - `weave_ready_leaves` — return unblocked, non-deferred, unleased leaf tasks (prioritizing leaves under `doing` parents).

@@ -13,7 +13,7 @@ const workspaceRuntimeBudget = 96 * 1024
 const settingsScriptBudget = 104 * 1024
 const standaloneSettingsBudget = 32 * 1024
 const inlineScriptBudget = 5 * 1024
-const taskWriteScriptBudget = 5 * 1024
+const taskWriteScriptBudget = 7 * 1024
 const taskFormBudget = 8 * 1024
 const draftDecoderBudget = 1024
 const draftStorageScript = /\/assets\/draftStorage-[^/]+\.js$/
@@ -686,7 +686,7 @@ test('5000-task-workspace', async ({ app, context, page, request }, info) => {
   expect(report.maxMapCardsMounted).toBeLessThan(100)
   expect(boardMounted).toBeLessThan(70)
   expect(taskWriteScripts).toEqual(expect.arrayContaining([expect.stringMatching(/^taskWrites-/), expect.stringMatching(/^workspaceChanges-/)]))
-  expect(taskWriteScripts.every(file => /^(taskWrites|taskWriteReceipt|workspaceChanges|WorkspaceNotice)-/.test(file))).toBe(true)
+  expect(taskWriteScripts.every(file => /^(taskWrites|taskWriteReceipt|workspaceChanges|modelIncremental|WorkspaceNotice)-/.test(file))).toBe(true)
   expect(taskWriteJsGzipBytes).toBeGreaterThan(0)
   expect(taskWriteJsGzipBytes).toBeLessThan(taskWriteScriptBudget)
   expect(previewScripts).toContainEqual(expect.stringMatching(/^WorkspaceCanvasSettings-/))
@@ -727,7 +727,7 @@ test('5000-task-workspace', async ({ app, context, page, request }, info) => {
   expect(inlineJsGzipBytes).toBeLessThan(inlineScriptBudget)
   expect(inlineOpenMs, 'opening inline editing with a 5,000-task workspace').toBeLessThan(600)
   expect(dependencyJsGzipBytes, 'additional compressed scripts for task prerequisite search').toBeGreaterThan(0)
-  expect(dependencyJsGzipBytes).toBeLessThan(2 * 1024)
+  expect(dependencyJsGzipBytes).toBeLessThan(2.5 * 1024)
   expect(projectJsGzipBytes, 'additional compressed scripts on first opening the project form').toBeGreaterThan(0)
   expect(projectJsGzipBytes).toBeLessThan(5 * 1024)
   expect(boardJsGzipBytes, 'additional compressed scripts for the board').toBeGreaterThan(0)

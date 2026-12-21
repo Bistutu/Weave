@@ -1187,12 +1187,6 @@ func writeFileAtomically(targetPath string, content []byte, perm os.FileMode) er
 		}
 		return closeErr
 	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(tmpPath, perm); err != nil {
-			_ = os.Remove(tmpPath)
-			return err
-		}
-	}
 	if err := os.Rename(tmpPath, targetPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err

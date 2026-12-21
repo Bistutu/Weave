@@ -175,33 +175,112 @@ export interface TaskIndex {
   completed: Map<number, number>
   dependents: Map<number, Task[]>
   pending: Map<number, Task[]>
+  structureRev?: number
+  completionRev?: number
+  depsRev?: number
+  metaRev?: number
+  contentRev?: number
 }
 
-export function indexTasks(tasks: Task[]): TaskIndex {
-  const byId = new Map<number, Task>(), completed = new Map<number, number>()
-  const push = <T>(m: Map<number, T[]>, k: number, v: T) => { const a = m.get(k); a ? a.push(v) : m.set(k, [v]) }
+export interface WorkspaceCounts {
+  all: number
+  ready: number
+  blocked: number
+  projects: Map<number, number>
+}
+
+export interface InternalIndexState {
+  branches: Map<number, number[]>
+  activeAgentIds: Set<number>
+  counts: WorkspaceCounts
+  tasksRef: readonly Task[]
+  changedTasks?: readonly Task[]
+  removedIds?: readonly number[]
+}
+
+const indexInternals = new WeakMap<TaskIndex, InternalIndexState>()
+const taskSearchText = new WeakMap<Task, string>()
+
+export function isActiveAgentStatus(status?: string) {
+  return status === 'running' || status === 'review'
+}
+
+export function pushMapArray<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const existing = map.get(key)
+  if (existing) existing.push(value)
+  else map.set(key, [value])
+}
+
+export function getIndexInternalState(index: TaskIndex) {
+  return indexInternals.get(index)
+}
+
+export function setIndexInternalState(index: TaskIndex, state: InternalIndexState) {
+  indexInternals.set(index, state)
+}
+
+export function getIndexChangedTasks(index: TaskIndex): { changed: readonly Task[]; removed: readonly number[] } | undefined {
+  const state = indexInternals.get(index)
+  if (!state?.changedTasks && !state?.removedIds) return undefined
+  return { changed: state.changedTasks ?? [], removed: state.removedIds ?? [] }
+}
+
+export function activeAgentCountFromIndex(index: TaskIndex, projectIndex: ReadonlyMap<number, Project>, fallbackTasks?: readonly Task[]): number {
+  const state = indexInternals.get(index)
+  let count = 0
+  if (state) {
+    for (const id of state.activeAgentIds) {
+      const task = index.tasks.get(id)
+      if (task && !projectIndex.get(task.projectId)?.archived) count++
+    }
+    return count
+  }
+  for (const task of fallbackTasks ?? index.tasks.values()) {
+    if (!projectIndex.get(task.projectId)?.archived && isActiveAgentStatus(task.activeRun?.status)) count++
+  }
+  return count
+}
+
+export function indexTasksWithRevs(tasks: Task[], revs: { structureRev: number; completionRev: number; depsRev: number; metaRev: number; contentRev: number }): TaskIndex {
+  const byId = new Map<number, Task>(), completed = new Map<number, number>(), activeAgentIds = new Set<number>()
   for (const task of tasks) {
     byId.set(task.id, task)
     if (task.status === 'done') completed.set(task.id, task.id)
+    if (isActiveAgentStatus(task.activeRun?.status)) activeAgentIds.add(task.id)
   }
+  const branches = new Map<number, number[]>()
+  for (const task of tasks) if (task.parentId && task.status !== 'done') pushMapArray(branches, task.parentId, task.id)
   if (completed.size) {
-    const branches = new Map<number, number[]>()
-    for (const task of tasks) if (task.parentId && task.status !== 'done') push(branches, task.parentId, task.id)
-    for (const [id, owner] of completed) for (const child of branches.get(id) ?? []) completed.set(child, owner)
+    for (const [id, owner] of completed) {
+      const kids = branches.get(id)
+      if (kids) for (const child of kids) completed.set(child, owner)
+    }
   }
-  const dependents = new Map<number, Task[]>(), pending = new Map<number, Task[]>()
+  const dependents = new Map<number, Task[]>(), pending = new Map<number, Task[]>(), projectCounts = new Map<number, number>()
+  let ready = 0, blocked = 0
   for (const task of tasks) {
+    projectCounts.set(task.projectId, (projectCounts.get(task.projectId) ?? 0) + 1)
     const complete = completed.has(task.id)
     let unfinished: Task[] | undefined
     for (const id of task.dependsOn) {
       const dep = byId.get(id)
       if (!dep) continue
       if (!complete && !completed.has(dep.id)) (unfinished ??= []).push(dep)
-      push(dependents, id, task)
+      pushMapArray(dependents, id, task)
     }
-    if (unfinished) pending.set(task.id, unfinished)
+    if (unfinished) { pending.set(task.id, unfinished); blocked++ }
+    else if (!complete && task.status === 'todo') ready++
   }
-  return { tasks: byId, completed, dependents, pending }
+  const result: TaskIndex = { tasks: byId, completed, dependents, pending, ...revs }
+  indexInternals.set(result, { branches, activeAgentIds, counts: { all: tasks.length, ready, blocked, projects: projectCounts }, tasksRef: tasks })
+  return result
+}
+
+let nextFullRev = 0
+
+export function indexTasks(tasks: Task[]): TaskIndex {
+  const rev = ++nextFullRev
+  return indexTasksWithRevs(tasks, { structureRev: rev, completionRev: rev, depsRev: rev, metaRev: rev, contentRev: rev })
 }
 
 export const filters = ['all', 'ready', 'doing', 'waiting', 'review', 'blocked', 'done'] as const
@@ -214,24 +293,36 @@ export function matches(task: Task, filter: Filter, index: TaskIndex) {
   return filter === 'all' || taskState(task, index) === (filter === 'ready' ? 'todo' : filter)
 }
 
+function getNormalizedSearchText(task: Task): string {
+  let cached = taskSearchText.get(task)
+  if (cached !== undefined) return cached
+  let text = task.title + '\n' + task.owner
+  if (task.noteSnippet) text += '\n' + task.noteSnippet
+  if (task.notes) text += '\n' + task.notes
+  if (task.markers?.length) text += '\n' + task.markers.join('\n')
+  if (task.tags?.length) text += '\n' + task.tags.join('\n')
+  if (task.priority) text += '\n' + priorityLabels[task.priority] + '\n' + task.priority
+  cached = text.toLowerCase()
+  taskSearchText.set(task, cached)
+  return cached
+}
+
 export function taskQuery(query: string): (task: Task) => boolean {
   if (query.startsWith('#')) {
     const prefix = query.slice(1).replace(/^0+(?=\d)/, '')
     return task => String(task.id).startsWith(prefix)
   }
-  return task => task.title.toLowerCase().includes(query) || task.owner.toLowerCase().includes(query) ||
-    Boolean(task.noteSnippet?.toLowerCase().includes(query) || task.notes?.toLowerCase().includes(query)) ||
-    Boolean(task.markers?.some(m => m.toLowerCase().includes(query))) ||
-    Boolean(task.tags?.some(tag => tag.toLowerCase().includes(query))) ||
-    Boolean(task.priority && (priorityLabels[task.priority].includes(query) || task.priority.includes(query)))
+  return task => getNormalizedSearchText(task).includes(query)
 }
 
 export function matchesPriority(task: Task, priority: PriorityFilter) {
   return !priority || (priority === 'any' ? Boolean(task.priority) : task.priority === priority)
 }
 
-export function workspaceCounts(tasks: Task[], index: TaskIndex) {
-  const counts = { all: tasks.length, ready: 0, blocked: 0, projects: new Map<number, number>() }
+export function workspaceCounts(tasks: Task[], index: TaskIndex): WorkspaceCounts {
+  const internal = indexInternals.get(index)
+  if (internal && internal.tasksRef === tasks) return internal.counts
+  const counts: WorkspaceCounts = { all: tasks.length, ready: 0, blocked: 0, projects: new Map<number, number>() }
   const { projects } = counts
   for (const task of tasks) {
     projects.set(task.projectId, (projects.get(task.projectId) ?? 0) + 1)

@@ -23,6 +23,16 @@ export interface WorkspaceEventStreamOptions {
   delays?: readonly number[]
 }
 
+const staleRevisionPrefix = /^\s*\{\s*"revision"\s*:\s*(\d+)\s*[,}]/
+
+function isStaleEventPayload(data: string, knownRevision: number | undefined): boolean {
+  if (!isRevision(knownRevision) || data.includes('"importedRevision"')) return false
+  const match = staleRevisionPrefix.exec(data)
+  if (!match) return false
+  const revision = Number(match[1])
+  return Number.isSafeInteger(revision) && revision <= knownRevision
+}
+
 export function connectWorkspaceEvents(options: WorkspaceEventStreamOptions) {
   const createSource = options.createSource ?? ((url: string) => new EventSource(url) as unknown as EventStreamLike)
   const delays = options.delays ?? [600, 1500, 3000]
@@ -40,6 +50,7 @@ export function connectWorkspaceEvents(options: WorkspaceEventStreamOptions) {
     }
     current.onmessage = ({ data }: { data: string }) => {
       if (source !== current || closed) return
+      if (isStaleEventPayload(data, options.getRevision())) return
       try { options.onNotice(JSON.parse(data)) }
       catch { options.onFallback() }
     }

@@ -20,6 +20,7 @@ const a = ctrl.app
     :motion="a.motion.value" :system-reduced="a.systemReduced.value"
     @close="ctrl.closeSettings" @change="a.updatePreferences" />
   <CommandPalette v-else-if="a.paletteOpen.value" :projects="a.projects.value" :tasks="a.allTasks.value"
+    :task-index="a.index.value"
     :project-counts="a.counts.value.projects" :current-view="a.state.view"
     :theme="a.preferences.value.theme" :mind-align="a.preferences.value.mindAlign"
     :mind-layout="a.preferences.value.mindLayout"
@@ -64,6 +65,7 @@ const a = ctrl.app
   <TaskEditor v-else-if="a.editor.value?.type === 'task'" :task="a.editor.value.task"
     :destination="a.editor.value.destination" :draft-slot="a.editor.value.draft"
     :default-status="a.editor.value.status" :projects="a.projects.value" :tasks="a.allTasks.value"
+    :task-index="a.index.value" :project-index="a.projectIndex.value"
     :create="ctrl.saveNewTasks" :update="ctrl.saveTaskDetails" :refresh="a.refresh"
     :remove-task="ctrl.removeTask"
     @close="ctrl.closeEditor" @saved="ctrl.savedTask" />

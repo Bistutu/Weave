@@ -197,6 +197,7 @@ type routes struct {
 	agentGrant      agentAuthorization
 	syncState       syncStateController
 	cachedWorkspace atomic.Pointer[workspaceReply]
+	projectCaches   projectSnapshotCache
 	releaseVersion  string
 	releaseBuild    string
 }
@@ -247,9 +248,17 @@ func decodeWithLimit(w http.ResponseWriter, r *http.Request, value any, limit in
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		log.Printf("encode response: %v", err)
+		http.Error(w, `{"error":"internal error"}`, http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Content-Length", strconv.Itoa(len(encoded)+1))
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(value); err != nil {
+	if _, err := w.Write(append(encoded, '\n')); err != nil {
 		log.Printf("send response: %v", err)
 	}
 }

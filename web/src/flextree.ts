@@ -28,8 +28,8 @@ interface DepthBound {
   next: DepthBound | null
 }
 
-function wrapNode(input: FlexTreeInput, depth: number, rowGap: number): FlexNode {
-  const node = {
+function makeFlexNode(input: FlexTreeInput, depth: number, rowGap: number): FlexNode {
+  const node: FlexNode = {
     key: input.key,
     rawHeight: input.height,
     size: input.height + rowGap,
@@ -44,11 +44,30 @@ function wrapNode(input: FlexTreeInput, depth: number, rowGap: number): FlexNode
     rExt: null as unknown as FlexNode,
     rExtMod: 0,
     rThr: null,
-    children: input.children.map(child => wrapNode(child, depth + 1, rowGap)),
+    children: [],
   }
   node.lExt = node
   node.rExt = node
   return node
+}
+
+function wrapTree(rootInput: FlexTreeInput, rowGap: number): FlexNode {
+  const root = makeFlexNode(rootInput, 0, rowGap)
+  const stack: { input: FlexTreeInput; node: FlexNode; depth: number }[] = [{ input: rootInput, node: root, depth: 0 }]
+  while (stack.length) {
+    const { input, node, depth } = stack.pop()!
+    const len = input.children.length
+    if (!len) continue
+    const children = new Array<FlexNode>(len)
+    for (let i = 0; i < len; i++) {
+      const childInput = input.children[i]
+      const childNode = makeFlexNode(childInput, depth + 1, rowGap)
+      children[i] = childNode
+      if (childInput.children.length) stack.push({ input: childInput, node: childNode, depth: depth + 1 })
+    }
+    node.children = children
+  }
+  return root
 }
 
 function nextLeftContour(node: FlexNode): FlexNode | null {
@@ -161,24 +180,41 @@ function centerParent(node: FlexNode) {
   node.rExtMod = last.rExtMod
 }
 
-function firstWalk(node: FlexNode) {
-  let lows: DepthBound | null = null
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i]
-    firstWalk(child)
-    const lowDepth = (i === 0 ? child.lExt : child.rExt).bottom
-    if (i > 0) separate(node, i, lows!)
-    lows = updateBounds(lowDepth, i, lows)
+function firstWalk(root: FlexNode) {
+  const stack: { node: FlexNode; index: number; lows: DepthBound | null }[] = [{ node: root, index: 0, lows: null }]
+  while (stack.length) {
+    const frame = stack[stack.length - 1]
+    const { node, index } = frame
+    if (index > 0) {
+      const prevChild = node.children[index - 1]
+      const lowDepth = (index === 1 ? prevChild.lExt : prevChild.rExt).bottom
+      if (index > 1) separate(node, index - 1, frame.lows!)
+      frame.lows = updateBounds(lowDepth, index - 1, frame.lows)
+    }
+    if (index < node.children.length) {
+      frame.index = index + 1
+      const child = node.children[index]
+      if (child.children.length) stack.push({ node: child, index: 0, lows: null })
+    } else {
+      if (node.children.length) {
+        applyShifts(node)
+        centerParent(node)
+      }
+      stack.pop()
+    }
   }
-  applyShifts(node)
-  centerParent(node)
 }
 
-function resolvePositions(node: FlexNode, modSum: number, out: Map<string, number>) {
-  const sum = modSum + node.mod
-  const center = sum + node.prelim
-  if (node.bottom > 0) out.set(node.key, center - node.rawHeight / 2)
-  for (const child of node.children) resolvePositions(child, sum, out)
+function resolvePositions(root: FlexNode, out: Map<string, number>) {
+  const stack: { node: FlexNode; modSum: number }[] = [{ node: root, modSum: 0 }]
+  while (stack.length) {
+    const { node, modSum } = stack.pop()!
+    const sum = modSum + node.mod
+    if (node.bottom > 0) out.set(node.key, sum + node.prelim - node.rawHeight / 2)
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      stack.push({ node: node.children[i], modSum: sum })
+    }
+  }
 }
 
 export function layoutFlexTree(roots: readonly FlexTreeInput[], rowGap: number, startY: number): Map<string, number> {
@@ -199,12 +235,12 @@ export function layoutFlexTree(roots: readonly FlexTreeInput[], rowGap: number, 
     rExt: null as unknown as FlexNode,
     rExtMod: 0,
     rThr: null,
-    children: roots.map(root => wrapNode(root, 0, rowGap)),
+    children: roots.map(root => wrapTree(root, rowGap)),
   }
   virtual.lExt = virtual
   virtual.rExt = virtual
   firstWalk(virtual)
-  resolvePositions(virtual, 0, out)
+  resolvePositions(virtual, out)
   let minY = Infinity
   for (const y of out.values()) if (y < minY) minY = y
   const offset = startY - minY

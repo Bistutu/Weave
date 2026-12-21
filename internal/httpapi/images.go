@@ -33,13 +33,39 @@ func (a *routes) taskImage(w http.ResponseWriter, r *http.Request, taskID int64)
 		return
 	}
 	thumbnail := r.URL.Query().Get("preview") == "1"
-	item, contentType, data, err := a.store.TaskImage(r.Context(), taskID, imageID, thumbnail)
+	ifNoneMatch := r.Header.Get("If-None-Match")
+	if ifNoneMatch != "" {
+		rawETag, err := a.store.TaskImageETag(r.Context(), taskID, imageID, thumbnail)
+		if err != nil {
+			result(w, http.StatusOK, nil, err)
+			return
+		}
+		if rawETag != "" {
+			quoted := `"` + rawETag + `"`
+			if etagMatches(ifNoneMatch, quoted) {
+				w.Header().Set("ETag", quoted)
+				w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+				w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+	}
+	item, contentType, sha256Hex, data, err := a.store.TaskImageWithHash(r.Context(), taskID, imageID, thumbnail)
 	if err != nil {
 		result(w, http.StatusOK, nil, err)
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	if sha256Hex != "" {
+		tag := sha256Hex
+		if thumbnail {
+			tag += "-thumb"
+		}
+		w.Header().Set("ETag", `"`+tag+`"`)
+	}
 	if !thumbnail && r.URL.Query().Get("download") == "1" {
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": item.Name}))
 	}

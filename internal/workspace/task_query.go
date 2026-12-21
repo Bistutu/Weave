@@ -145,27 +145,36 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery, useFTS5 bool
 	normFilterTag := normalizeSearchText(filterTag)
 	needsFullRow := len(terms) > 0
 	columns := taskSummaryColumns
+	fromClause := "tasks AS t"
 	if needsFullRow {
-		columns = taskColumns + ", notes, link, links"
+		columns = taskDetailColumns
+		fromClause = taskDetailJoin
 	}
-	clauses := []string{"id > ?"}
+	clauses := []string{"t.id > ?"}
 	args := []any{query.AfterID}
 	if query.ProjectID != 0 {
-		clauses = append(clauses, "project_id = ?")
+		clauses = append(clauses, "t.project_id = ?")
 		args = append(args, query.ProjectID)
 	}
 	if query.Status != "" {
-		clauses = append(clauses, "status = ?")
+		clauses = append(clauses, "t.status = ?")
 		args = append(args, query.Status)
 	}
 	if query.Priority != "" {
-		clauses = append(clauses, "priority = ?")
+		clauses = append(clauses, "t.priority = ?")
 		args = append(args, query.Priority)
 	}
 	if len(terms) > 0 {
-		appendSearchSQLFilter(&clauses, &args, terms, useFTS5)
+		maxID := int64(0)
+		for _, term := range terms {
+			if term.idPrefix != "" {
+				_ = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) FROM tasks").Scan(&maxID)
+				break
+			}
+		}
+		appendSearchSQLFilter(&clauses, &args, terms, useFTS5, maxID)
 	}
-	q := "SELECT " + columns + " FROM tasks WHERE " + strings.Join(clauses, " AND ") + " ORDER BY id"
+	q := "SELECT " + columns + " FROM " + fromClause + " WHERE " + strings.Join(clauses, " AND ") + " ORDER BY t.id"
 	if len(terms) == 0 && filterTag == "" {
 		q += " LIMIT ?"
 		args = append(args, query.Limit+1)
@@ -179,12 +188,15 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery, useFTS5 bool
 	for rows.Next() {
 		var task Task
 		if needsFullRow {
-			var rawMarkers, rawTags, rawCriteria, fullNotes, fullLink, rawLinks string
+			var rawMarkers, rawTags, fullNotes, fullLink, rawLinks, rawCriteria string
+			var hasLink int
 			task.DependsOn = emptyDependencies
 			if err := rows.Scan(&task.ID, &task.ProjectID, &task.Title, &task.Status, &task.Priority,
 				&rawMarkers, &task.Owner, &task.Version, &task.ParentID, &task.Position, &task.SortKey,
 				&task.CreatedAt, &task.UpdatedAt, &task.CompletedAt, &task.DueAt, &task.DeferUntil,
-				&task.RecurrenceRule, &rawTags, &rawCriteria, &task.FocusSeconds, &fullNotes, &fullLink, &rawLinks); err != nil {
+				&task.RecurrenceRule, &rawTags, &task.AcceptanceTotal, &task.AcceptanceDone,
+				&task.FocusSeconds, &task.NoteSnippet, &hasLink, &task.ImageCount, &task.CoverImageID,
+				&fullNotes, &fullLink, &rawLinks, &rawCriteria); err != nil {
 				return nil, 0, err
 			}
 			matched, _, _ := matchTaskFields(task.ID, task.Title, fullNotes, task.Owner, rawMarkers, rawTags, fullLink, rawLinks, terms)
@@ -193,11 +205,8 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery, useFTS5 bool
 			}
 			task.Markers = decodeMarkers(rawMarkers)
 			task.Tags = decodeTags(rawTags)
-			criteria := decodeAcceptanceCriteria(rawCriteria)
-			task.AcceptanceTotal, task.AcceptanceDone = countAcceptanceCriteria(criteria)
-			task.NoteSnippet = noteSnippet(fullNotes)
-			task.HasLink = fullLink != "" || (rawLinks != "" && rawLinks != "[]")
-		} else if err := scanTask(rows, &task, false); err != nil {
+			task.HasLink = hasLink != 0
+		} else if err := scanTaskV14(rows, &task, false); err != nil {
 			return nil, 0, err
 		}
 		if filterTag != "" {

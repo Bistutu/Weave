@@ -50,7 +50,7 @@ func shouldAdvanceRecurrence(flag *bool) bool {
 }
 
 // spawnNextRecurrence creates the next recurring sibling immediately after completedTask.
-func spawnNextRecurrence(ctx context.Context, tx *sql.Tx, completed Task, now time.Time) (Task, []TaskPosition, error) {
+func spawnNextRecurrence(ctx context.Context, tx *sql.Tx, fts5 bool, completed Task, now time.Time) (Task, []TaskPosition, error) {
 	baseDue := now.UTC()
 	var dueParsed time.Time
 	hasDue := false
@@ -105,6 +105,6 @@ func spawnNextRecurrence(ctx context.Context, tx *sql.Tx, completed Task, now ti
 		RecurrenceRule:     completed.RecurrenceRule,
 		AcceptanceCriteria: nextCriteria,
 	}
-	spawned, err := insertTaskWithSortKey(ctx, tx, completed.Title, fields, completed.ParentID, position, sortKeys[0])
+	spawned, err := insertTaskWithSortKey(ctx, tx, fts5, completed.Title, fields, completed.ParentID, position, sortKeys[0])
 	return spawned, positions, err
 }

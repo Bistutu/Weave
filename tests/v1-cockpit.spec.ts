@@ -280,7 +280,7 @@ test('Focus Timer Pill (Shift+F), Acceptance Criteria, Clickable Backlinks, Week
   const versionText = settings.getByTestId('system-version-text')
   await expect(versionText).toContainText('v0.9.0 build 41')
   await expect(versionText).toContainText('FTS5')
-  await expect(versionText).toContainText('Schema v13')
+  await expect(versionText).toContainText('Schema v14')
   await expect(settings.getByTestId('manual-update-panel')).toHaveCount(0)
   await settings.getByTestId('check-updates-btn').click()
   const updatePanel = settings.getByTestId('manual-update-panel')

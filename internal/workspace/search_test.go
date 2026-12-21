@@ -184,6 +184,13 @@ func TestSearchPerformanceAt5000Tasks(t *testing.T) {
 		}
 	}
 	stmt.Close()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO task_bodies(task_id, notes, link, links, acceptance_criteria) SELECT id, notes, link, links, acceptance_criteria FROM tasks;
+		UPDATE tasks SET notes = '', link = '', links = '[]', acceptance_criteria = '[]';`); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebuildSearchAndRefsTx(ctx, tx, s.fts5); err != nil {
+		t.Fatal(err)
+	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}

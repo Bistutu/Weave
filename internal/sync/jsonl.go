@@ -140,15 +140,15 @@ func ExportJSONL(ctx context.Context, store *workspace.Store, targetDir string) 
 		return strings.Compare(a.Kind, b.Kind)
 	})
 
-	projStr, err := marshalJSONL(projects)
+	projBytes, err := marshalJSONLBytes(projects)
 	if err != nil {
 		return JSONLExportResult{}, err
 	}
-	taskStr, err := marshalJSONL(tasks)
+	taskBytes, err := marshalJSONLBytes(tasks)
 	if err != nil {
 		return JSONLExportResult{}, err
 	}
-	depStr, err := marshalJSONL(deps)
+	depBytes, err := marshalJSONLBytes(deps)
 	if err != nil {
 		return JSONLExportResult{}, err
 	}
@@ -158,9 +158,9 @@ func ExportJSONL(ctx context.Context, store *workspace.Store, targetDir string) 
 		Projects:          len(projects),
 		Tasks:             len(tasks),
 		Dependencies:      len(deps),
-		ProjectsJSONL:     projStr,
-		TasksJSONL:        taskStr,
-		DependenciesJSONL: depStr,
+		ProjectsJSONL:     string(projBytes),
+		TasksJSONL:        string(taskBytes),
+		DependenciesJSONL: string(depBytes),
 	}
 	if out.Directory != "" {
 		adapter, err := NewLocalDirAdapter(out.Directory)
@@ -170,13 +170,13 @@ func ExportJSONL(ctx context.Context, store *workspace.Store, targetDir string) 
 		if err := adapter.EnsureDir(ctx, "."); err != nil {
 			return JSONLExportResult{}, err
 		}
-		if err := adapter.WriteFile(ctx, ProjectsJSONLFile, []byte(projStr)); err != nil {
+		if err := adapter.WriteFile(ctx, ProjectsJSONLFile, projBytes); err != nil {
 			return JSONLExportResult{}, err
 		}
-		if err := adapter.WriteFile(ctx, TasksJSONLFile, []byte(taskStr)); err != nil {
+		if err := adapter.WriteFile(ctx, TasksJSONLFile, taskBytes); err != nil {
 			return JSONLExportResult{}, err
 		}
-		if err := adapter.WriteFile(ctx, DependenciesJSONLFile, []byte(depStr)); err != nil {
+		if err := adapter.WriteFile(ctx, DependenciesJSONLFile, depBytes); err != nil {
 			return JSONLExportResult{}, err
 		}
 	}
@@ -186,71 +186,71 @@ func ExportJSONL(ctx context.Context, store *workspace.Store, targetDir string) 
 // ImportJSONL imports deterministic JSONL projection files from either a directory
 // or inline JSONL strings into store.
 func ImportJSONL(ctx context.Context, store *workspace.Store, input JSONLImportInput) (workspace.JSONLImportResult, error) {
-	projRaw := input.ProjectsJSONL
-	taskRaw := input.TasksJSONL
-	depRaw := input.DependenciesJSONL
-
+	var projBytes, taskBytes, depBytes []byte
 	if dir := strings.TrimSpace(input.Directory); dir != "" {
 		adapter, err := NewLocalDirAdapter(dir)
 		if err != nil {
 			return workspace.JSONLImportResult{}, workspace.InvalidInput("请提供有效的 JSONL 导入目录。")
 		}
-		pBytes, err := adapter.ReadFile(ctx, ProjectsJSONLFile)
+		projBytes, err = adapter.ReadFile(ctx, ProjectsJSONLFile)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return workspace.JSONLImportResult{}, err
 		}
-		tBytes, err := adapter.ReadFile(ctx, TasksJSONLFile)
+		taskBytes, err = adapter.ReadFile(ctx, TasksJSONLFile)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return workspace.JSONLImportResult{}, err
 		}
-		dBytes, err := adapter.ReadFile(ctx, DependenciesJSONLFile)
+		depBytes, err = adapter.ReadFile(ctx, DependenciesJSONLFile)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return workspace.JSONLImportResult{}, err
 		}
-		projRaw = string(pBytes)
-		taskRaw = string(tBytes)
-		depRaw = string(dBytes)
+	} else {
+		projBytes = []byte(input.ProjectsJSONL)
+		taskBytes = []byte(input.TasksJSONL)
+		depBytes = []byte(input.DependenciesJSONL)
 	}
 
-	projects, err := unmarshalJSONL[workspace.JSONLProjectRecord](projRaw)
+	projects, err := unmarshalJSONLBytes[workspace.JSONLProjectRecord](projBytes)
 	if err != nil {
 		return workspace.JSONLImportResult{}, workspace.InvalidInput("projects.jsonl 格式无效。")
 	}
-	tasks, err := unmarshalJSONL[workspace.JSONLTaskRecord](taskRaw)
+	tasks, err := unmarshalJSONLBytes[workspace.JSONLTaskRecord](taskBytes)
 	if err != nil {
 		return workspace.JSONLImportResult{}, workspace.InvalidInput("tasks.jsonl 格式无效。")
 	}
-	deps, err := unmarshalJSONL[workspace.JSONLDependencyRecord](depRaw)
+	deps, err := unmarshalJSONLBytes[workspace.JSONLDependencyRecord](depBytes)
 	if err != nil {
 		return workspace.JSONLImportResult{}, workspace.InvalidInput("dependencies.jsonl 格式无效。")
 	}
 	return store.ImportJSONLRecords(ctx, projects, tasks, deps)
 }
 
-func marshalJSONL[T any](items []T) (string, error) {
+func marshalJSONLBytes[T any](items []T) ([]byte, error) {
 	var buf bytes.Buffer
+	buf.Grow(len(items) * 160)
+	enc := json.NewEncoder(&buf)
 	for _, item := range items {
-		line, err := json.Marshal(item)
-		if err != nil {
-			return "", err
+		if err := enc.Encode(item); err != nil {
+			return nil, err
 		}
-		buf.Write(line)
-		buf.WriteByte('\n')
 	}
-	return buf.String(), nil
+	return buf.Bytes(), nil
 }
 
-func unmarshalJSONL[T any](raw string) ([]T, error) {
+func unmarshalJSONLBytes[T any](raw []byte) ([]T, error) {
 	out := make([]T, 0)
-	scanner := bufio.NewScanner(strings.NewReader(raw))
+	if len(raw) == 0 {
+		return out, nil
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
 			continue
 		}
 		var item T
-		if err := json.Unmarshal([]byte(line), &item); err != nil {
+		if err := json.Unmarshal(line, &item); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

@@ -68,6 +68,41 @@ export function recordRecentCommand(storage: SimpleStorage, id: string): string[
   return next
 }
 
+const maxShownEmptyTasks = 6
+
+function isBoundaryCharCode(code: number): boolean {
+  // whitespace (<=32), '/', '-', '_', '·' (183)
+  return code <= 32 || code === 47 || code === 45 || code === 95 || code === 183
+}
+
+function fuzzyScoreLower(q: string, target: string): number {
+  if (!q) return 1
+  const text = target.toLowerCase()
+  const direct = text.indexOf(q)
+  if (direct >= 0) {
+    const boundary = direct === 0 || isBoundaryCharCode(text.charCodeAt(direct - 1)) ? 30 : 0
+    return 100 + boundary - (direct < 50 ? direct : 50) + (q.length / (text.length || 1)) * 20
+  }
+  const tLen = text.length
+  const qLen = q.length
+  let qi = 0
+  let score = 0
+  let consecutive = 0
+  let targetCode = q.charCodeAt(0)
+  for (let ti = 0; ti < tLen && qi < qLen; ti++) {
+    if (text.charCodeAt(ti) === targetCode) {
+      qi++
+      consecutive++
+      const boundary = ti === 0 || isBoundaryCharCode(text.charCodeAt(ti - 1)) ? 8 : 0
+      score += 5 + consecutive * 3 + boundary
+      if (qi < qLen) targetCode = q.charCodeAt(qi)
+    } else {
+      consecutive = 0
+    }
+  }
+  return qi === qLen ? score : 0
+}
+
 /**
  * Lightweight fuzzy scorer supporting substring matches, word boundaries, and ordered subsequences
  * across both Latin and CJK strings. Returns 0 when unmatched.
@@ -75,26 +110,44 @@ export function recordRecentCommand(storage: SimpleStorage, id: string): string[
 export function fuzzyScore(query: string, target: string): number {
   const q = query.trim().toLowerCase()
   if (!q) return 1
-  const text = target.toLowerCase()
-  const direct = text.indexOf(q)
-  if (direct >= 0) {
-    const boundary = direct === 0 || /[\s·/_-]/.test(text[direct - 1]) ? 30 : 0
-    return 100 + boundary - Math.min(direct, 50) + (q.length / Math.max(1, text.length)) * 20
-  }
-  let qi = 0
-  let score = 0
-  let consecutive = 0
-  for (let ti = 0; ti < text.length && qi < q.length; ti++) {
-    if (text[ti] === q[qi]) {
-      qi++
-      consecutive++
-      const boundary = ti === 0 || /[\s·/_-]/.test(text[ti - 1]) ? 8 : 0
-      score += 5 + consecutive * 3 + boundary
-    } else {
-      consecutive = 0
+  return fuzzyScoreLower(q, target)
+}
+
+interface HeapEntry<T> {
+  item: T
+  score: number
+}
+
+function pushTopK<T>(heap: HeapEntry<T>[], item: T, score: number, limit: number) {
+  if (heap.length < limit) {
+    heap.push({ item, score })
+    let i = heap.length - 1
+    while (i > 0) {
+      const parent = (i - 1) >> 1
+      if (heap[parent].score <= heap[i].score) break
+      const tmp = heap[parent]
+      heap[parent] = heap[i]
+      heap[i] = tmp
+      i = parent
     }
+    return
   }
-  return qi === q.length ? score : 0
+  if (score <= heap[0].score) return
+  heap[0] = { item, score }
+  let i = 0
+  const len = heap.length
+  while (true) {
+    const left = (i << 1) + 1
+    const right = left + 1
+    let smallest = i
+    if (left < len && heap[left].score < heap[smallest].score) smallest = left
+    if (right < len && heap[right].score < heap[smallest].score) smallest = right
+    if (smallest === i) break
+    const tmp = heap[i]
+    heap[i] = heap[smallest]
+    heap[smallest] = tmp
+    i = smallest
+  }
 }
 
 export const groupLabels: Record<CommandGroup, string> = {
@@ -105,7 +158,7 @@ export const groupLabels: Record<CommandGroup, string> = {
   tasks: '任务',
 }
 
-export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandItem[] {
+export function buildStaticCommandItems(ctx: Omit<CommandPaletteContext, 'tasks'>): CommandItem[] {
   const { t } = ctx
   const items: CommandItem[] = [
     { id: 'view:mind', group: 'views', label: t('任务导图'), shortcut: shortcutLabel('Alt', '1'), icon: 'mind', keywords: 'mind map 导图', run: () => ctx.switchView('mind') },
@@ -257,41 +310,175 @@ export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandIte
     )
   }
 
-  const activeProjects = ctx.projects.filter(p => !p.archived)
-  const archivedProjects = ctx.projects.filter(p => p.archived)
-  for (const project of [...activeProjects, ...archivedProjects]) {
+  const archivedProjects: Project[] = []
+  for (const project of ctx.projects) {
+    if (project.archived) { archivedProjects.push(project); continue }
     const count = ctx.projectCounts.get(project.id) ?? 0
     items.push({
       id: `project:${project.id}`,
       group: 'projects',
       label: project.name,
-      hint: project.archived ? t('已归档') : t('{count} 项', { count }),
+      hint: t('{count} 项', { count }),
       icon: 'project',
-      keywords: project.archived ? 'archived 归档' : undefined,
       run: () => ctx.jumpToProject(project.id),
     })
   }
-
-  const projectNames = new Map(ctx.projects.map(p => [p.id, p.name]))
-  for (const task of ctx.tasks) {
-    const pName = projectNames.get(task.projectId) ?? ''
+  for (const project of archivedProjects) {
     items.push({
-      id: `task:${task.id}`,
-      group: 'tasks',
-      label: task.title,
-      hint: pName ? `${pName} · #${task.id}` : `#${task.id}`,
-      icon: task.status,
-      keywords: [task.owner, ...(task.tags ?? []), `#${task.id}`, pName].filter(Boolean).join(' '),
-      run: () => ctx.jumpToTask(task.id),
+      id: `project:${project.id}`,
+      group: 'projects',
+      label: project.name,
+      hint: t('已归档'),
+      icon: 'project',
+      keywords: 'archived 归档',
+      run: () => ctx.jumpToProject(project.id),
     })
   }
   return items
+}
+
+function makeTaskCommandItem(task: Task, projectName: string, jumpToTask: (id: number) => void): CommandItem {
+  return {
+    id: `task:${task.id}`,
+    group: 'tasks',
+    label: task.title,
+    hint: projectName ? `${projectName} · #${task.id}` : `#${task.id}`,
+    icon: task.status,
+    keywords: [task.owner, ...(task.tags ?? []), `#${task.id}`, projectName].filter(Boolean).join(' '),
+    run: () => jumpToTask(task.id),
+  }
+}
+
+export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandItem[] {
+  const items = buildStaticCommandItems(ctx)
+  const projectNames = new Map<number, string>()
+  for (const p of ctx.projects) projectNames.set(p.id, p.name)
+  for (const task of ctx.tasks) {
+    items.push(makeTaskCommandItem(task, projectNames.get(task.projectId) ?? '', ctx.jumpToTask))
+  }
+  return items
+}
+
+function scoreTaskDirect(task: Task, projectName: string, qLower: string): number {
+  let best = fuzzyScoreLower(qLower, task.title)
+  const idStr = '#' + task.id
+  const hintScore = (projectName ? fuzzyScoreLower(qLower, projectName + ' · ' + idStr) : fuzzyScoreLower(qLower, idStr)) * 0.85
+  if (hintScore > best) best = hintScore
+  if (task.owner) {
+    const s = fuzzyScoreLower(qLower, task.owner) * 0.8
+    if (s > best) best = s
+  }
+  if (task.tags?.length) {
+    for (let i = 0; i < task.tags.length; i++) {
+      const s = fuzzyScoreLower(qLower, task.tags[i]) * 0.8
+      if (s > best) best = s
+    }
+  }
+  if (projectName) {
+    const s = fuzzyScoreLower(qLower, projectName) * 0.8
+    if (s > best) best = s
+  }
+  return best
 }
 
 export interface CommandSection {
   group: CommandGroup
   label: string
   items: CommandItem[]
+}
+
+export function searchCommandPaletteSections(
+  staticItems: readonly CommandItem[],
+  tasks: readonly Task[],
+  projectNames: ReadonlyMap<number, string>,
+  query: string,
+  recentIds: readonly string[],
+  t: (text: string) => string,
+  jumpToTask: (id: number) => void,
+  taskMap?: ReadonlyMap<number, Task>,
+): CommandSection[] {
+  const trimmed = query.trim()
+  if (!trimmed) {
+    const byId = new Map<string, CommandItem>()
+    for (let i = 0; i < staticItems.length; i++) byId.set(staticItems[i].id, staticItems[i])
+    const recents: CommandItem[] = []
+    for (let i = 0; i < recentIds.length && recents.length < maxShownRecent; i++) {
+      const rid = recentIds[i]
+      const staticHit = byId.get(rid)
+      if (staticHit) {
+        recents.push({ ...staticHit, group: 'recent' })
+      } else if (rid.startsWith('task:')) {
+        const tid = Number(rid.slice(5))
+        const hit = taskMap ? taskMap.get(tid) : tasks.find(task => task.id === tid)
+        if (hit) recents.push({ ...makeTaskCommandItem(hit, projectNames.get(hit.projectId) ?? '', jumpToTask), group: 'recent' })
+      }
+    }
+    const sections: CommandSection[] = []
+    if (recents.length) sections.push({ group: 'recent', label: t(groupLabels.recent), items: recents })
+    const views: CommandItem[] = [], actions: CommandItem[] = [], projects: CommandItem[] = []
+    for (let i = 0; i < staticItems.length; i++) {
+      const item = staticItems[i]
+      if (item.group === 'views') views.push(item)
+      else if (item.group === 'actions') actions.push(item)
+      else if (item.group === 'projects') projects.push(item)
+    }
+    if (views.length) sections.push({ group: 'views', label: t(groupLabels.views), items: views })
+    if (actions.length) sections.push({ group: 'actions', label: t(groupLabels.actions), items: actions })
+    if (projects.length) sections.push({ group: 'projects', label: t(groupLabels.projects), items: projects })
+    if (tasks.length) {
+      const limited: CommandItem[] = []
+      const count = Math.min(maxShownEmptyTasks, tasks.length)
+      for (let i = 0; i < count; i++) {
+        const task = tasks[i]
+        limited.push(makeTaskCommandItem(task, projectNames.get(task.projectId) ?? '', jumpToTask))
+      }
+      sections.push({ group: 'tasks', label: t(groupLabels.tasks), items: limited })
+    }
+    return sections
+  }
+
+  const qLower = trimmed.toLowerCase()
+  const byGroup = new Map<CommandGroup, HeapEntry<CommandItem>[]>()
+  for (let i = 0; i < staticItems.length; i++) {
+    const item = staticItems[i]
+    let best = fuzzyScoreLower(qLower, item.label)
+    if (item.hint) {
+      const hs = fuzzyScoreLower(qLower, item.hint) * 0.85
+      if (hs > best) best = hs
+    }
+    if (item.keywords) {
+      const ks = fuzzyScoreLower(qLower, item.keywords) * 0.8
+      if (ks > best) best = ks
+    }
+    if (best <= 0) continue
+    let list = byGroup.get(item.group)
+    if (!list) byGroup.set(item.group, list = [])
+    list.push({ item, score: best })
+  }
+
+  const taskHeap: HeapEntry<Task>[] = []
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i]
+    const score = scoreTaskDirect(task, projectNames.get(task.projectId) ?? '', qLower)
+    if (score > 0) pushTopK(taskHeap, task, score, maxTaskResults)
+  }
+
+  const sections: CommandSection[] = []
+  for (const group of ['views', 'actions', 'projects'] as const) {
+    const scored = byGroup.get(group)
+    if (!scored?.length) continue
+    scored.sort((a, b) => b.score - a.score)
+    sections.push({ group, label: t(groupLabels[group]), items: scored.map(entry => entry.item) })
+  }
+  if (taskHeap.length) {
+    taskHeap.sort((a, b) => b.score - a.score)
+    sections.push({
+      group: 'tasks',
+      label: t(groupLabels.tasks),
+      items: taskHeap.map(entry => makeTaskCommandItem(entry.item, projectNames.get(entry.item.projectId) ?? '', jumpToTask)),
+    })
+  }
+  return sections
 }
 
 export function filterCommandSections(
@@ -302,46 +489,65 @@ export function filterCommandSections(
 ): CommandSection[] {
   const trimmed = query.trim()
   if (!trimmed) {
-    const byId = new Map(allItems.map(item => [item.id, item]))
-    const recents = recentIds
-      .map(id => byId.get(id))
-      .filter((item): item is CommandItem => Boolean(item))
-      .slice(0, maxShownRecent)
-      .map(item => ({ ...item, group: 'recent' as const }))
+    const wanted = new Set(recentIds.slice(0, maxShownRecent))
+    const recentMap = new Map<string, CommandItem>()
+    const views: CommandItem[] = [], actions: CommandItem[] = [], projects: CommandItem[] = [], tasks: CommandItem[] = []
+    for (let i = 0; i < allItems.length; i++) {
+      const item = allItems[i]
+      if (wanted.has(item.id)) recentMap.set(item.id, item)
+      if (item.group === 'views') views.push(item)
+      else if (item.group === 'actions') actions.push(item)
+      else if (item.group === 'projects') projects.push(item)
+      else if (item.group === 'tasks' && tasks.length < maxShownEmptyTasks) tasks.push(item)
+    }
+    const recents: CommandItem[] = []
+    for (let i = 0; i < recentIds.length && recents.length < maxShownRecent; i++) {
+      const hit = recentMap.get(recentIds[i])
+      if (hit) recents.push({ ...hit, group: 'recent' })
+    }
     const sections: CommandSection[] = []
     if (recents.length) sections.push({ group: 'recent', label: t(groupLabels.recent), items: recents })
-    for (const group of ['views', 'actions', 'projects', 'tasks'] as const) {
-      const grouped = allItems.filter(item => item.group === group)
-      const limited = group === 'tasks' ? grouped.slice(0, 6) : grouped
-      if (limited.length) sections.push({ group, label: t(groupLabels[group]), items: limited })
-    }
+    if (views.length) sections.push({ group: 'views', label: t(groupLabels.views), items: views })
+    if (actions.length) sections.push({ group: 'actions', label: t(groupLabels.actions), items: actions })
+    if (projects.length) sections.push({ group: 'projects', label: t(groupLabels.projects), items: projects })
+    if (tasks.length) sections.push({ group: 'tasks', label: t(groupLabels.tasks), items: tasks })
     return sections
   }
 
-  const byGroup = new Map<CommandGroup, { item: CommandItem; score: number }[]>()
-  for (const item of allItems) {
-    const best = Math.max(
-      fuzzyScore(trimmed, item.label),
-      item.hint ? fuzzyScore(trimmed, item.hint) * .85 : 0,
-      item.keywords ? fuzzyScore(trimmed, item.keywords) * .8 : 0,
-    )
+  const qLower = trimmed.toLowerCase()
+  const byGroup = new Map<CommandGroup, HeapEntry<CommandItem>[]>()
+  const taskHeap: HeapEntry<CommandItem>[] = []
+  for (let i = 0; i < allItems.length; i++) {
+    const item = allItems[i]
+    let best = fuzzyScoreLower(qLower, item.label)
+    if (item.hint) {
+      const hs = fuzzyScoreLower(qLower, item.hint) * 0.85
+      if (hs > best) best = hs
+    }
+    if (item.keywords) {
+      const ks = fuzzyScoreLower(qLower, item.keywords) * 0.8
+      if (ks > best) best = ks
+    }
     if (best <= 0) continue
-    const list = byGroup.get(item.group)
-    if (list) list.push({ item, score: best })
-    else byGroup.set(item.group, [{ item, score: best }])
+    if (item.group === 'tasks') {
+      pushTopK(taskHeap, item, best, maxTaskResults)
+    } else {
+      let list = byGroup.get(item.group)
+      if (!list) byGroup.set(item.group, list = [])
+      list.push({ item, score: best })
+    }
   }
 
   const sections: CommandSection[] = []
-  for (const group of ['views', 'actions', 'projects', 'tasks'] as const) {
+  for (const group of ['views', 'actions', 'projects'] as const) {
     const scored = byGroup.get(group)
     if (!scored?.length) continue
     scored.sort((a, b) => b.score - a.score)
-    const limit = group === 'tasks' ? maxTaskResults : scored.length
-    sections.push({
-      group,
-      label: t(groupLabels[group]),
-      items: scored.slice(0, limit).map(entry => entry.item),
-    })
+    sections.push({ group, label: t(groupLabels[group]), items: scored.map(entry => entry.item) })
+  }
+  if (taskHeap.length) {
+    taskHeap.sort((a, b) => b.score - a.score)
+    sections.push({ group: 'tasks', label: t(groupLabels.tasks), items: taskHeap.map(entry => entry.item) })
   }
   return sections
 }

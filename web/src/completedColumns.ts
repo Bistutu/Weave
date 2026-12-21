@@ -104,10 +104,15 @@ export function foldCompletedColumns(scene: MindScene, folded: ReadonlySet<strin
     nodes.set(moved.topic.key, moved)
     return moved
   })
+  const nodeOffsets = new Map<string, number>()
   for (const column of columns) {
     for (const node of column.nodes) {
       const { projectId } = node.topic
-      node.y -= (offsets.get(projectId) ?? 0) + (rowsByProject.get(projectId)?.get(node.y)?.offset ?? 0)
+      const delta = (offsets.get(projectId) ?? 0) + (rowsByProject.get(projectId)?.get(node.y)?.offset ?? 0)
+      if (delta) {
+        node.y -= delta
+        nodeOffsets.set(node.topic.key, delta)
+      }
     }
   }
   if (scene.root.topic.task) {
@@ -120,20 +125,25 @@ export function foldCompletedColumns(scene: MindScene, folded: ReadonlySet<strin
   const links: FlowLink[] = []
   const incoming = new Map<string, FlowLink[]>()
   const outgoing = new Map<string, FlowLink[]>()
-  const pairs = new Set<string>()
+  const pairs = new Map<string, Set<string>>()
   function append<K>(map: Map<K, FlowLink[]>, key: K, link: FlowLink) {
     const existing = map.get(key)
     if (existing) existing.push(link)
     else map.set(key, [link])
   }
   for (const link of scene.links) {
-    const fromKey = foldedTasks.get(link.from.topic.key) ?? link.from.topic.key
-    const toKey = foldedTasks.get(link.to.topic.key) ?? link.to.topic.key
+    const origFrom = link.from.topic.key
+    const origTo = link.to.topic.key
+    const fromKey = foldedTasks.get(origFrom) ?? origFrom
+    const toKey = foldedTasks.get(origTo) ?? origTo
     const from = nodes.get(fromKey), to = nodes.get(toKey)
-    const pair = fromKey + '/' + toKey
-    if (!from || !to || from === to || pairs.has(pair)) continue
-    pairs.add(pair)
-    const moved = { ...link, from, to, points: routeLink(from, to, to.rank - from.rank, scene.gap, columns[from.rank].right) }
+    if (!from || !to || from === to) continue
+    let targets = pairs.get(fromKey)
+    if (targets?.has(toKey)) continue
+    if (!targets) pairs.set(fromKey, targets = new Set())
+    targets.add(toKey)
+    const unchanged = fromKey === origFrom && toKey === origTo && !nodeOffsets.has(fromKey) && !nodeOffsets.has(toKey)
+    const moved = unchanged ? link : { ...link, from, to, points: routeLink(from, to, to.rank - from.rank, scene.gap, columns[from.rank].right) }
     links.push(moved)
     append(incoming, toKey, moved)
     append(outgoing, fromKey, moved)

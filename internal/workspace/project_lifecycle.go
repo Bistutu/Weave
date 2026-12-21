@@ -107,7 +107,7 @@ func (s *Store) ArchiveProject(ctx context.Context, id int64, input ProjectArchi
 		if dependedOn {
 			return Change{}, InvalidInput("其他项目的任务仍依赖此项目。解除这些依赖后再删除。")
 		}
-		if err := archiveProjectRows(ctx, tx, id, count); err != nil {
+		if err := archiveProjectRows(ctx, tx, s.fts5, id, count); err != nil {
 			return Change{}, err
 		}
 		return Change{RemovedProject: id, Reload: true}, nil
@@ -187,7 +187,31 @@ func (s *Store) SetProjectArchived(ctx context.Context, id int64, input ProjectA
 	})
 }
 
-func archiveProjectRows(ctx context.Context, tx *sql.Tx, id int64, count int) error {
+func archiveProjectRows(ctx context.Context, tx *sql.Tx, fts5 bool, id int64, count int) error {
+	rows, err := tx.QueryContext(ctx, `SELECT t.id, t.title, COALESCE(b.notes, ''), t.owner, t.markers, t.tags, COALESCE(b.link, ''), COALESCE(b.links, '[]')
+		FROM tasks AS t LEFT JOIN task_bodies AS b ON b.task_id = t.id WHERE t.project_id = ?`, id)
+	if err != nil {
+		return err
+	}
+	type projTask struct {
+		id  int64
+		txt taskSearchText
+	}
+	var toClean []projTask
+	for rows.Next() {
+		var pt projTask
+		if err := rows.Scan(&pt.id, &pt.txt.title, &pt.txt.notes, &pt.txt.owner, &pt.txt.rawMarkers, &pt.txt.rawTags, &pt.txt.link, &pt.txt.rawLinks); err != nil {
+			rows.Close()
+			return err
+		}
+		toClean = append(toClean, pt)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_deletions (id, name, color, archived, position, version, task_count, deleted_at)
 		SELECT id, name, color, archived, position, version + 1, ?, (SELECT revision FROM workspace_meta)
 		FROM projects WHERE id = ?`, count, id); err != nil {
@@ -197,11 +221,11 @@ func archiveProjectRows(ctx context.Context, tx *sql.Tx, id int64, count int) er
 		`INSERT INTO task_deletions (id, project_id, parent_id, position, sort_key, before_id, after_id, title, status, priority, markers, owner, notes, link,
 			links, tags, acceptance_criteria, focus_seconds, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule,
 			version, deleted_at, image_bytes, creation_id)
-		SELECT id, project_id, parent_id, position, sort_key, 0, 0, title, status, priority, markers, owner, notes, link,
-			links, tags, acceptance_criteria, focus_seconds, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1,
+		SELECT t.id, t.project_id, t.parent_id, t.position, t.sort_key, 0, 0, t.title, t.status, t.priority, t.markers, t.owner, COALESCE(b.notes, ''), COALESCE(b.link, ''),
+			COALESCE(b.links, '[]'), t.tags, COALESCE(b.acceptance_criteria, '[]'), t.focus_seconds, t.created_at, t.updated_at, t.completed_at, t.due_at, t.defer_until, t.recurrence_rule, t.version + 1,
 			(SELECT revision FROM workspace_meta),
-			(SELECT COALESCE(sum(length(original) + length(thumbnail)), 0) FROM task_images WHERE task_id = tasks.id), ''
-		FROM tasks WHERE project_id = ?`,
+			(SELECT COALESCE(sum(length(original) + length(thumbnail)), 0) FROM task_images WHERE task_id = t.id), ''
+		FROM tasks AS t LEFT JOIN task_bodies AS b ON b.task_id = t.id WHERE t.project_id = ?`,
 		`INSERT INTO deleted_dependencies (task_id, prerequisite_id, kind)
 		SELECT edge.task_id, edge.prerequisite_id, edge.kind FROM dependencies AS edge
 		JOIN tasks ON tasks.id = edge.task_id WHERE tasks.project_id = ?`,
@@ -214,6 +238,11 @@ func archiveProjectRows(ctx context.Context, tx *sql.Tx, id int64, count int) er
 		"DELETE FROM projects WHERE id = ?",
 	} {
 		if _, err := tx.ExecContext(ctx, statement, id); err != nil {
+			return err
+		}
+	}
+	for _, pt := range toClean {
+		if err := deleteTaskSearchAndRefsTx(ctx, tx, fts5, pt.id, pt.txt); err != nil {
 			return err
 		}
 	}
@@ -238,25 +267,74 @@ func (s *Store) RestoreProject(ctx context.Context, id int64, version int) (Chan
 		if version != archivedVersion {
 			return Change{}, ErrConflict
 		}
-		missing, err := restoreProjectRows(ctx, tx, id, revision)
+		missing, err := restoreProjectRows(ctx, tx, s.fts5, id, revision)
 		return Change{Reload: true, MissingDependencies: missing}, err
 	})
 }
 
-func restoreProjectRows(ctx context.Context, tx *sql.Tx, id int64, revision int64) (int64, error) {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, color, archived, position, version)
-		SELECT id, name, color, archived, position, version + 1 FROM project_deletions WHERE id = ?`, id); err != nil {
+func restoreProjectRows(ctx context.Context, tx *sql.Tx, fts5 bool, id int64, revision int64) (int64, error) {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, color, archived, position, version, revision)
+		SELECT id, name, color, archived, position, version + 1, (SELECT revision FROM workspace_meta) FROM project_deletions WHERE id = ?`, id); err != nil {
 		return 0, err
 	}
 	const members = "SELECT id FROM task_deletions WHERE project_id = ? AND deleted_at = ?"
+	rows, err := tx.QueryContext(ctx, `SELECT id, title, owner, markers, tags, notes, link, links, acceptance_criteria
+		FROM task_deletions WHERE project_id = ? AND deleted_at = ?`, id, revision)
+	if err != nil {
+		return 0, err
+	}
+	type restTask struct {
+		id                             int64
+		txt                            taskSearchText
+		criteria                       string
+		snippet                        string
+		hasLink, accTotal, accDone     int
+	}
+	var restored []restTask
+	for rows.Next() {
+		var rt restTask
+		if err := rows.Scan(&rt.id, &rt.txt.title, &rt.txt.owner, &rt.txt.rawMarkers, &rt.txt.rawTags,
+			&rt.txt.notes, &rt.txt.link, &rt.txt.rawLinks, &rt.criteria); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if rt.txt.rawLinks == "" {
+			rt.txt.rawLinks = "[]"
+		}
+		if rt.criteria == "" {
+			rt.criteria = "[]"
+		}
+		rt.snippet, rt.hasLink, rt.accTotal, rt.accDone = recomputeTaskDenorm(rt.txt.notes, rt.txt.link, rt.txt.rawLinks, rt.criteria)
+		restored = append(restored, rt)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
 	if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, parent_id, position, sort_key, title, status, priority, markers, owner, notes, link,
 		links, tags, acceptance_criteria, focus_seconds, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version)
-		SELECT id, project_id, parent_id, position, sort_key, title, status, priority, markers, owner, notes, link,
-			links, tags, acceptance_criteria, focus_seconds, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1
+		SELECT id, project_id, parent_id, position, sort_key, title, status, priority, markers, owner, '', '',
+			'[]', tags, '[]', focus_seconds, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1
 		FROM task_deletions WHERE id IN (`+members+`)`, id, revision); err != nil {
 		return 0, err
 	}
-	if err := backfillMissingSortKeys(ctx, tx); err != nil {
+	for _, rt := range restored {
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET note_snippet = ?, has_link = ?, acceptance_total = ?, acceptance_done = ? WHERE id = ?`,
+			rt.snippet, rt.hasLink, rt.accTotal, rt.accDone, rt.id); err != nil {
+			return 0, err
+		}
+		if rt.txt.notes != "" || rt.txt.link != "" || rt.txt.rawLinks != "[]" || rt.criteria != "[]" {
+			if err := upsertTaskBodyTx(ctx, tx, rt.id, rt.txt.notes, rt.txt.link, rt.txt.rawLinks, rt.criteria); err != nil {
+				return 0, err
+			}
+		}
+		if err := syncTaskSearchAndRefsTx(ctx, tx, fts5, rt.id, nil, rt.txt); err != nil {
+			return 0, err
+		}
+	}
+	if err := backfillMissingSortKeysForProjects(ctx, tx, id); err != nil {
 		return 0, err
 	}
 	var missing int64
@@ -265,19 +343,52 @@ func restoreProjectRows(ctx context.Context, tx *sql.Tx, id int64, revision int6
 		WHERE edge.task_id IN (`+members+`) AND prerequisite.id IS NULL`, id, revision).Scan(&missing); err != nil {
 		return 0, err
 	}
-	for _, statement := range []string{
-		`INSERT INTO dependencies (task_id, prerequisite_id, kind)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO dependencies (task_id, prerequisite_id, kind)
 		SELECT edge.task_id, edge.prerequisite_id, edge.kind FROM deleted_dependencies AS edge
 		JOIN tasks AS prerequisite ON prerequisite.id = edge.prerequisite_id
-		WHERE edge.task_id IN (` + members + `)`,
-		`INSERT INTO task_images (id, task_id, name, mime, original, thumbnail)
-		SELECT id, task_id, name, mime, original, thumbnail FROM deleted_images WHERE task_id IN (` + members + `)`,
-		"DELETE FROM task_deletions WHERE id IN (" + members + ")",
-	} {
-		if _, err := tx.ExecContext(ctx, statement, id, revision); err != nil {
+		WHERE edge.task_id IN (`+members+`)`, id, revision); err != nil {
+		return 0, err
+	}
+	imgRows, err := tx.QueryContext(ctx, `SELECT id, task_id, name, mime, original, thumbnail
+		FROM deleted_images WHERE task_id IN (`+members+`)`, id, revision)
+	if err != nil {
+		return 0, err
+	}
+	type rImg struct {
+		id, taskID  int64
+		name, mime  string
+		orig, thumb []byte
+	}
+	var imgs []rImg
+	touchedTasks := make(map[int64]struct{})
+	for imgRows.Next() {
+		var im rImg
+		if err := imgRows.Scan(&im.id, &im.taskID, &im.name, &im.mime, &im.orig, &im.thumb); err != nil {
+			imgRows.Close()
+			return 0, err
+		}
+		imgs = append(imgs, im)
+		touchedTasks[im.taskID] = struct{}{}
+	}
+	if err := imgRows.Err(); err != nil {
+		imgRows.Close()
+		return 0, err
+	}
+	imgRows.Close()
+	for _, im := range imgs {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO task_images (id, task_id, name, mime, original, thumbnail, sha256, size_bytes)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, im.id, im.taskID, im.name, im.mime, im.orig, im.thumb, computeSHA256Hex(im.orig), int64(len(im.orig))); err != nil {
 			return 0, err
 		}
 	}
-	_, err := tx.ExecContext(ctx, "DELETE FROM project_deletions WHERE id = ?", id)
+	for tid := range touchedTasks {
+		if err := updateTaskImageStatsTx(ctx, tx, tid); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM task_deletions WHERE id IN ("+members+")", id, revision); err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM project_deletions WHERE id = ?", id)
 	return missing, err
 }

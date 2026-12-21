@@ -3,26 +3,67 @@ package sync
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
-	"strings"
+	"sync"
 	"time"
 
 	"parallel/internal/workspace"
 )
 
 const (
-	manifestPath    = "manifest.json"
-	opsDir          = "ops"
-	blobsDir        = "blobs"
-	manifestVersion = 1
+	manifestPath     = "manifest.json"
+	opsDir           = "ops"
+	blobsDir         = "blobs"
+	manifestVersion  = 1
+	maxBlobWorkers   = 6
+	gzipMinBytes     = 512
 )
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return w
+	},
+}
+
+func compressOpLogIfBeneficial(data []byte) []byte {
+	if len(data) < gzipMinBytes {
+		return data
+	}
+	var buf bytes.Buffer
+	buf.Grow(len(data) / 4)
+	w := gzipWriterPool.Get().(*gzip.Writer)
+	w.Reset(&buf)
+	_, werr := w.Write(data)
+	cerr := w.Close()
+	w.Reset(io.Discard)
+	gzipWriterPool.Put(w)
+	if werr != nil || cerr != nil || buf.Len() >= len(data) {
+		return data
+	}
+	return buf.Bytes()
+}
+
+func maybeGunzip(data []byte) ([]byte, error) {
+	if len(data) < 2 || data[0] != 0x1f || data[1] != 0x8b {
+		return data, nil
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	defer gr.Close()
+	return readBounded(gr, maxSyncReadBytes, "gzip oplog")
+}
 
 type remoteManifest struct {
 	Version   int         `json:"version"`
@@ -83,55 +124,138 @@ func NewEngine(store *workspace.Store, adapter FileAdapter) (*Engine, error) {
 
 // Sync performs one full bidirectional Op-Log + SHA-256 blob sync cycle.
 func (e *Engine) Sync(ctx context.Context) (SyncResult, error) {
+	res, _, err := e.syncInternal(ctx, nil, false)
+	return res, err
+}
+
+// SyncAndStatus runs Sync and returns the updated Status built directly from
+// in-memory results without issuing redundant post-sync status queries.
+func (e *Engine) SyncAndStatus(ctx context.Context, cfg *Config) (SyncResult, Status, error) {
+	return e.syncInternal(ctx, cfg, true)
+}
+
+func runBounded[T any](ctx context.Context, items []T, maxWorkers int, fn func(context.Context, int, T) error) error {
+	if len(items) == 0 {
+		return nil
+	}
+	if len(items) == 1 || maxWorkers <= 1 {
+		for i, item := range items {
+			if err := fn(ctx, i, item); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	workers := min(maxWorkers, len(items))
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	jobs := make(chan int, len(items))
+	for i := range items {
+		jobs <- i
+	}
+	close(jobs)
+
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+	)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if runCtx.Err() != nil {
+					return
+				}
+				if err := fn(runCtx, idx, items[idx]); err != nil {
+					errOnce.Do(func() {
+						firstErr = err
+						cancel()
+					})
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return firstErr
+}
+
+func (e *Engine) syncInternal(ctx context.Context, cfg *Config, buildStatus bool) (SyncResult, Status, error) {
 	// 1. Ensure existing local workspace rows are represented in op_log.
 	if err := e.store.BootstrapOpLog(ctx); err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, Status{}, err
 	}
 	clientID, err := e.store.EnsureClientID(ctx)
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, Status{}, err
 	}
 
-	// 2. Ensure remote directories exist.
+	// 2. Ensure remote directories exist (cached per session on WebDAVAdapter).
 	if err := e.adapter.EnsureDir(ctx, opsDir); err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, Status{}, err
 	}
 	if err := e.adapter.EnsureDir(ctx, blobsDir); err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, Status{}, err
 	}
 
 	// 3. Load remote manifest (or initialize empty if first sync).
-	manifest, err := e.readManifest(ctx)
+	manifest, manifestExisted, err := e.readManifest(ctx)
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, Status{}, err
 	}
 	knownBlobs := make(map[string]bool, len(manifest.Blobs))
 	for _, h := range manifest.Blobs {
 		knownBlobs[h] = true
 	}
 
-	// 4. Upload deduplicated SHA-256 image blobs for any local task images not yet on remote.
+	// 4. Inspect image metadata ONLY (zero BLOB reads for already-uploaded hashes),
+	// then upload missing deduplicated SHA-256 blobs concurrently.
 	var result SyncResult
-	localImages, err := e.store.ReadAllTaskImagesRaw(ctx)
+	localRefs, err := e.store.ListTaskImageRefs(ctx)
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, Status{}, err
 	}
-	for _, img := range localImages {
-		if knownBlobs[img.SHA256] {
-			continue
+	localRefByHash := make(map[string]workspace.ImageRef, len(localRefs))
+	var missingUploads []workspace.ImageRef
+	for _, ref := range localRefs {
+		if ref.SHA256 == "" {
+			raw, rerr := e.store.ReadTaskImageBlob(ctx, ref.ID)
+			if rerr != nil {
+				return SyncResult{}, Status{}, rerr
+			}
+			ref.SHA256 = raw.SHA256
 		}
-		blobPath := blobsDir + "/" + img.SHA256
-		if err := e.adapter.WriteFile(ctx, blobPath, img.Original); err != nil {
-			return SyncResult{}, fmt.Errorf("upload image blob %s: %w", img.SHA256[:12], err)
+		if _, seen := localRefByHash[ref.SHA256]; !seen {
+			localRefByHash[ref.SHA256] = ref
 		}
-		knownBlobs[img.SHA256] = true
-		result.UploadedBlobs++
+		if !knownBlobs[ref.SHA256] {
+			knownBlobs[ref.SHA256] = true
+			missingUploads = append(missingUploads, ref)
+		}
 	}
+	if err := runBounded(ctx, missingUploads, maxBlobWorkers, func(wctx context.Context, _ int, ref workspace.ImageRef) error {
+		raw, rerr := e.store.ReadTaskImageBlob(wctx, ref.ID)
+		if rerr != nil {
+			return fmt.Errorf("read image blob %s: %w", ref.SHA256[:min(12, len(ref.SHA256))], rerr)
+		}
+		blobPath := blobsDir + "/" + ref.SHA256
+		if werr := e.adapter.WriteFile(wctx, blobPath, raw.Original); werr != nil {
+			return fmt.Errorf("upload image blob %s: %w", ref.SHA256[:min(12, len(ref.SHA256))], werr)
+		}
+		return nil
+	}); err != nil {
+		return SyncResult{}, Status{}, err
+	}
+	result.UploadedBlobs = len(missingUploads)
 
-	// 5. Read local op_log entries and push this peer's own op log file (ops/<clientID>.jsonl).
+	// 5. Read local op_log entries and push this peer's own op log only when changed
+	// (or not yet registered in the remote manifest).
 	localEntries, err := e.store.ListOpLog(ctx, 0, 0)
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, Status{}, err
 	}
 	syncedSeq := int64(0)
 	if rawSeq, ok, err := e.store.GetSyncState(ctx, "synced_seq"); err == nil && ok {
@@ -161,30 +285,48 @@ func (e *Engine) Sync(ctx context.Context) (SyncResult, error) {
 			}
 		}
 	}
-	ownData, err := encodeOpLogJSONL(ownOps)
-	if err != nil {
-		return SyncResult{}, err
-	}
-	if err := e.adapter.WriteFile(ctx, opsDir+"/"+clientID+".jsonl", ownData); err != nil {
-		return SyncResult{}, fmt.Errorf("write peer oplog: %w", err)
+	hasLocalPeerInManifest := slices.Contains(manifest.Peers, clientID)
+	ownChanged := result.PushedOps > 0 || !hasLocalPeerInManifest
+	if ownChanged {
+		ownData, err := encodeOpLogJSONL(ownOps)
+		if err != nil {
+			return SyncResult{}, Status{}, err
+		}
+		ownWire := compressOpLogIfBeneficial(ownData)
+		if err := e.adapter.WriteFile(ctx, opsDir+"/"+clientID+".jsonl", ownWire); err != nil {
+			return SyncResult{}, Status{}, fmt.Errorf("write peer oplog: %w", err)
+		}
 	}
 
-	// 6. Pull op logs from all other remote peers.
-	var remoteNewEntries []workspace.OpLogEntry
+	// 6. Pull op logs from all other remote peers concurrently, then fold deterministically.
+	var otherPeers []string
 	for _, peerID := range manifest.Peers {
-		if peerID == "" || peerID == clientID {
+		if peerID != "" && peerID != clientID {
+			otherPeers = append(otherPeers, peerID)
+		}
+	}
+	peerPayloads := make([][]byte, len(otherPeers))
+	if err := runBounded(ctx, otherPeers, maxBlobWorkers, func(wctx context.Context, i int, peerID string) error {
+		peerData, rerr := e.adapter.ReadFile(wctx, opsDir+"/"+peerID+".jsonl")
+		if errors.Is(rerr, ErrNotFound) {
+			return nil
+		}
+		if rerr != nil {
+			return fmt.Errorf("read peer %s oplog: %w", peerID, rerr)
+		}
+		peerPayloads[i] = peerData
+		return nil
+	}); err != nil {
+		return SyncResult{}, Status{}, err
+	}
+	var remoteNewEntries []workspace.OpLogEntry
+	for i, peerID := range otherPeers {
+		if len(peerPayloads[i]) == 0 {
 			continue
 		}
-		peerData, err := e.adapter.ReadFile(ctx, opsDir+"/"+peerID+".jsonl")
-		if errors.Is(err, ErrNotFound) {
-			continue
-		}
+		peerOps, err := decodeOpLogJSONL(peerPayloads[i])
 		if err != nil {
-			return SyncResult{}, fmt.Errorf("read peer %s oplog: %w", peerID, err)
-		}
-		peerOps, err := decodeOpLogJSONL(peerData)
-		if err != nil {
-			return SyncResult{}, fmt.Errorf("parse peer %s oplog: %w", peerID, err)
+			return SyncResult{}, Status{}, fmt.Errorf("parse peer %s oplog: %w", peerID, err)
 		}
 		for _, rec := range peerOps {
 			allOps = append(allOps, rec)
@@ -202,46 +344,81 @@ func (e *Engine) Sync(ctx context.Context) (SyncResult, error) {
 	result.CyclesPrevented = resolved.CyclesPrevented
 
 	// 8. Fetch & SHA-256 verify any referenced remote image blobs not yet stored locally.
-	localBlobByHash := make(map[string][]byte, len(localImages))
-	for _, img := range localImages {
-		localBlobByHash[img.SHA256] = img.Original
-	}
-	downloadedCache := make(map[string][]byte)
-	for i := range resolved.Tasks {
-		st := &resolved.Tasks[i]
-		if st.Deleted {
-			continue
-		}
-		refs := resolved.TaskImagesByUID[st.UID]
-		if len(refs) == 0 {
-			continue
-		}
-		for _, ref := range refs {
-			if ref.SHA256 == "" {
+	// When no remote ops arrived, all local tasks already hold their local images in SQLite.
+	if result.PulledOps > 0 {
+		neededRemoteSet := make(map[string]bool)
+		var neededRemote []string
+		for i := range resolved.Tasks {
+			st := &resolved.Tasks[i]
+			if st.Deleted {
 				continue
 			}
-			data, ok := localBlobByHash[ref.SHA256]
-			if !ok {
-				data, ok = downloadedCache[ref.SHA256]
-			}
-			if !ok {
-				fetched, err := e.adapter.ReadFile(ctx, blobsDir+"/"+ref.SHA256)
-				if err != nil {
-					return SyncResult{}, fmt.Errorf("download image blob %s: %w", ref.SHA256, err)
+			for _, ref := range resolved.TaskImagesByUID[st.UID] {
+				if ref.SHA256 == "" {
+					continue
 				}
-				actual := sha256.Sum256(fetched)
-				if hex.EncodeToString(actual[:]) != ref.SHA256 {
-					return SyncResult{}, fmt.Errorf("image blob %s failed SHA-256 integrity verification", ref.SHA256)
+				if _, ok := localRefByHash[ref.SHA256]; ok {
+					continue
 				}
-				data = fetched
-				downloadedCache[ref.SHA256] = data
+				if !neededRemoteSet[ref.SHA256] {
+					neededRemoteSet[ref.SHA256] = true
+					neededRemote = append(neededRemote, ref.SHA256)
+				}
 			}
-			st.Images = append(st.Images, workspace.SyncedImageBlob{
-				Name:   ref.Name,
-				Mime:   ref.Mime,
-				SHA256: ref.SHA256,
-				Data:   data,
-			})
+		}
+		downloadedSlices := make([][]byte, len(neededRemote))
+		if err := runBounded(ctx, neededRemote, maxBlobWorkers, func(wctx context.Context, i int, hash string) error {
+			fetched, rerr := e.adapter.ReadFile(wctx, blobsDir+"/"+hash)
+			if rerr != nil {
+				return fmt.Errorf("download image blob %s: %w", hash, rerr)
+			}
+			actual := sha256.Sum256(fetched)
+			if hex.EncodeToString(actual[:]) != hash {
+				return fmt.Errorf("image blob %s failed SHA-256 integrity verification", hash)
+			}
+			downloadedSlices[i] = fetched
+			return nil
+		}); err != nil {
+			return SyncResult{}, Status{}, err
+		}
+		downloadedCache := make(map[string][]byte, len(neededRemote))
+		for i, hash := range neededRemote {
+			downloadedCache[hash] = downloadedSlices[i]
+		}
+		localBlobCache := make(map[string][]byte)
+		for i := range resolved.Tasks {
+			st := &resolved.Tasks[i]
+			if st.Deleted {
+				continue
+			}
+			refs := resolved.TaskImagesByUID[st.UID]
+			if len(refs) == 0 {
+				continue
+			}
+			for _, ref := range refs {
+				if ref.SHA256 == "" {
+					continue
+				}
+				data, ok := downloadedCache[ref.SHA256]
+				if !ok {
+					if cached, cok := localBlobCache[ref.SHA256]; cok {
+						data = cached
+					} else if lref, lok := localRefByHash[ref.SHA256]; lok {
+						raw, rerr := e.store.ReadTaskImageBlob(ctx, lref.ID)
+						if rerr != nil {
+							return SyncResult{}, Status{}, rerr
+						}
+						data = raw.Original
+						localBlobCache[ref.SHA256] = data
+					}
+				}
+				st.Images = append(st.Images, workspace.SyncedImageBlob{
+					Name:   ref.Name,
+					Mime:   ref.Mime,
+					SHA256: ref.SHA256,
+					Data:   data,
+				})
+			}
 		}
 	}
 
@@ -254,7 +431,7 @@ func (e *Engine) Sync(ctx context.Context) (SyncResult, error) {
 		SyncedSeq: maxLocalSeq,
 	})
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, Status{}, err
 	}
 	result.AppliedProjects = applyRes.AppliedProjects
 	result.AppliedTasks = applyRes.AppliedTasks
@@ -263,66 +440,110 @@ func (e *Engine) Sync(ctx context.Context) (SyncResult, error) {
 	result.Revision = applyRes.Revision
 	result.SyncedAt = time.Now().UTC().Format(time.RFC3339)
 
-	// 10. Update remote manifest with merged peers, vector clock, and blob index.
-	peerSet := make(map[string]bool, len(manifest.Peers)+1)
-	for _, p := range manifest.Peers {
-		if p != "" {
-			peerSet[p] = true
+	// 10. Update remote manifest only when peers, blobs, or local ops changed;
+	// re-read and union right before writing to prevent concurrent-peer RMW drops.
+	nextVC := manifest.VClock.Merge(resolved.MergedClock).Prune(clientID)
+	needManifestWrite := !manifestExisted || result.UploadedBlobs > 0 || ownChanged ||
+		manifest.VClock.Compare(nextVC) != ClockEqual
+	if needManifestWrite {
+		peerSet := make(map[string]bool, len(manifest.Peers)+1)
+		for _, p := range manifest.Peers {
+			if p != "" {
+				peerSet[p] = true
+			}
+		}
+		peerSet[clientID] = true
+		mergedVC := nextVC
+		if manifestExisted {
+			if latest, exists, rerr := e.readManifest(ctx); rerr == nil && exists {
+				for _, p := range latest.Peers {
+					if p != "" {
+						peerSet[p] = true
+					}
+				}
+				for _, h := range latest.Blobs {
+					knownBlobs[h] = true
+				}
+				mergedVC = mergedVC.Merge(latest.VClock).Prune(clientID)
+			}
+		}
+		peers := make([]string, 0, len(peerSet))
+		for p := range peerSet {
+			peers = append(peers, p)
+		}
+		slices.Sort(peers)
+
+		blobs := make([]string, 0, len(knownBlobs))
+		for h := range knownBlobs {
+			blobs = append(blobs, h)
+		}
+		slices.Sort(blobs)
+
+		nextManifest := remoteManifest{
+			Version:   manifestVersion,
+			Peers:     peers,
+			VClock:    mergedVC,
+			Blobs:     blobs,
+			UpdatedAt: result.SyncedAt,
+		}
+		if err := e.writeManifest(ctx, nextManifest); err != nil {
+			return SyncResult{}, Status{}, fmt.Errorf("write manifest: %w", err)
 		}
 	}
-	peerSet[clientID] = true
-	peers := make([]string, 0, len(peerSet))
-	for p := range peerSet {
-		peers = append(peers, p)
-	}
-	slices.Sort(peers)
 
-	blobs := make([]string, 0, len(knownBlobs))
-	for h := range knownBlobs {
-		blobs = append(blobs, h)
+	// 11. Persist sync metadata in a single batched transaction.
+	syncEntries := map[string]string{
+		"last_sync_at":    result.SyncedAt,
+		"last_sync_error": "",
 	}
-	slices.Sort(blobs)
-
-	nextManifest := remoteManifest{
-		Version:   manifestVersion,
-		Peers:     peers,
-		VClock:    manifest.VClock.Merge(resolved.MergedClock).Prune(clientID),
-		Blobs:     blobs,
-		UpdatedAt: result.SyncedAt,
-	}
-	if err := e.writeManifest(ctx, nextManifest); err != nil {
-		return SyncResult{}, fmt.Errorf("write manifest: %w", err)
-	}
-
-	// 11. Persist sync metadata in sync_state.
-	_ = e.store.SetSyncState(ctx, "last_sync_at", result.SyncedAt)
-	_ = e.store.SetSyncState(ctx, "last_sync_error", "")
 	if rawRes, err := json.Marshal(result); err == nil {
-		_ = e.store.SetSyncState(ctx, "last_sync_result", string(rawRes))
+		syncEntries["last_sync_result"] = string(rawRes)
 	}
-	return result, nil
+	_ = e.store.SetSyncStates(ctx, syncEntries)
+
+	var st Status
+	if buildStatus {
+		resCopy := result
+		st = Status{
+			ClientID:   clientID,
+			VClock:     resolved.MergedClock,
+			PendingOps: 0,
+			TotalOps:   int64(len(localEntries) + len(remoteNewEntries)),
+			LastSyncAt: result.SyncedAt,
+			LastResult: &resCopy,
+		}
+		if cfg != nil {
+			pub := cfg.Public()
+			st.Configured = true
+			st.Enabled = cfg.Enabled
+			st.Provider = cfg.Provider
+			st.Encrypted = cfg.Encrypted
+			st.Config = &pub
+		}
+	}
+	return result, st, nil
 }
 
-func (e *Engine) readManifest(ctx context.Context) (remoteManifest, error) {
+func (e *Engine) readManifest(ctx context.Context) (remoteManifest, bool, error) {
 	raw, err := e.adapter.ReadFile(ctx, manifestPath)
 	if errors.Is(err, ErrNotFound) {
-		return remoteManifest{Version: manifestVersion, VClock: make(VectorClock)}, nil
+		return remoteManifest{Version: manifestVersion, VClock: make(VectorClock)}, false, nil
 	}
 	if err != nil {
-		return remoteManifest{}, err
+		return remoteManifest{}, false, err
 	}
 	var m remoteManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return remoteManifest{}, fmt.Errorf("parse remote manifest: %w", err)
+		return remoteManifest{}, false, fmt.Errorf("parse remote manifest: %w", err)
 	}
 	if m.VClock == nil {
 		m.VClock = make(VectorClock)
 	}
-	return m, nil
+	return m, true, nil
 }
 
 func (e *Engine) writeManifest(ctx context.Context, m remoteManifest) error {
-	raw, err := json.MarshalIndent(m, "", "  ")
+	raw, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
@@ -362,28 +583,31 @@ func opRecordToEntry(r OpRecord) workspace.OpLogEntry {
 
 func encodeOpLogJSONL(ops []OpRecord) ([]byte, error) {
 	var buf bytes.Buffer
+	buf.Grow(len(ops) * 220)
+	enc := json.NewEncoder(&buf)
 	for _, op := range ops {
-		line, err := json.Marshal(op)
-		if err != nil {
+		if err := enc.Encode(op); err != nil {
 			return nil, err
 		}
-		buf.Write(line)
-		buf.WriteByte('\n')
 	}
 	return buf.Bytes(), nil
 }
 
 func decodeOpLogJSONL(data []byte) ([]OpRecord, error) {
+	plain, err := maybeGunzip(data)
+	if err != nil {
+		return nil, err
+	}
 	var ops []OpRecord
-	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner := bufio.NewScanner(bytes.NewReader(plain))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
 			continue
 		}
 		var op OpRecord
-		if err := json.Unmarshal([]byte(line), &op); err != nil {
+		if err := json.Unmarshal(line, &op); err != nil {
 			return nil, err
 		}
 		if op.VClock == nil {

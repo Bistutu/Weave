@@ -150,12 +150,6 @@ func (a *LocalDirAdapter) WriteFile(ctx context.Context, relPath string, data []
 		}
 		return closeErr
 	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(tmp, 0600); err != nil {
-			_ = os.Remove(tmp)
-			return err
-		}
-	}
 	if err := os.Rename(tmp, target); err != nil {
 		_ = os.Remove(tmp)
 		return err

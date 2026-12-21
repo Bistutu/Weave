@@ -297,7 +297,7 @@
   user-select: none;
   -webkit-user-select: none;
 }
-.mind-plane { position: absolute; transform-origin: 0 0; }
+.mind-plane { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
 .flow-ruler {
   position: absolute;
   z-index: 2;
@@ -323,8 +323,8 @@
   pointer-events: none;
 }
 .flow-column svg { color: var(--ui-todo); }
-.mind-mark { position: absolute; inset: 0 auto auto 0; }
-.mind-mark:hover, .mind-mark:focus-within, .mind-mark:has(.current) { z-index: 4; }
+.mind-mark { position: absolute; inset: 0 auto auto 0; contain: layout style; }
+.mind-mark:hover, .mind-mark:focus-within, .mind-mark.is-current { z-index: 4; }
 .mind-ghost { pointer-events: none; }
 .mind-node, .mind-inline { width: 100%; height: 100%; }
 .mind-inline {
@@ -892,7 +892,7 @@
 .mind-resize::after { content: ''; width: 1.5px; height: 10px; background: currentColor; border-radius: 1px; }
 .mind-mark:hover .mind-resize, .mind-resize:focus-visible { opacity: .28; }
 .mind-resize:hover { opacity: .88; }
-.mind-mark:has(.being-dragged) :is(.mind-resize, .mind-inspect, .topic-more),
+.mind-mark.is-dragged :is(.mind-resize, .mind-inspect, .topic-more),
 .mind-scroll[data-drag-preview] :is(.mind-resize, .mind-inspect) { opacity: 0; pointer-events: none; }
 .mind-width-preview {
   position: absolute;
