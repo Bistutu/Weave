@@ -278,7 +278,7 @@ test('Focus Timer Pill (Shift+F), Acceptance Criteria, Clickable Backlinks, Week
   await sidebar.getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '设置' })
   const versionText = settings.getByTestId('system-version-text')
-  await expect(versionText).toContainText('v0.9.0 build 41')
+  await expect(versionText).toContainText('v1.0.0 build 42')
   await expect(versionText).toContainText('FTS5')
   await expect(versionText).toContainText('Schema v14')
   await expect(settings.getByTestId('manual-update-panel')).toHaveCount(0)
