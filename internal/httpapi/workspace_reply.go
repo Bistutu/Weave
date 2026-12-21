@@ -23,13 +23,21 @@ func etagMatches(header, etag string) bool {
 	if header == "" || etag == "" {
 		return false
 	}
-	for part := range strings.SplitSeq(header, ",") {
+	for rest := header; ; {
+		var part string
+		if idx := strings.IndexByte(rest, ','); idx >= 0 {
+			part, rest = rest[:idx], rest[idx+1:]
+		} else {
+			part, rest = rest, ""
+		}
 		cand := strings.TrimSpace(part)
 		if cand == "*" || cand == etag || strings.TrimPrefix(cand, "W/") == etag {
 			return true
 		}
+		if rest == "" {
+			return false
+		}
 	}
-	return false
 }
 
 func formatRevisionETag(rev int64) string {
