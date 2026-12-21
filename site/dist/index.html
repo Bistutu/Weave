@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#324e78">
   <title>Weave · 把手头的事连成一张图</title>
-  <meta name="description" content="用 Weave 把日常待办、项目规划与 AI Agent 协作连成一张图。七大同步视图、本地 WAL SQLite、无服务器加密同步与 MCP v2 审批台。">
+  <meta name="description" content="本地优先的桌面任务工作台。导图、大纲、依赖图、末端、看板、时间轴、今日焦点与本周回顾实时同步，内置 Weave Agent Standard v1.0.0（15 核心 weave_* 工具、6 资源、4 提示词、6 客户端与指挥台）。">
   <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <script>
     (() => {
@@ -34,267 +34,645 @@
 </head>
 <body>
   <header class="top">
-    <div class="measure top-inner">
-      <a class="wordmark" href="#" aria-label="Weave 首页" data-i18n-attr="aria-label:nav.homeAria">
-        <img width="32" height="32" src="assets/brand.svg" alt="">
+    <div class="wrap top-inner">
+      <a class="brand" href="#" aria-label="Weave 首页" data-i18n-attr="aria-label:nav.homeAria">
+        <img class="brand-mark" width="28" height="28" src="assets/brand.svg" alt="">
         <strong>Weave</strong>
       </a>
-      <nav aria-label="网站导航" data-i18n-attr="aria-label:nav.aria">
-        <a class="nav-features" href="#product" data-i18n="nav.features">功能</a>
+      <nav class="top-nav" aria-label="网站导航" data-i18n-attr="aria-label:nav.aria">
+        <a href="#product" data-i18n="nav.features">功能</a>
         <a href="./docs.html" data-i18n="nav.docs">文档</a>
-        <a class="nav-download" href="#download" data-i18n="nav.download">下载</a>
+        <a href="#download" data-i18n="nav.download">下载</a>
       </nav>
-      <div class="top-controls">
-        <a class="util-btn icon-btn nav-github" href="https://github.com/Bistutu/Weave" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="GitHub" data-i18n-attr="aria-label:nav.githubAria">
+      <div class="top-actions">
+        <a class="icon-btn" href="https://github.com/Bistutu/Weave" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="GitHub" data-i18n-attr="aria-label:nav.githubAria">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
           </svg>
         </a>
-        <button type="button" class="util-btn" data-lang-toggle aria-label="Switch to English" title="EN / 中文">EN</button>
-        <button type="button" class="theme-toggle util-btn" data-theme-toggle aria-label="切换深色主题" title="切换深浅主题">深色</button>
+        <button type="button" class="lang-btn" data-lang-toggle aria-label="Switch to English" title="EN / 中文">EN</button>
+        <button type="button" class="theme-btn" data-theme-toggle aria-label="切换深色主题" title="切换深浅主题">深色</button>
       </div>
     </div>
   </header>
+
   <main>
     <section class="hero" aria-labelledby="hero-title">
-      <div class="measure hero-inner">
+      <div class="wrap hero-grid">
         <div class="hero-copy">
-          <h1 id="hero-title"><span class="hero-lead" data-i18n="hero.titleLead">把手头的事</span><span class="hero-accent" data-i18n="hero.titleAccent">连成一张图</span></h1>
-          <p data-i18n="hero.subtitle">用分支安排旅行、搬家、学习或工作项目。每件事的进度、备注和图片，都留在对应的卡片里。</p>
+          <p class="hero-eyebrow" data-i18n="hero.eyebrow">LOCAL-FIRST · 8 SYNCED VIEWS · MCP v2</p>
+          <h1 id="hero-title"><span class="h1-line" data-i18n="hero.titleLead">把手头的事</span><span class="h1-line" data-i18n="hero.titleAccent">连成一张图</span></h1>
+          <p class="hero-lead" data-i18n="hero.subtitle">本地优先的桌面任务工作台。导图、依赖图、看板与时间轴实时同步，也让 AI Agent 在可控边界内协作。</p>
           <div class="hero-actions">
-            <a class="primary" href="#download" data-i18n="hero.download">下载桌面版</a>
-            <a class="secondary" href="./docs.html" data-i18n="hero.docs">在线文档</a>
+            <a class="btn primary" href="#download" data-i18n="hero.download">下载桌面版</a>
+            <a class="btn secondary" href="./docs.html" data-i18n="hero.docs">在线文档</a>
           </div>
           <p class="hero-meta">
             <span data-platform-hint>macOS · Windows · Linux</span>
-            <span aria-hidden="true">·</span>
-            <a href="#preview" data-i18n="hero.try">试试画布</a>
+            <span style="display:inline-flex;align-items:center;gap:10px;white-space:nowrap"><span aria-hidden="true">·</span><span data-i18n="hero.license">MIT 开源</span></span>
+            <span style="display:inline-flex;align-items:center;gap:10px;white-space:nowrap"><span aria-hidden="true">·</span><a href="#preview" data-i18n="hero.try">试试画布</a></span>
           </p>
         </div>
-        <section id="preview" class="workspace-preview" aria-label="可操作的任务画布演示" tabindex="-1">
-          <div class="preview-bar">
-            <div class="preview-name">
-              <img src="assets/brand.svg" alt="" width="24" height="24">
-              <span>Weave<span class="preview-compact-title" data-demo-compact-title> · 周末出游</span></span>
-            </div>
-            <div class="preview-progress">
-              <span data-progress-label>1 / 4 完成</span>
-              <progress max="4" value="1" aria-label="示例任务进度"></progress>
-            </div>
-          </div>
-          <div class="preview-body">
-            <div class="demo-graph">
-              <canvas class="demo-links" aria-hidden="true"></canvas>
-              <div class="demo-root"><i aria-hidden="true"></i><span data-demo-root-text>周末出游</span></div>
-              <div class="demo-branch" data-demo-branch="itinerary" style="--lane:1">
-                <span>行程安排</span>
+
+        <div class="hero-stage">
+          <section id="preview" class="workspace-preview" aria-label="可操作的任务画布演示" tabindex="-1">
+            <div class="preview-bar">
+              <div class="preview-name">
+                <img src="assets/brand.svg" alt="" width="22" height="22">
+                <span>Weave<span class="preview-compact-title" data-demo-compact-title> · 周末出游</span></span>
               </div>
-              <div class="demo-list" data-demo-list="itinerary" style="--lane:1" role="group" aria-label="行程安排分支">
-                <button class="demo-task" type="button" data-demo-task="route" data-state="doing"
-                  data-note="周六走湖边步道，周日留半天看展，晚上返程。">
-                  <span class="demo-state">进行中</span><strong>规划两天路线</strong>
-                </button>
-                <button class="demo-task" type="button" data-demo-task="meeting" data-state="review"
-                  data-note="暂定周六早上八点半在车站碰面，等大家确认。">
-                  <span class="demo-state">待确认</span><strong>确认集合时间</strong>
-                </button>
-              </div>
-              <div class="demo-branch" data-demo-branch="departure" style="--lane:2">
-                <span>出发准备</span>
-              </div>
-              <div class="demo-list" data-demo-list="departure" style="--lane:2" role="group" aria-label="出发准备分支">
-                <button class="demo-task" type="button" data-demo-task="stay" data-state="done"
-                  data-note="已确认入住时间，订单和地址留在这张卡片里。">
-                  <span class="demo-state">已完成</span><strong>订好住宿</strong>
-                </button>
-                <button class="demo-task" type="button" data-demo-task="packing" data-state="todo"
-                  data-note="带上充电线、雨具和洗漱用品，出门前核对一次。">
-                  <span class="demo-state">待开始</span><strong>整理随身用品</strong>
-                </button>
+              <div class="preview-progress">
+                <span data-progress-label>1 / 4 完成</span>
+                <progress max="4" value="1" aria-label="示例任务进度"></progress>
               </div>
             </div>
-            <aside class="demo-detail" aria-label="演示任务详情" hidden>
-              <div class="demo-detail-head"><span data-demo-detail-heading>任务详情</span><button type="button" data-demo-close aria-label="关闭演示详情">×</button></div>
-              <h2 data-demo-title></h2>
-              <p data-demo-note></p>
-              <label><span data-demo-branch-label>所属分支</span>
-                <select data-demo-destination>
-                  <option value="itinerary">行程安排</option>
-                  <option value="departure">出发准备</option>
-                </select>
-              </label>
-              <button class="demo-complete" type="button" data-demo-complete>标记完成</button>
-            </aside>
-          </div>
-          <div class="preview-footer">
-            <span data-demo-message role="status"><span class="demo-pointer-hint">拖动卡片到另一条分支，或点击卡片查看详情</span><span class="demo-touch-hint">横向拖卡片换分支，轻点查看详情</span></span>
-            <button type="button" data-demo-undo hidden>撤销</button>
-          </div>
-        </section>
+            <div class="preview-body">
+              <div class="demo-graph">
+                <canvas class="demo-links" aria-hidden="true"></canvas>
+                <div class="demo-root"><i aria-hidden="true"></i><span data-demo-root-text>周末出游</span></div>
+                <div class="demo-branch" data-demo-branch="itinerary" style="--lane:1">
+                  <span>行程安排</span>
+                </div>
+                <div class="demo-list" data-demo-list="itinerary" style="--lane:1" role="group" aria-label="行程安排分支">
+                  <button class="demo-task" type="button" data-demo-task="route" data-state="doing"
+                    data-note="周六走湖边步道，周日留半天看展，晚上返程。">
+                    <span class="demo-state">进行中</span><strong>规划两天路线</strong>
+                  </button>
+                  <button class="demo-task" type="button" data-demo-task="meeting" data-state="review"
+                    data-note="暂定周六早上八点半在车站碰面，等大家确认。">
+                    <span class="demo-state">待确认</span><strong>确认集合时间</strong>
+                  </button>
+                </div>
+                <div class="demo-branch" data-demo-branch="departure" style="--lane:2">
+                  <span>出发准备</span>
+                </div>
+                <div class="demo-list" data-demo-list="departure" style="--lane:2" role="group" aria-label="出发准备分支">
+                  <button class="demo-task" type="button" data-demo-task="stay" data-state="done"
+                    data-note="已确认入住时间，订单和地址留在这张卡片里。">
+                    <span class="demo-state">已完成</span><strong>订好住宿</strong>
+                  </button>
+                  <button class="demo-task" type="button" data-demo-task="packing" data-state="todo"
+                    data-note="带上充电线、雨具和洗漱用品，出门前核对一次。">
+                    <span class="demo-state">待开始</span><strong>整理随身用品</strong>
+                  </button>
+                </div>
+              </div>
+              <aside class="demo-detail" aria-label="演示任务详情" hidden>
+                <div class="demo-detail-head"><span data-demo-detail-heading>任务详情</span><button type="button" data-demo-close aria-label="关闭演示详情">×</button></div>
+                <h2 data-demo-title></h2>
+                <p data-demo-note></p>
+                <label><span data-demo-branch-label>所属分支</span>
+                  <select data-demo-destination>
+                    <option value="itinerary">行程安排</option>
+                    <option value="departure">出发准备</option>
+                  </select>
+                </label>
+                <button class="demo-complete" type="button" data-demo-complete>标记完成</button>
+              </aside>
+            </div>
+            <div class="preview-footer">
+              <span data-demo-message role="status"><span class="demo-pointer-hint">拖动卡片到另一条分支，或点击卡片查看详情</span><span class="demo-touch-hint">横向拖卡片换分支，轻点查看详情</span></span>
+              <button type="button" data-demo-undo hidden>撤销</button>
+            </div>
+          </section>
+        </div>
       </div>
     </section>
 
-    <section id="product" class="measure product" aria-labelledby="product-title">
-      <div class="section-heading">
-        <h2 id="product-title" data-i18n="product.title">顺着分支看细节</h2>
-        <div class="product-tabs" role="tablist" aria-label="产品功能" data-i18n-attr="aria-label:product.tablistAria">
-          <button id="feature-map-tab" role="tab" aria-selected="true" aria-controls="feature-map" type="button" data-i18n="product.tabMap">任务画布</button>
-          <button id="feature-status-tab" role="tab" aria-selected="false" aria-controls="feature-status" tabindex="-1" type="button" data-i18n="product.tabStatus">任务进度</button>
-          <button id="feature-review-tab" role="tab" aria-selected="false" aria-controls="feature-review" tabindex="-1" type="button" data-i18n="product.tabReview">图片附件</button>
-          <button id="feature-settings-tab" role="tab" aria-selected="false" aria-controls="feature-settings" tabindex="-1" type="button" data-i18n="product.tabSettings">独立设置</button>
+    <section class="band band-why" id="why" aria-labelledby="why-title">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-eyebrow" data-i18n="why.eyebrow">为什么是 Weave</span>
+          <h2 id="why-title" data-i18n="why.title">少切换几个工具，心流不断线</h2>
+        </div>
+        <div class="pain-grid">
+          <article class="bento-card pain-card" data-reveal>
+            <span class="pain-tag" data-i18n="why.p1Tag">01 · 规划与执行脱节</span>
+            <p class="pain-before" data-i18n="why.p1Before">脑图画完就吃灰，搬进看板又是一遍。</p>
+            <p class="pain-after" data-i18n="why.p1After">一份本地 SQLite，8 视图实时投影。</p>
+          </article>
+          <article class="bento-card pain-card" data-reveal>
+            <span class="pain-tag" data-i18n="why.p2Tag">02 · 云端绑账号</span>
+            <p class="pain-before" data-i18n="why.p2Before">强制登录、加载慢，离线打不开。</p>
+            <p class="pain-after" data-i18n="why.p2After">纯本机 127.0.0.1，零遥测，MIT 开源。</p>
+          </article>
+          <article class="bento-card pain-card" data-reveal>
+            <span class="pain-tag" data-i18n="why.p3Tag">03 · 网盘裸同步损库</span>
+            <p class="pain-before" data-i18n="why.p3Before">直接同步 .db，多端并发易损坏。</p>
+            <p class="pain-after" data-i18n="why.p3After">Op-Log 增量同步，支持 E2EE 与 Git JSONL。</p>
+          </article>
+          <article class="bento-card pain-card" data-reveal>
+            <span class="pain-tag" data-i18n="why.p4Tag">04 · 大图卡顿缠线</span>
+            <p class="pain-before" data-i18n="why.p4Before">任务一多就掉帧，依赖关系看不清。</p>
+            <p class="pain-after" data-i18n="why.p4After">5,000 任务 25% LOD 流畅，自动分层。</p>
+          </article>
+          <article class="bento-card pain-card" data-reveal>
+            <span class="pain-tag" data-i18n="why.p5Tag">05 · Agent 黑盒失控</span>
+            <p class="pain-before" data-i18n="why.p5Before">AI 改了什么、有没有撞车全靠猜。</p>
+            <p class="pain-after" data-i18n="why.p5After">TTL 租约、APIError 自愈与指挥台验收。</p>
+          </article>
+          <article class="bento-card pain-card" data-reveal>
+            <span class="pain-tag" data-i18n="why.p6Tag">06 · 细节与复盘分散</span>
+            <p class="pain-before" data-i18n="why.p6Before">验收清单、计时器和周报散落四处。</p>
+            <p class="pain-after" data-i18n="why.p6After">反链、专注计时与 14 天节奏内置。</p>
+          </article>
         </div>
       </div>
-      <div id="feature-map" class="feature" role="tabpanel" aria-labelledby="feature-map-tab">
-        <div class="feature-words">
-          <h3 data-i18n="product.mapTitle">关系和细节放在一起</h3>
-          <p data-i18n="product.mapDesc">Flextree 紧凑布局与父节点进度聚合，支持 Markdown 清单、多链接、日期与标签，低于 55% 缩放自动切换 Canvas 2D LOD。</p>
-        </div>
-        <a class="feature-image" href="assets/details.png" target="_blank" rel="noopener" aria-label="查看任务画布原图" data-i18n-attr="aria-label:product.mapLinkAria">
-          <img src="assets/details.png" width="1536" height="942" alt="Weave 的任务画布与右侧详情" loading="lazy" data-i18n-attr="alt:product.mapAlt">
-        </a>
-      </div>
-      <div id="feature-status" class="feature" role="tabpanel" aria-labelledby="feature-status-tab" hidden>
-        <div class="feature-words">
-          <h3 data-i18n="product.statusTitle">看见每个任务的进度</h3>
-          <p data-i18n="product.statusDesc">Sugiyama 依赖图自动分层防交叉，看板支持隐藏空列与同列拖拽排序，联动大纲、今日焦点与本周回顾。</p>
-        </div>
-        <a class="feature-image" href="assets/status.png" target="_blank" rel="noopener" aria-label="查看任务进度原图" data-i18n-attr="aria-label:product.statusLinkAria">
-          <img src="assets/status.png" width="1536" height="942" alt="Weave 按状态排列任务的看板" loading="lazy" data-i18n-attr="alt:product.statusAlt">
-        </a>
-      </div>
-      <div id="feature-review" class="feature" role="tabpanel" aria-labelledby="feature-review-tab" hidden>
-        <div class="feature-words">
-          <h3 data-i18n="product.reviewTitle">把图片留在任务里</h3>
-          <p data-i18n="product.reviewDesc">路线图、收据和验收截图都可以随任务保存。用左右键翻阅，也可以下载当前原图。</p>
-        </div>
-        <a class="feature-image" href="assets/image-review-desktop.png" target="_blank" rel="noopener" aria-label="查看桌面图片预览原图" data-i18n-attr="aria-label:product.reviewLinkAria">
-          <picture>
-            <source media="(max-width: 440px)" srcset="assets/image-review-narrow.png" width="341" height="588">
-            <img src="assets/image-review-desktop.png" width="860" height="714" alt="Weave 的多图预览，底部可翻页和下载原图" loading="lazy" data-i18n-attr="alt:product.reviewAlt">
-          </picture>
-        </a>
-      </div>
-      <div id="feature-settings" class="feature" role="tabpanel" aria-labelledby="feature-settings-tab" hidden>
-        <div class="feature-words">
-          <h3 data-i18n="product.settingsTitle">让画布适合你的习惯</h3>
-          <p data-i18n="product.settingsDesc">自由切换主题、布局与动效；通过本地目录、WebDAV、S3（可选 AES-256-GCM 加密）或 Git JSONL 安全多端同步。</p>
-        </div>
-        <a class="feature-image" href="assets/settings.png" target="_blank" rel="noopener" aria-label="查看独立设置原图" data-i18n-attr="aria-label:product.settingsLinkAria">
-          <img src="assets/settings.png" width="1408" height="968" alt="Weave 的双栏设置窗口" loading="lazy" data-i18n-attr="alt:product.settingsAlt">
-        </a>
-      </div>
-      <p class="product-more">
-        <a href="./docs.html#agent" data-i18n="product.agentLink">内置本机 MCP v2 与 HITL 审批驾驶舱，查看 AI Agent 接入指南 →</a>
-      </p>
     </section>
 
-    <section id="views" class="views-showcase" aria-labelledby="views-title">
-      <div class="measure">
-        <div class="section-intro">
+    <section class="band band-views" id="views" aria-labelledby="views-title">
+      <div class="wrap">
+        <div class="section-head">
           <span class="section-eyebrow" data-i18n="views.eyebrow">实时交互演示</span>
-          <h2 id="views-title" data-i18n="views.title">同一份本地数据，七大同步视角</h2>
-          <p data-i18n="views.subtitle">切换 Flextree / 双向 / 组织图布局，一键审批 AI Agent 待验收任务解锁下游受阻卡片，或按 ⌘K 极速跳转视图——零安装体验 v0.9.0 核心联动。</p>
+          <h2 id="views-title" data-i18n="views.title">同一份本地数据，八大同步视角</h2>
+          <p class="section-sub" data-i18n="views.subtitle">切换 Flextree / 双向 / 组织图布局，一键审批 AI Agent 待验收任务解锁下游，或按 ⌘K 跳转视图与时间轴。</p>
         </div>
-        <div data-weave-demo="views-sync" data-initial-view="map"></div>
+        <div class="views-stage bento-card" data-reveal>
+          <div data-weave-demo="views-sync" data-initial-view="map"></div>
+        </div>
         <p class="section-foot-link">
-          <a href="./docs.html#views" data-i18n="views.guideLink">阅读七大视图与多布局完整指南 →</a>
+          <a href="./docs.html#views" data-i18n="views.guideLink">阅读八大视图与多布局完整指南 →</a>
         </p>
       </div>
     </section>
 
-    <section id="highlights" class="measure highlights-section" aria-labelledby="highlights-title">
-      <div class="section-intro">
-        <span class="section-eyebrow" data-i18n="highlights.eyebrow">设计原则</span>
-        <h2 id="highlights-title" data-i18n="highlights.title">克制、流畅、数据完全属于你</h2>
-      </div>
-      <div class="pillar-grid">
-        <article class="pillar">
-          <span class="pillar-tag" data-i18n="pillars.p1Tag">LOCAL-FIRST &amp; SYNC</span>
-          <h3 data-i18n="pillars.p1Title">本地 SQLite · 无服务器安全同步</h3>
-          <p data-i18n="pillars.p1Desc">WAL 双连接池严格绑定 127.0.0.1；支持 Op-Log + 向量时钟多端加密同步（本地目录/WebDAV/S3/Git JSONL）与 .parallel 完整备份。</p>
-        </article>
-        <article class="pillar">
-          <span class="pillar-tag" data-i18n="pillars.p2Tag">KEYBOARD &amp; 60 FPS LOD</span>
-          <h3 data-i18n="pillars.p2Title">⌘K 命令面板 · 25% 全览 60 FPS</h3>
-          <p data-i18n="pillars.p2Desc">⌘K 全局命令、⌘F CJK 混合 FTS5 全文搜索备注、⇧⌘N 全局速记与 weave:// 深链；混合 Canvas 2D LOD 让 5,000 任务始终顺滑。</p>
-        </article>
-        <article class="pillar">
-          <span class="pillar-tag" data-i18n="pillars.p3Tag">CALM CRAFT &amp; OPEN FORMATS</span>
-          <h3 data-i18n="pillars.p3Title">克制纸面 · 开放格式自由流转</h3>
-          <p data-i18n="pillars.p3Desc">Flextree 紧凑/双向/组织图多布局、双主题与 Markdown 清单；原生支持 Markdown、XMind、OPML、Mermaid 及 SVG/PNG/HTML 导出。</p>
-        </article>
-        <article class="pillar">
-          <span class="pillar-tag" data-i18n="pillars.p4Tag">MCP v2 &amp; HITL COCKPIT</span>
-          <h3 data-i18n="pillars.p4Title">本机 AI Agent 审批驾驶舱</h3>
-          <p data-i18n="pillars.p4Desc">0600 持久化本机授权（禁入 DB）与 runtime.json 自动端口发现；9 个核心 weave_* 工具配合 TTL 租约、一键验收解锁下游与 256 步 SSE。</p>
-        </article>
+    <section class="band band-bento" id="product" aria-labelledby="product-title">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-eyebrow" data-i18n="product.eyebrow">核心能力</span>
+          <h2 id="product-title" data-i18n="product.title">一张图装下规划、排期与复盘</h2>
+        </div>
+
+        <div class="showcase-card bento-card" data-reveal>
+          <div class="showcase-head">
+            <div class="seg-tabs product-tabs" data-segmented role="tablist" aria-label="产品功能" data-i18n-attr="aria-label:product.tablistAria">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button class="seg-tab" id="feature-map-tab" role="tab" aria-selected="true" aria-controls="feature-map" type="button" data-i18n="product.tabMap">任务导图</button>
+              <button class="seg-tab" id="feature-status-tab" role="tab" aria-selected="false" aria-controls="feature-status" tabindex="-1" type="button" data-i18n="product.tabStatus">状态看板</button>
+              <button class="seg-tab" id="feature-review-tab" role="tab" aria-selected="false" aria-controls="feature-review" tabindex="-1" type="button" data-i18n="product.tabReview">本地图片</button>
+              <button class="seg-tab" id="feature-settings-tab" role="tab" aria-selected="false" aria-controls="feature-settings" tabindex="-1" type="button" data-i18n="product.tabSettings">独立设置</button>
+            </div>
+            <a class="showcase-link" href="./docs.html#agent" data-i18n="product.agentLink">Agent 接入指南 →</a>
+          </div>
+
+          <div class="showcase-media">
+            <div id="feature-map" class="feature is-active" role="tabpanel" aria-labelledby="feature-map-tab">
+              <div class="feature-words">
+                <h3 data-i18n="product.mapTitle">关系和细节放在一起</h3>
+                <p data-i18n="product.mapDesc">Flextree 紧凑布局与父节点进度聚合，支持 Markdown 清单、标签与反链，低于 55% 缩放自动切 Canvas 2D LOD。</p>
+              </div>
+              <a class="feature-image" href="assets/overview.png" target="_blank" rel="noopener" aria-label="查看任务导图原图" data-i18n-attr="aria-label:product.mapLinkAria">
+                <img class="showcase-shot is-active" src="assets/overview.png" width="1536" height="942" alt="Weave 任务导图与多项目进度视图" loading="eager" data-i18n-attr="alt:product.mapAlt">
+              </a>
+            </div>
+            <div id="feature-status" class="feature" role="tabpanel" aria-labelledby="feature-status-tab" hidden>
+              <div class="feature-words">
+                <h3 data-i18n="product.statusTitle">看见每个任务的进度</h3>
+                <p data-i18n="product.statusDesc">Sugiyama 依赖图自动分层防交叉，看板支持隐藏空列与拖拽排序，联动大纲、时间轴、今日焦点与本周回顾。</p>
+              </div>
+              <a class="feature-image" href="assets/status.png" target="_blank" rel="noopener" aria-label="查看状态看板原图" data-i18n-attr="aria-label:product.statusLinkAria">
+                <img class="showcase-shot" src="assets/status.png" width="1536" height="942" alt="Weave 按状态排列任务的看板" loading="eager" data-i18n-attr="alt:product.statusAlt">
+              </a>
+            </div>
+            <div id="feature-review" class="feature" role="tabpanel" aria-labelledby="feature-review-tab" hidden>
+              <div class="feature-words">
+                <h3 data-i18n="product.reviewTitle">把图片留在任务里</h3>
+                <p data-i18n="product.reviewDesc">路线图、收据和验收截图直接存进本地 SQLite，支持键盘翻阅与原图下载，也兼容开放格式双向导出。</p>
+              </div>
+              <a class="feature-image" href="assets/image-review-desktop.png" target="_blank" rel="noopener" aria-label="查看桌面图片预览原图" data-i18n-attr="aria-label:product.reviewLinkAria">
+                <picture>
+                  <source media="(max-width: 440px)" srcset="assets/image-review-narrow.png" width="341" height="588">
+                  <img class="showcase-shot" src="assets/image-review-desktop.png" width="860" height="714" alt="Weave 的多图预览，底部可翻页和下载原图" loading="eager" data-i18n-attr="alt:product.reviewAlt">
+                </picture>
+              </a>
+            </div>
+            <div id="feature-settings" class="feature" role="tabpanel" aria-labelledby="feature-settings-tab" hidden>
+              <div class="feature-words">
+                <h3 data-i18n="product.settingsTitle">自由定制与无服务器加密同步</h3>
+                <p data-i18n="product.settingsDesc">切换主题、布局与动效，查看系统版本与 Schema v13 状态；通过本地目录、WebDAV、S3（AES-256-GCM）或 Git JSONL 同步。</p>
+              </div>
+              <a class="feature-image" href="assets/settings.png" target="_blank" rel="noopener" aria-label="查看独立设置原图" data-i18n-attr="aria-label:product.settingsLinkAria">
+                <img class="showcase-shot" src="assets/settings.png" width="1408" height="968" alt="Weave 的双栏设置窗口" loading="eager" data-i18n-attr="alt:product.settingsAlt">
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card tile-timeline" data-area="timeline" data-reveal>
+            <div class="tile-head-col">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <span class="tile-label" data-i18n="bento.tlTag">时间轴 · 第 8 视图</span>
+                <div class="seg-tabs seg-tabs-sm" data-segmented data-tl-range role="tablist" aria-label="时间轴窗口" data-i18n-attr="aria-label:bento.tlRangeAria">
+                  <span class="seg-thumb" aria-hidden="true"></span>
+                  <button class="seg-tab" type="button" role="tab" aria-selected="true" data-tl-days="14">14d</button>
+                  <button class="seg-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-tl-days="30">30d</button>
+                </div>
+              </div>
+              <h3 data-i18n="bento.tlTitle">14 / 30 天窗口与逾期泳道</h3>
+              <p data-i18n="bento.tlDesc">一眼看清排期与逾期项，行内改期实时同步到导图和看板。</p>
+            </div>
+            <div class="tile-well">
+              <div class="mini-timeline" data-mini-timeline>
+                <div class="tl-axis" aria-hidden="true" data-tl-scale>
+                  <span>D1</span><span>D5</span><span>D9</span><span>D14</span>
+                </div>
+                <div class="tl-row">
+                  <span class="tl-label" data-i18n="bento.tlRow1">API 迁移</span>
+                  <div class="tl-track">
+                    <span class="tl-bar tl-overdue" style="left:2%;width:26%" data-i18n="bento.tlOverdue">逾期 2d</span>
+                  </div>
+                </div>
+                <div class="tl-row">
+                  <span class="tl-label" data-i18n="bento.tlRow2">时间轴视图</span>
+                  <div class="tl-track">
+                    <span class="tl-bar tl-doing" data-tl-bar="b" style="left:22%;width:44%" data-i18n="bento.tlDoing">进行中</span>
+                  </div>
+                </div>
+                <div class="tl-row">
+                  <span class="tl-label" data-i18n="bento.tlRow3">Agent 验收</span>
+                  <div class="tl-track">
+                    <span class="tl-bar tl-review" data-tl-bar="c" style="left:54%;width:32%" data-i18n="bento.tlReview">待验收</span>
+                  </div>
+                </div>
+                <div class="tl-row">
+                  <span class="tl-label" data-i18n="bento.tlRow4">发布校验</span>
+                  <div class="tl-track">
+                    <span class="tl-bar" data-tl-bar="d" style="left:72%;width:24%" data-i18n="bento.tlWaiting">待排期 · 3</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card tile-edges" data-area="edges" data-reveal>
+            <div class="tile-head-col">
+              <span class="tile-label" data-i18n="bento.edgeTag">依赖连线弹窗</span>
+              <h3 data-i18n="bento.edgeTitle">点击连线即跳转或解绑</h3>
+              <p data-i18n="bento.edgeDesc">清晰区分三种语义关系，点击标签切换查看：</p>
+            </div>
+            <div class="tile-well" data-edge-demo data-edge-kind="blocks">
+              <div class="edge-chip-row" role="group" aria-label="依赖连线类型" data-i18n-attr="aria-label:bento.edgeGroupAria">
+                <button type="button" class="edge-chip active" data-edge-btn="blocks" aria-pressed="true">blocks</button>
+                <button type="button" class="edge-chip" data-edge-btn="waits_for" aria-pressed="false">waits_for</button>
+                <button type="button" class="edge-chip" data-edge-btn="discovered_from" aria-pressed="false">discovered_from</button>
+              </div>
+              <svg class="mini-edge-svg" viewBox="0 0 240 54" aria-hidden="true">
+                <rect x="6" y="11" width="66" height="32" rx="7" fill="var(--surface-card)" stroke="var(--card-border-hover)" stroke-width="1"></rect>
+                <text x="39" y="31" text-anchor="middle" fill="var(--page-ink)" font-family="var(--page-mono)" font-size="11" font-weight="600">#104</text>
+                <path d="M 72 27 C 108 27, 132 27, 166 27" fill="none" stroke="var(--ui-blocked)" stroke-width="1.8" data-edge-path></path>
+                <polygon points="168,27 160,23 160,31" fill="var(--ui-blocked)" data-edge-arrow></polygon>
+                <rect x="168" y="11" width="66" height="32" rx="7" fill="var(--surface-card)" stroke="var(--card-border-hover)" stroke-width="1"></rect>
+                <text x="201" y="31" text-anchor="middle" fill="var(--page-ink)" font-family="var(--page-mono)" font-size="11" font-weight="600">#112</text>
+              </svg>
+              <div class="edge-popover-mock" aria-live="polite">
+                <code data-edge-label>blocks</code>
+                <span data-edge-desc>上游未验收前，下游 #112 保持受阻。</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card tile-criteria" data-area="criteria" data-reveal>
+            <div class="tile-head-col">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <span class="tile-label" data-i18n="bento.chkTag">验收清单 &amp; 反链</span>
+                <span class="cockpit-criteria" data-check-count>2 / 3</span>
+              </div>
+              <h3 data-i18n="bento.chkTitle">每条任务最多 32 项标准</h3>
+            </div>
+            <div class="tile-well">
+              <div class="mini-check-list" role="group" aria-label="交互验收清单演示" data-i18n-attr="aria-label:bento.chkGroupAria">
+                <button type="button" role="checkbox" class="mini-check is-done" data-check-item aria-checked="true">
+                  <span class="check-box" aria-hidden="true">✓</span>
+                  <span data-i18n="bento.chk1">覆盖 EN / ZH 双向切换</span>
+                </button>
+                <button type="button" role="checkbox" class="mini-check is-done" data-check-item aria-checked="true">
+                  <span class="check-box" aria-hidden="true">✓</span>
+                  <span data-i18n="bento.chk2">深浅模式对比度 ≥ 4.5:1</span>
+                </button>
+                <button type="button" role="checkbox" class="mini-check" data-check-item aria-checked="false">
+                  <span class="check-box" aria-hidden="true">✓</span>
+                  <span data-i18n="bento.chk3">390px 移动端零横向溢出</span>
+                </button>
+              </div>
+              <div class="backlink-row" style="margin-top:10px" aria-label="双向反链示例" data-i18n-attr="aria-label:bento.backlinkAria">
+                <span class="backlink-chip">#123</span>
+                <span class="backlink-chip">weave://task/123</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card tile-velocity" data-area="velocity" data-reveal>
+            <div class="tile-head-col">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <span class="tile-label" data-i18n="bento.velTag">本周回顾 · 示例</span>
+                <span class="cockpit-ttl" data-vel-tooltip aria-live="polite">D14 · 6 项</span>
+              </div>
+              <h3 data-i18n="bento.velTitle">14 天推进节奏与周期统计</h3>
+              <p data-i18n="bento.velDesc">完成折线、平均周期、阻塞统计与累计专注时长自动汇总，不靠回忆写周报。</p>
+            </div>
+            <div class="tile-well">
+              <svg class="velocity-svg" viewBox="0 0 360 72" role="img" aria-label="14 天任务完成趋势折线图" data-i18n-attr="aria-label:bento.velSvgAria" data-vel-svg>
+                <defs>
+                  <linearGradient id="velFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#324e78" stop-opacity="0.18"/>
+                    <stop offset="100%" stop-color="#324e78" stop-opacity="0.01"/>
+                  </linearGradient>
+                </defs>
+                <line x1="8" y1="60" x2="352" y2="60" stroke="var(--divider)" stroke-width="1"/>
+                <line x1="8" y1="34" x2="352" y2="34" stroke="var(--divider)" stroke-width="1" stroke-dasharray="3 4"/>
+                <path fill="url(#velFill)" d="M12,54 L38,46 L64,50 L90,36 L116,40 L142,28 L168,34 L194,23 L220,29 L246,18 L272,24 L298,15 L324,20 L348,11 L348,60 L12,60 Z"/>
+                <path fill="none" stroke="var(--page-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12,54 L38,46 L64,50 L90,36 L116,40 L142,28 L168,34 L194,23 L220,29 L246,18 L272,24 L298,15 L324,20 L348,11"/>
+                <g data-vel-dots>
+                  <circle cx="12" cy="54" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="1" data-val="1"/>
+                  <circle cx="38" cy="46" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="2" data-val="2"/>
+                  <circle cx="64" cy="50" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="3" data-val="1"/>
+                  <circle cx="90" cy="36" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="4" data-val="3"/>
+                  <circle cx="116" cy="40" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="5" data-val="2"/>
+                  <circle cx="142" cy="28" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="6" data-val="4"/>
+                  <circle cx="168" cy="34" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="7" data-val="3"/>
+                  <circle cx="194" cy="23" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="8" data-val="4"/>
+                  <circle cx="220" cy="29" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="9" data-val="3"/>
+                  <circle cx="246" cy="18" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="10" data-val="5"/>
+                  <circle cx="272" cy="24" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="11" data-val="4"/>
+                  <circle cx="298" cy="15" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="12" data-val="5"/>
+                  <circle cx="324" cy="20" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="13" data-val="4"/>
+                  <circle cx="348" cy="11" r="4" fill="var(--page-accent)" stroke="var(--surface-card)" stroke-width="1.6" tabindex="0" data-day="14" data-val="6"/>
+                </g>
+              </svg>
+              <div class="velocity-metrics">
+                <div class="velocity-metric"><strong data-i18n="bento.velM1Val">4.2h</strong><span data-i18n="bento.velM1Lbl">平均周期</span></div>
+                <div class="velocity-metric"><strong data-i18n="bento.velM2Val">2.8h</strong><span data-i18n="bento.velM2Lbl">中位耗时</span></div>
+                <div class="velocity-metric"><strong data-i18n="bento.velM3Val">6h 40m</strong><span data-i18n="bento.velM3Lbl">累计专注</span></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card tile-focus" data-area="focus" data-reveal>
+            <div class="tile-head-col">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <span class="tile-label" data-i18n="bento.focusTag">专注计时</span>
+                <kbd class="mini-kbd">⇧F</kbd>
+              </div>
+              <h3 data-i18n="bento.focusTitle">轻量计时胶囊</h3>
+            </div>
+            <div data-focus-demo>
+              <div class="focus-pill-mock">
+                <span class="focus-time" data-focus-clock aria-live="off">25:00</span>
+                <button type="button" class="focus-play" data-focus-toggle>开始</button>
+              </div>
+              <div class="focus-modes" role="group" aria-label="专注计时模式" data-i18n-attr="aria-label:bento.focusModeAria">
+                <button type="button" class="focus-btn active" data-focus-mode="25" aria-pressed="true">25:00</button>
+                <button type="button" class="focus-btn" data-focus-mode="50" aria-pressed="false">50:00</button>
+                <button type="button" class="focus-btn" data-focus-mode="up" aria-pressed="false">00:00</button>
+              </div>
+            </div>
+            <p data-i18n="bento.focusNote">单次记录 1s–8h，自动汇入本周回顾。</p>
+          </article>
+
+          <article class="bento-card tile-open" data-area="open" data-reveal>
+            <div class="tile-head-col">
+              <span class="tile-label" data-i18n="bento.openTag">开放格式</span>
+              <h3 data-i18n="bento.openTitle">随时进出，不被锁定</h3>
+            </div>
+            <div class="format-chips">
+              <span class="format-chip">Markdown</span>
+              <span class="format-chip">XMind</span>
+              <span class="format-chip">OPML</span>
+              <span class="format-chip">Mermaid</span>
+              <span class="format-chip">SVG / PNG</span>
+              <span class="format-chip">HTML</span>
+              <span class="format-chip">.parallel</span>
+            </div>
+            <p data-i18n="bento.openNote">含完整附件快照与离线静态路线图导出。</p>
+          </article>
+        </div>
       </div>
     </section>
 
-    <section id="docs-preview" class="docs-strip" aria-labelledby="docs-strip-title">
-      <div class="measure">
-        <div class="docs-strip-head">
+    <section class="band band-agent" id="agent" aria-labelledby="agent-title">
+      <div class="wrap">
+        <div class="agent-card bento-card" data-reveal>
+          <div class="agent-copy">
+            <span class="section-eyebrow" data-i18n="agent.eyebrow">WEAVE AGENT STANDARD v1.0.0</span>
+            <h2 id="agent-title" data-i18n="agent.title">让 Agent 干活，把验收留给自己</h2>
+            <p data-i18n="agent.desc">一行命令接入 Claude、Claude Code、Cursor、Codex、VS Code 或 Antigravity。0600 授权永不入库；15 个核心 weave_* 工具（共 22 个含媒体与兼容别名）、6 资源、4 提示词，配显式 ToolAnnotations 与结构化 APIError。</p>
+
+            <div class="agent-cli-panel">
+              <div class="seg-tabs seg-tabs-sm" data-segmented data-agent-tabs role="tablist" aria-label="MCP 客户端" data-i18n-attr="aria-label:agent.tablistAria" style="max-width:100%;overflow-x:auto;scrollbar-width:none">
+                <span class="seg-thumb" aria-hidden="true"></span>
+                <button class="seg-tab" type="button" role="tab" aria-selected="true" data-agent-client="claude">Claude</button>
+                <button class="seg-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-agent-client="claude-code">Claude Code</button>
+                <button class="seg-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-agent-client="cursor">Cursor</button>
+                <button class="seg-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-agent-client="codex">Codex</button>
+                <button class="seg-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-agent-client="vscode">VS Code</button>
+                <button class="seg-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-agent-client="antigravity">Antigravity</button>
+              </div>
+              <div class="cli-box" style="margin-top:10px">
+                <code class="cli-code" data-cli-output>weave mcp install --client claude</code>
+                <button type="button" class="copy-cli-btn" data-copy-cli>复制</button>
+              </div>
+              <p style="margin-top:8px;font-size:0.78rem;color:var(--page-muted)" data-i18n="agent.cliNote">支持 --write / --images / --project-id；配套 weave mcp status · doctor · schema · print · uninstall。</p>
+            </div>
+
+            <div class="agent-facts">
+              <span class="agent-fact" data-i18n="agent.fact1">0600 授权不入库</span>
+              <span class="agent-fact" data-i18n="agent.fact2">15 core weave_*</span>
+              <span class="agent-fact" data-i18n="agent.fact3">6 Resources · 4 Prompts</span>
+              <span class="agent-fact" data-i18n="agent.fact4">Schema v13</span>
+            </div>
+            <p style="font-size:0.77rem;color:var(--page-muted);line-height:1.58;margin-top:-2px" data-i18n="agent.detailsNote">含 weave_release_lease · weave_list_runs · weave_get_backlinks · weave_log_focus · weave_get_capabilities；支持 weave://contract、runs/active、tasks/{taskId} 资源，APIError 返回 code / retryable / recoveryHint，全工具 openWorldHint: false。</p>
+          </div>
+
+          <div class="cockpit-mini" data-cockpit-demo aria-label="Agent 指挥台交互演示" data-i18n-attr="aria-label:agent.cockpitAria">
+            <div class="cockpit-head">
+              <strong data-i18n="agent.cockpitTitle">Agent 指挥台</strong>
+              <span class="cockpit-status" data-cockpit-summary aria-live="polite">1 运行中 · 1 待验收</span>
+            </div>
+
+            <div class="cockpit-row" data-cockpit-lease-row data-state="active">
+              <div class="cockpit-row-head">
+                <span data-i18n="agent.leaseTask">实现时间轴逾期栏</span>
+                <span class="cockpit-ttl" data-lease-ttl>TTL 14:28</span>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <span class="cockpit-badge" data-lease-tag>运行中 · Codex</span>
+                <button type="button" class="cockpit-btn" data-lease-release>释放租约</button>
+              </div>
+            </div>
+
+            <div class="cockpit-row" data-cockpit-review-row data-state="review">
+              <div class="cockpit-row-head">
+                <span data-i18n="agent.reviewTask">依赖连线弹窗交互</span>
+                <span class="cockpit-criteria" data-review-criteria>验收 3/3</span>
+              </div>
+              <span class="cockpit-badge" data-review-tag>待验收 · Claude</span>
+              <div class="cockpit-actions">
+                <button type="button" class="cockpit-btn is-approve" data-review-approve>通过 (A)</button>
+                <button type="button" class="cockpit-btn is-reject" data-review-reject>打回 (R)</button>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <span class="cockpit-status" data-cockpit-status role="status">聚焦此卡片后可按 A 通过 / R 打回，随时可重置。</span>
+              <button type="button" class="cockpit-reset" data-cockpit-reset hidden>重置演示</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-highlights" id="highlights" aria-labelledby="highlights-title">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="section-eyebrow" data-i18n="highlights.eyebrow">本地优先与工程克制</span>
+          <h2 id="highlights-title" data-i18n="highlights.title">安静、轻量，数据完全由你掌控</h2>
+        </div>
+        <div class="trust-grid">
+          <article class="bento-card trust-card" data-reveal>
+            <strong class="trust-stat" data-i18n="trust.s1Val">&lt; 65 KiB</strong>
+            <h3 class="trust-title" data-i18n="trust.s1Title">极轻冷启动</h3>
+            <p class="trust-desc" data-i18n="trust.s1Desc">前端主包 gzip 不足 65 KiB，表单与草稿模块 &lt; 6 KiB。</p>
+          </article>
+          <article class="bento-card trust-card" data-reveal>
+            <strong class="trust-stat" data-i18n="trust.s2Val">5,000 任务</strong>
+            <h3 class="trust-title" data-i18n="trust.s2Title">25% 全览依然跟手</h3>
+            <p class="trust-desc" data-i18n="trust.s2Desc">低于 55% 缩放自动切换混合 Canvas 2D LOD 渲染。</p>
+          </article>
+          <article class="bento-card trust-card" data-reveal>
+            <strong class="trust-stat" data-i18n="trust.s3Val">0 遥测</strong>
+            <h3 class="trust-title" data-i18n="trust.s3Title">纯本机 127.0.0.1</h3>
+            <p class="trust-desc" data-i18n="trust.s3Desc">无账号墙、无云端上报，0600 凭证与数据库物理隔离。</p>
+          </article>
+          <article class="bento-card trust-card" data-reveal>
+            <strong class="trust-stat" data-i18n="trust.s4Val">Op-Log / E2EE</strong>
+            <h3 class="trust-title" data-i18n="trust.s4Title">无服务器安全同步</h3>
+            <p class="trust-desc" data-i18n="trust.s4Desc">本地目录、WebDAV、S3（AES-256-GCM）或 Git JSONL，绝不裸同步 .db。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-docs" id="docs-preview" aria-labelledby="docs-strip-title">
+      <div class="wrap">
+        <div class="section-head section-head-split">
           <div>
             <span class="section-eyebrow" data-i18n="docsStrip.eyebrow">在线文档</span>
-            <h2 id="docs-strip-title" data-i18n="docsStrip.title">简单、清晰，5 分钟上手</h2>
+            <h2 id="docs-strip-title" data-i18n="docsStrip.title">结构清楚，5 分钟上手</h2>
           </div>
-          <a class="secondary" href="./docs.html" data-i18n="docsStrip.all">打开文档中心 →</a>
+          <a class="btn secondary" href="./docs.html" data-i18n="docsStrip.all">打开文档中心 →</a>
         </div>
-        <div class="docs-card-grid">
-          <a class="docs-entry" href="./docs.html#guide">
+        <div class="docs-grid">
+          <a class="bento-card docs-entry" href="./docs.html#guide" data-reveal>
+            <div class="docs-entry-head"><span class="docs-entry-idx">01</span><span class="docs-entry-arrow" aria-hidden="true">→</span></div>
             <strong data-i18n="docsStrip.c1Title">快速开始</strong>
-            <span data-i18n="docsStrip.c1Desc">全平台安装、数据目录、全局速记与 weave:// 深链。</span>
+            <span data-i18n="docsStrip.c1Desc">三端安装、数据目录、⇧⌘N 速记与 weave:// 深链。</span>
           </a>
-          <a class="docs-entry" href="./docs.html#views">
-            <strong data-i18n="docsStrip.c2Title">七大视图与多布局</strong>
-            <span data-i18n="docsStrip.c2Desc">导图、Sugiyama 依赖图、末端、看板、大纲、今日焦点与周回顾。</span>
+          <a class="bento-card docs-entry" href="./docs.html#views" data-reveal>
+            <div class="docs-entry-head"><span class="docs-entry-idx">02</span><span class="docs-entry-arrow" aria-hidden="true">→</span></div>
+            <strong data-i18n="docsStrip.c2Title">八大视图与多布局</strong>
+            <span data-i18n="docsStrip.c2Desc">导图、大纲、依赖图、末端、看板、时间轴、今日与周回顾。</span>
           </a>
-          <a class="docs-entry" href="./docs.html#canvas">
-            <strong data-i18n="docsStrip.c3Title">画布、命令面板与检索</strong>
-            <span data-i18n="docsStrip.c3Desc">混合 LOD 全览、⌘K 命令面板、⌘F CJK FTS5 搜备注与框选克隆。</span>
+          <a class="bento-card docs-entry" href="./docs.html#canvas" data-reveal>
+            <div class="docs-entry-head"><span class="docs-entry-idx">03</span><span class="docs-entry-arrow" aria-hidden="true">→</span></div>
+            <strong data-i18n="docsStrip.c3Title">画布、⌘K 与检索</strong>
+            <span data-i18n="docsStrip.c3Desc">混合 LOD 全览、CJK FTS5 搜备注、反链与框选克隆。</span>
           </a>
-          <a class="docs-entry" href="./docs.html#shortcuts">
+          <a class="bento-card docs-entry" href="./docs.html#shortcuts" data-reveal>
+            <div class="docs-entry-head"><span class="docs-entry-idx">04</span><span class="docs-entry-arrow" aria-hidden="true">→</span></div>
             <strong data-i18n="docsStrip.c4Title">快捷键速查表</strong>
-            <span data-i18n="docsStrip.c4Desc">支持 macOS 与 Windows/Linux 一键切换按键提示。</span>
+            <span data-i18n="docsStrip.c4Desc">支持 macOS 与 Windows/Linux 按键一键切换。</span>
           </a>
-          <a class="docs-entry" href="./docs.html#backup">
-            <strong data-i18n="docsStrip.c5Title">无服务器同步与开放格式</strong>
-            <span data-i18n="docsStrip.c5Desc">Op-Log 加密同步、Git JSONL、XMind/Markdown 互通与 .parallel 快照。</span>
+          <a class="bento-card docs-entry" href="./docs.html#backup" data-reveal>
+            <div class="docs-entry-head"><span class="docs-entry-idx">05</span><span class="docs-entry-arrow" aria-hidden="true">→</span></div>
+            <strong data-i18n="docsStrip.c5Title">同步、备份与格式</strong>
+            <span data-i18n="docsStrip.c5Desc">Op-Log 加密同步、Git JSONL、XMind/MD 与 .parallel 快照。</span>
           </a>
-          <a class="docs-entry" href="./docs.html#agent">
-            <strong data-i18n="docsStrip.c6Title">接入 AI Agent（MCP v2）</strong>
-            <span data-i18n="docsStrip.c6Desc">0600 持久化授权、9 个 weave_* 工具、HITL 审批与 256 步 SSE。</span>
+          <a class="bento-card docs-entry" href="./docs.html#agent" data-reveal>
+            <div class="docs-entry-head"><span class="docs-entry-idx">06</span><span class="docs-entry-arrow" aria-hidden="true">→</span></div>
+            <strong data-i18n="docsStrip.c6Title">AI Agent（Standard v1.0.0）</strong>
+            <span data-i18n="docsStrip.c6Desc">6 客户端 CLI、15 核心 weave_*（共 22）、6 资源、4 提示词与指挥台。</span>
           </a>
         </div>
       </div>
     </section>
 
-    <section id="download" class="download-section" aria-labelledby="download-title">
-      <div class="measure downloads">
-        <div>
-          <h2 id="download-title" data-i18n="download.title">下载 Weave</h2>
-          <p class="download-note" data-i18n="download.note">原生支持 macOS（Universal）、Windows（x64 / ARM64）与 Linux Debian 12，完全本地优先、零遥测。</p>
+    <section class="band band-download" id="download" aria-labelledby="download-title">
+      <div class="wrap">
+        <div class="download-shell bento-card" data-reveal>
+          <div class="download-copy">
+            <span class="section-eyebrow" data-i18n="download.eyebrow">DESKTOP RELEASES</span>
+            <h2 id="download-title" data-i18n="download.title">下载 Weave</h2>
+            <p class="download-note" data-i18n="download.note">支持 macOS 14+（通用版）、Windows（x64 / ARM64，需 WebView2）与 Debian 12+（.deb）。自动拉取最新正式发行版（v0.9.0）；Schema v13 与 Agent Standard v1.0.0（15 工具、时间轴、指挥台、专注计时等）位于主干，随下个版本发布。</p>
+          </div>
+          <!-- release-downloads:start -->
+          <div class="platforms" data-release-repo="Bistutu/Weave">
+            <article class="platform" data-platform-os="macos" data-recommended="true">
+              <div class="platform-row">
+                <div>
+                  <div class="platform-title-row">
+                    <h3 data-i18n="download.macTitle">macOS</h3>
+                    <span class="platform-rec-badge" data-i18n="download.recommended">为你推荐</span>
+                  </div>
+                  <p data-i18n="download.macDesc">macOS 14+ · Apple Silicon 与 Intel 通用</p>
+                </div>
+                <a class="btn primary" href="https://github.com/Bistutu/Weave/releases/latest" target="_blank" rel="noopener" data-i18n="download.macAction">下载 Mac 版</a>
+              </div>
+              <details class="platform-guide">
+                <summary data-i18n="download.macGuideSummary">安装说明</summary>
+                <p data-i18n="download.macGuide">适用于 Apple Silicon 和 Intel Mac。解压后将 Weave.app 拖入「应用程序」并双击打开；包内附带 Weave Demo.app 示例工作区。</p>
+              </details>
+            </article>
+            <article class="platform" data-platform-os="windows" data-recommended="false">
+              <div class="platform-row">
+                <div>
+                  <div class="platform-title-row">
+                    <h3 data-i18n="download.winTitle">Windows</h3>
+                  </div>
+                  <p data-i18n="download.winDesc">Windows 10/11 · 绿色便携版（x64 / ARM64）</p>
+                </div>
+                <a class="btn secondary" href="https://github.com/Bistutu/Weave/releases/latest" target="_blank" rel="noopener" data-i18n="download.winAction">获取 Windows 版</a>
+              </div>
+              <details class="platform-guide">
+                <summary data-i18n="download.winGuideSummary">选择架构与安装</summary>
+                <p><span data-i18n="download.winGuidePrefix">在「设置 → 系统 → 关于」查看系统类型。解压整个文件夹后双击 Weave.exe；若提示缺少运行时，请安装 </span><a href="https://developer.microsoft.com/microsoft-edge/webview2/" target="_blank" rel="noopener">Microsoft WebView2</a><span data-i18n="download.winGuideSuffix">。</span></p>
+              </details>
+            </article>
+            <article class="platform" data-platform-os="linux" data-recommended="false">
+              <div class="platform-row">
+                <div>
+                  <div class="platform-title-row">
+                    <h3 data-i18n="download.linuxTitle">Linux</h3>
+                  </div>
+                  <p data-i18n="download.linuxDesc">Debian 12+ · .deb 安装包</p>
+                </div>
+                <a class="btn secondary" href="https://github.com/Bistutu/Weave/releases/latest" target="_blank" rel="noopener" data-i18n="download.linuxAction">获取 Linux .deb</a>
+              </div>
+              <details class="platform-guide">
+                <summary data-i18n="download.linuxGuideSummary">安装 Debian 版</summary>
+                <p data-i18n="download.linuxGuideNote">在下载目录执行对应命令，安装完成后可从系统应用菜单打开 Weave。</p>
+              </details>
+            </article>
+            <div class="release-live-foot">
+              <a class="download-integrity" href="https://github.com/Bistutu/Weave/releases/latest" target="_blank" rel="noopener" data-i18n="download.allAssets">在 GitHub 查看全部安装包 ↗</a>
+              <a class="download-integrity" href="./docs.html#guide" data-i18n="download.fallbackDocs">查看安装文档</a>
+            </div>
+          </div>
+          <!-- release-downloads:end -->
         </div>
-        <!-- release-downloads:start -->
-        <div class="platforms" data-release-repo="Bistutu/Weave">
-          <p class="release-build">安装包暂未上架。</p>
-          <noscript>
-            <p class="release-fallback-noscript">
-              <a class="primary" href="https://github.com/Bistutu/Weave/releases/latest" target="_blank" rel="noopener">前往 GitHub Releases 下载最新版 ↗</a>
-            </p>
-          </noscript>
-        </div>
-        <!-- release-downloads:end -->
       </div>
     </section>
   </main>
-  <footer class="measure footer">
-    <strong>Weave</strong>
-    <div class="footer-actions">
-      <a href="./docs.html" data-i18n="footer.docs">文档</a>
-      <a href="https://github.com/Bistutu/Weave" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/Bistutu/Weave/releases" target="_blank" rel="noopener">Releases</a>
-      <a href="https://github.com/Bistutu/Weave/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <strong>Weave</strong>
+      <div class="footer-links">
+        <a href="./docs.html" data-i18n="footer.docs">文档</a>
+        <a href="https://github.com/Bistutu/Weave" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/Bistutu/Weave/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/Bistutu/Weave/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a>
+      </div>
     </div>
   </footer>
 </body>

@@ -2,8 +2,14 @@ package httpapi
 
 import (
 	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,8 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"parallel/internal/agentcontract"
 	"parallel/internal/workspace"
 )
 
@@ -335,9 +343,15 @@ func TestAgentHistoryRestoresContentWhenFormerRelationsAreUnavailable(t *testing
 	call("POST", restore, stale, http.StatusConflict, nil)
 	const content = `{"version":2,"requestId":"204b33f1-33f8-4ac7-858e-8b48128adb70","contentOnly":true}`
 	var recovered workspace.Change
-	first := call("POST", restore, content, http.StatusOK, &recovered).Body.String()
-	if replay := call("POST", restore, content, http.StatusOK, nil).Body.String(); first != replay {
-		t.Fatalf("content restore retry changed the reply: %s, then %s", first, replay)
+	call("POST", restore, content, http.StatusOK, &recovered)
+	var replay workspace.Change
+	call("POST", restore, content, http.StatusOK, &replay)
+	if !replay.Replayed {
+		t.Fatalf("content restore retry did not set replayed: %+v", replay)
+	}
+	replay.Replayed = false
+	if !reflect.DeepEqual(replay, recovered) {
+		t.Fatalf("content restore retry changed the reply: %+v, then %+v", recovered, replay)
 	}
 	call("POST", restore, strings.Replace(content, "true", "false", 1), http.StatusConflict, nil)
 	expected := written
@@ -459,4 +473,342 @@ func TestWorkspaceChangeStreamKeepsLegacyEventsAndBoundsTheLatestDelta(t *testin
 	if got := latest(""); got != "6" {
 		t.Fatalf("legacy subscriber must only see the numeric revision: %q", got)
 	}
+}
+
+func assertAPIError(t *testing.T, w *httptest.ResponseRecorder, wantStatus int, wantCode agentcontract.ErrorCode, wantRetryable bool) agentcontract.APIError {
+	t.Helper()
+	if w.Code != wantStatus {
+		t.Fatalf("status = %d, want %d: %s", w.Code, wantStatus, w.Body.String())
+	}
+	var apiErr agentcontract.APIError
+	if err := json.Unmarshal(w.Body.Bytes(), &apiErr); err != nil {
+		t.Fatalf("invalid APIError JSON (%v): %s", err, w.Body.String())
+	}
+	if apiErr.ErrorMessage == "" || apiErr.Code != wantCode || apiErr.Status != wantStatus ||
+		apiErr.Retryable != wantRetryable || apiErr.RecoveryHint == "" {
+		t.Fatalf("unexpected APIError: %+v (raw: %s)", apiErr, w.Body.String())
+	}
+	return apiErr
+}
+
+func TestAgentStandardAPIErrorCapabilitiesAndNewRoutes(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	h := New(store, fstest.MapFS{}, "127.0.0.1:47631", AgentConnection{Name: "weave", Command: "/usr/bin/weave", Args: []string{"agent"}}, testUISession)
+	h.SetReleaseInfo("1.2.3", "42")
+	defer h.Close()
+
+	shared := agentTestProject(t, h, "共享项目")
+	foreign := agentTestProject(t, h, "私密项目")
+
+	createTask := func(project int64, title, notes string) workspace.Task {
+		t.Helper()
+		body, _ := json.Marshal(workspace.TaskBatch{
+			Titles: []string{title},
+			TaskFields: workspace.TaskFields{
+				ProjectID: project,
+				Status:    "todo",
+				Notes:     notes,
+			},
+		})
+		w := request(h, "POST", "/api/tasks", agentTestOrigin, string(body))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create task: %d %s", w.Code, w.Body.String())
+		}
+		var ch workspace.Change
+		if err := json.Unmarshal(w.Body.Bytes(), &ch); err != nil {
+			t.Fatal(err)
+		}
+		return ch.Tasks[0]
+	}
+
+	target := createTask(shared, "主任务", "实现标准契约")
+	createTask(shared, "同项目引用", fmt.Sprintf("关联 #%d 的输出", target.ID))
+	createTask(foreign, "跨项目引用", fmt.Sprintf("私密引用 #%d", target.ID))
+	foreignTask := createTask(foreign, "外部任务", "不可访问")
+
+	// 403 forbidden on Host mismatch and Origin mismatch.
+	hostReq := httptest.NewRequest("GET", "/api/agent/v1/capabilities", nil)
+	hostReq.Host = "evil.example"
+	hostW := httptest.NewRecorder()
+	h.ServeHTTP(hostW, hostReq)
+	assertAPIError(t, hostW, http.StatusForbidden, agentcontract.ErrForbidden, false)
+
+	originReq := httptest.NewRequest("POST", "/api/tasks", strings.NewReader(`{}`))
+	originReq.Host = "127.0.0.1:47631"
+	originReq.Header.Set("Origin", "http://evil.example")
+	originW := httptest.NewRecorder()
+	h.ServeHTTP(originW, originReq)
+	assertAPIError(t, originW, http.StatusForbidden, agentcontract.ErrForbidden, false)
+
+	// 403 scope_disabled when MCP is not enabled yet.
+	assertAPIError(t, scopedRequest(h, "GET", agentRoot+"/capabilities", "", ""),
+		http.StatusForbidden, agentcontract.ErrScopeDisabled, false)
+
+	// Activate read-only grant and verify 401/403/capabilities.
+	readToken := activateTestAgent(t, h, shared, false)
+	assertAPIError(t, scopedRequest(h, "GET", agentRoot+"/capabilities", "", "bad-token"),
+		http.StatusUnauthorized, agentcontract.ErrUnauthorized, false)
+	assertAPIError(t, scopedRequest(h, "POST", fmt.Sprintf("%s/tasks/%d/focus", agentRoot, target.ID), `{"seconds":60}`, readToken),
+		http.StatusForbidden, agentcontract.ErrScopeDisabled, false)
+	assertAPIError(t, scopedRequest(h, "GET", fmt.Sprintf("%s/tasks/%d/images", agentRoot, target.ID), "", readToken),
+		http.StatusForbidden, agentcontract.ErrScopeDisabled, false)
+
+	readCapsW := scopedRequest(h, "GET", agentRoot+"/capabilities", "", readToken)
+	if readCapsW.Code != http.StatusOK {
+		t.Fatalf("read capabilities: %d %s", readCapsW.Code, readCapsW.Body.String())
+	}
+	var readCaps AgentCapabilities
+	if err := json.Unmarshal(readCapsW.Body.Bytes(), &readCaps); err != nil {
+		t.Fatal(err)
+	}
+	if readCaps.ProtocolVersion != "2" || readCaps.StandardVersion != agentcontract.StandardVersion ||
+		readCaps.SchemaVersion != workspace.SchemaVersion() || readCaps.AppVersion != "1.2.3" || readCaps.Build != 42 ||
+		readCaps.FTS5 != store.FTS5Enabled() || readCaps.AllowWrite || readCaps.AllowImages ||
+		!slices.Equal(readCaps.ProjectIDs, []int64{shared}) ||
+		!slices.Equal(readCaps.ActiveScopes, []string{agentcontract.ScopeRead}) ||
+		!slices.Equal(readCaps.MCPProtocolVersions, agentcontract.MCPProtocolVersions) ||
+		readCaps.Limits.MaxImageBytes != agentcontract.DefaultLimits().MaxImageBytes ||
+		!slices.Equal(readCaps.Enums.RunStatuses, agentcontract.RunStatuses) {
+		t.Fatalf("unexpected read capabilities: %+v", readCaps)
+	}
+
+	// Activate write + media grant and verify activeScopes.
+	accessW := request(h, "PUT", agentRoot+"/access", agentTestOrigin,
+		fmt.Sprintf(`{"enabled":true,"projectId":%d,"allowWrite":true,"allowImages":true}`, shared))
+	var fullAccess agentAccess
+	if accessW.Code != http.StatusOK || json.Unmarshal(accessW.Body.Bytes(), &fullAccess) != nil {
+		t.Fatalf("activate full access: %d %s", accessW.Code, accessW.Body.String())
+	}
+	token := fullAccess.Token
+
+	fullCapsW := scopedRequest(h, "GET", agentRoot+"/capabilities", "", token)
+	var fullCaps AgentCapabilities
+	if fullCapsW.Code != http.StatusOK || json.Unmarshal(fullCapsW.Body.Bytes(), &fullCaps) != nil {
+		t.Fatalf("full capabilities: %d %s", fullCapsW.Code, fullCapsW.Body.String())
+	}
+	if !slices.Equal(fullCaps.ActiveScopes, []string{agentcontract.ScopeRead, agentcontract.ScopeWrite, agentcontract.ScopeMedia}) {
+		t.Fatalf("unexpected full activeScopes: %v", fullCaps.ActiveScopes)
+	}
+
+	// 404 not_found and 422 invalid_input.
+	assertAPIError(t, scopedRequest(h, "GET", fmt.Sprintf("%s/tasks/%d", agentRoot, foreignTask.ID), "", token),
+		http.StatusNotFound, agentcontract.ErrNotFound, false)
+	assertAPIError(t, scopedRequest(h, "GET", fmt.Sprintf("%s/tasks/%d/backlinks", agentRoot, foreignTask.ID), "", token),
+		http.StatusNotFound, agentcontract.ErrNotFound, false)
+	assertAPIError(t, scopedRequest(h, "GET", fmt.Sprintf("%s/runs?projectId=%d", agentRoot, foreign), "", token),
+		http.StatusNotFound, agentcontract.ErrNotFound, false)
+	assertAPIError(t, scopedRequest(h, "GET", agentRoot+"/runs?status=bogus", "", token),
+		http.StatusUnprocessableEntity, agentcontract.ErrInvalidInput, false)
+	assertAPIError(t, scopedRequest(h, "GET", agentRoot+"/runs?limit=0", "", token),
+		http.StatusUnprocessableEntity, agentcontract.ErrInvalidInput, false)
+
+	// GET /backlinks returns only in-scope backlink.
+	blW := scopedRequest(h, "GET", fmt.Sprintf("%s/tasks/%d/backlinks", agentRoot, target.ID), "", token)
+	var backlinks workspace.TaskBacklinksResult
+	if blW.Code != http.StatusOK || json.Unmarshal(blW.Body.Bytes(), &backlinks) != nil {
+		t.Fatalf("backlinks: %d %s", blW.Code, blW.Body.String())
+	}
+	if backlinks.TaskID != target.ID || len(backlinks.Backlinks) != 1 || backlinks.Backlinks[0].Title != "同项目引用" {
+		t.Fatalf("unexpected scoped backlinks: %+v", backlinks)
+	}
+
+	// POST /focus with atomic increment, replay, and bounds error.
+	assertAPIError(t, scopedRequest(h, "POST", fmt.Sprintf("%s/tasks/%d/focus", agentRoot, target.ID), `{"seconds":0}`, token),
+		http.StatusUnprocessableEntity, agentcontract.ErrInvalidInput, false)
+	focusBody := `{"seconds":120,"requestId":"91f60f7d-36f0-4a8e-a134-1c16f1863401"}`
+	focusW := scopedRequest(h, "POST", fmt.Sprintf("%s/tasks/%d/focus", agentRoot, target.ID), focusBody, token)
+	if focusW.Code != http.StatusOK || strings.Contains(focusW.Body.String(), `"revision"`) {
+		t.Fatalf("focus failed or leaked revision: %d %s", focusW.Code, focusW.Body.String())
+	}
+	var focusResp struct {
+		Task         workspace.Task `json:"task"`
+		FocusSeconds int64          `json:"focusSeconds"`
+		Replayed     bool           `json:"replayed"`
+	}
+	if err := json.Unmarshal(focusW.Body.Bytes(), &focusResp); err != nil || focusResp.FocusSeconds != 120 || focusResp.Replayed {
+		t.Fatalf("unexpected focus response: %+v (%v)", focusResp, err)
+	}
+	focusReplayW := scopedRequest(h, "POST", fmt.Sprintf("%s/tasks/%d/focus", agentRoot, target.ID), focusBody, token)
+	var focusReplay struct {
+		FocusSeconds int64 `json:"focusSeconds"`
+		Replayed     bool  `json:"replayed"`
+	}
+	if focusReplayW.Code != http.StatusOK || json.Unmarshal(focusReplayW.Body.Bytes(), &focusReplay) != nil ||
+		!focusReplay.Replayed || focusReplay.FocusSeconds != 120 {
+		t.Fatalf("unexpected focus replay: %d %s", focusReplayW.Code, focusReplayW.Body.String())
+	}
+	// Version conflict (409 retryable) using stale version=1 after focus bumped version to 2.
+	assertAPIError(t, scopedRequest(h, "PATCH", fmt.Sprintf("%s/tasks/%d", agentRoot, target.ID),
+		`{"version":1,"requestId":"91f60f7d-36f0-4a8e-a134-1c16f1863402","notes":"stale"}`, token),
+		http.StatusConflict, agentcontract.ErrVersionConflict, true)
+
+	// Claim task with session lock, test 409 lease_conflict, GET /runs, and POST /release.
+	claimBody := fmt.Sprintf(`{"version":%d,"agentName":"worker-a","sessionId":"sess-a","ttlSeconds":600,"requestId":"91f60f7d-36f0-4a8e-a134-1c16f1863403"}`, focusResp.Task.Version)
+	claimW := scopedRequest(h, "POST", fmt.Sprintf("%s/tasks/%d/claim", agentRoot, target.ID), claimBody, token)
+	var claimResp struct {
+		Task workspace.Task    `json:"task"`
+		Run  workspace.TaskRun `json:"run"`
+	}
+	if claimW.Code != http.StatusOK || json.Unmarshal(claimW.Body.Bytes(), &claimResp) != nil {
+		t.Fatalf("claim failed: %d %s", claimW.Code, claimW.Body.String())
+	}
+	assertAPIError(t, scopedRequest(h, "POST", fmt.Sprintf("%s/tasks/%d/claim", agentRoot, target.ID),
+		fmt.Sprintf(`{"version":%d,"agentName":"worker-b","sessionId":"sess-b"}`, claimResp.Task.Version), token),
+		http.StatusConflict, agentcontract.ErrLeaseConflict, true)
+
+	runsW := scopedRequest(h, "GET", fmt.Sprintf("%s/runs?projectId=%d&status=running&limit=10", agentRoot, shared), "", token)
+	var runsResp workspace.AgentListRunsResult
+	if runsW.Code != http.StatusOK || json.Unmarshal(runsW.Body.Bytes(), &runsResp) != nil ||
+		runsResp.Total != 1 || len(runsResp.Runs) != 1 || runsResp.Runs[0].Run.ID != claimResp.Run.ID {
+		t.Fatalf("unexpected runs response: %d %s", runsW.Code, runsW.Body.String())
+	}
+
+	releasePath := fmt.Sprintf("%s/tasks/%d/runs/%d/release", agentRoot, target.ID, claimResp.Run.ID)
+	assertAPIError(t, scopedRequest(h, "POST", fmt.Sprintf("%s/tasks/%d/runs/bad/release", agentRoot, target.ID), `{}`, token),
+		http.StatusNotFound, agentcontract.ErrNotFound, false)
+	assertAPIError(t, scopedRequest(h, "POST", releasePath, `{"sessionId":"wrong-session"}`, token),
+		http.StatusForbidden, agentcontract.ErrLeaseOwnershipMismatch, false)
+	assertAPIError(t, scopedRequest(h, "POST", releasePath, `{}`, token),
+		http.StatusForbidden, agentcontract.ErrLeaseOwnershipMismatch, false)
+
+	releaseBody := `{"sessionId":"sess-a","reason":"switching task","requestId":"91f60f7d-36f0-4a8e-a134-1c16f1863404"}`
+	releaseW := scopedRequest(h, "POST", releasePath, releaseBody, token)
+	if releaseW.Code != http.StatusOK || strings.Contains(releaseW.Body.String(), `"revision"`) {
+		t.Fatalf("release failed or leaked revision: %d %s", releaseW.Code, releaseW.Body.String())
+	}
+	var releaseResp struct {
+		Task     workspace.Task    `json:"task"`
+		Run      workspace.TaskRun `json:"run"`
+		Replayed bool              `json:"replayed"`
+	}
+	if err := json.Unmarshal(releaseW.Body.Bytes(), &releaseResp); err != nil ||
+		releaseResp.Task.Status != "todo" || releaseResp.Run.Status != workspace.RunFailed ||
+		!strings.Contains(releaseResp.Run.ReviewNote, "switching task") {
+		t.Fatalf("unexpected release response: %+v (%v)", releaseResp, err)
+	}
+	releaseReplayW := scopedRequest(h, "POST", releasePath, releaseBody, token)
+	var releaseReplay struct {
+		Replayed bool `json:"replayed"`
+	}
+	if releaseReplayW.Code != http.StatusOK || json.Unmarshal(releaseReplayW.Body.Bytes(), &releaseReplay) != nil || !releaseReplay.Replayed {
+		t.Fatalf("expected replayed release: %d %s", releaseReplayW.Code, releaseReplayW.Body.String())
+	}
+	// Releasing already-terminal run without the original requestId returns 409 invalid_run_state.
+	assertAPIError(t, scopedRequest(h, "POST", releasePath, `{"sessionId":"sess-a"}`, token),
+		http.StatusConflict, agentcontract.ErrInvalidRunState, false)
+
+	// Failed run appears under status=failed.
+	failedRunsW := scopedRequest(h, "GET", agentRoot+"/runs?status=failed", "", token)
+	var failedRuns workspace.AgentListRunsResult
+	if failedRunsW.Code != http.StatusOK || json.Unmarshal(failedRunsW.Body.Bytes(), &failedRuns) != nil || failedRuns.Total != 1 {
+		t.Fatalf("expected 1 failed run: %d %s", failedRunsW.Code, failedRunsW.Body.String())
+	}
+}
+
+func TestAgentClientConfigAllSixTargets(t *testing.T) {
+	h := handler(t)
+	project := agentTestProject(t, h, "配置项目")
+	accessW := request(h, "PUT", agentRoot+"/access", agentTestOrigin,
+		fmt.Sprintf(`{"enabled":true,"projectId":%d,"allowWrite":false,"allowImages":true}`, project))
+	if accessW.Code != http.StatusOK {
+		t.Fatalf("activate access: %d %s", accessW.Code, accessW.Body.String())
+	}
+
+	for _, tc := range []struct {
+		query    string
+		wantID   string
+		format   string
+		filename string
+		rootKey  string
+		extra    string
+	}{
+		{"claude", "claude", "json", "claude_desktop_config.json", `"mcpServers"`, ""},
+		{"claude-code", "claude-code", "json", ".mcp.json", `"mcpServers"`, ""},
+		{"claudecode", "claude-code", "json", ".mcp.json", `"mcpServers"`, ""},
+		{"cursor", "cursor", "json", ".cursor/mcp.json", `"mcpServers"`, ""},
+		{"codex", "codex", "toml", "~/.codex/config.toml", `[mcp_servers.weave]`, ""},
+		{"vscode", "vscode", "json", ".vscode/mcp.json", `"servers"`, `"type": "stdio"`},
+		{"vs-code", "vscode", "json", ".vscode/mcp.json", `"servers"`, `"type": "stdio"`},
+		{"antigravity", "antigravity", "json", "~/.gemini/antigravity/mcp_config.json", `"mcpServers"`, ""},
+	} {
+		w := request(h, "GET", agentRoot+"/client-config?client="+tc.query, "", "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("client-config %s: %d %s", tc.query, w.Code, w.Body.String())
+		}
+		var cfg agentClientConfigResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Client != tc.wantID || cfg.Format != tc.format || cfg.Filename != tc.filename ||
+			!strings.Contains(cfg.Snippet, tc.rootKey) ||
+			(tc.extra != "" && !strings.Contains(cfg.Snippet, tc.extra)) ||
+			slices.Contains(cfg.Args, "-port") ||
+			!slices.Contains(cfg.Args, "-read-only") ||
+			!slices.Contains(cfg.Args, "-allow-images") ||
+			!strings.Contains(cfg.Snippet, `"weave"`) && cfg.Format == "json" {
+			t.Fatalf("client-config %s unexpected: %+v", tc.query, cfg)
+		}
+	}
+	badW := request(h, "GET", agentRoot+"/client-config?client=unknown", "", "")
+	apiErr := assertAPIError(t, badW, http.StatusUnprocessableEntity, agentcontract.ErrInvalidInput, false)
+	if !strings.Contains(apiErr.ErrorMessage, "claude-code") || !strings.Contains(apiErr.ErrorMessage, "vscode") {
+		t.Fatalf("expected all 6 client IDs in error message: %s", apiErr.ErrorMessage)
+	}
+}
+
+func TestAgentAttachTaskImageMediaTypeAndTrailingJSON(t *testing.T) {
+	h := handler(t)
+	project := agentTestProject(t, h, "图片项目")
+	accessW := request(h, "PUT", agentRoot+"/access", agentTestOrigin,
+		fmt.Sprintf(`{"enabled":true,"projectId":%d,"allowWrite":true,"allowImages":true}`, project))
+	var access agentAccess
+	if accessW.Code != http.StatusOK || json.Unmarshal(accessW.Body.Bytes(), &access) != nil {
+		t.Fatalf("activate access: %d %s", accessW.Code, accessW.Body.String())
+	}
+	taskW := request(h, "POST", "/api/tasks", agentTestOrigin,
+		fmt.Sprintf(`{"projectId":%d,"titles":["带图任务"],"status":"todo"}`, project))
+	var ch workspace.Change
+	if taskW.Code != http.StatusCreated || json.Unmarshal(taskW.Body.Bytes(), &ch) != nil {
+		t.Fatalf("create task: %d %s", taskW.Code, taskW.Body.String())
+	}
+
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.RGBA{R: 120, G: 80, B: 220, A: 255})
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Sprintf(`{"name":"dot.png","dataBase64":%q}`, base64.StdEncoding.EncodeToString(buf.Bytes()))
+	path := fmt.Sprintf("%s/tasks/%d/images", agentRoot, ch.Tasks[0].ID)
+
+	send := func(contentType, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req.Host = "127.0.0.1:47631"
+		req.Header.Set("Origin", agentTestOrigin)
+		req.Header.Set("Authorization", "Bearer "+access.Token)
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+
+	// Case-insensitive Content-Type with charset succeeds.
+	okW := send("Application/JSON; charset=utf-8", payload)
+	if okW.Code != http.StatusCreated || !strings.Contains(okW.Body.String(), `"name":"dot.png"`) {
+		t.Fatalf("case-insensitive JSON image upload failed: %d %s", okW.Code, okW.Body.String())
+	}
+
+	// Trailing JSON token is rejected cleanly.
+	assertAPIError(t, send("application/json", payload+" {}"), http.StatusBadRequest, agentcontract.ErrInvalidInput, false)
+
+	// Malformed Content-Type is rejected cleanly with 415.
+	assertAPIError(t, send("application/json; =bad", payload), http.StatusUnsupportedMediaType, agentcontract.ErrUnsupportedMediaType, false)
 }

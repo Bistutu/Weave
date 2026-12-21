@@ -7,6 +7,7 @@
       topNavAria: '文档顶部导航',
       sidebarAria: '文档侧边栏',
       chaptersAria: '文档章节',
+      quickJumpAria: '快捷跳转',
       tocAria: '本页目录',
       tocTitle: '本页目录',
       navHome: '官网',
@@ -32,6 +33,16 @@
         workflow: '画布与效率',
         system: '数据、Agent 与部署',
       },
+      quickLabels: {
+        guide: '快速开始',
+        views: '八大视图',
+        canvas: '画布检索',
+        shortcuts: '快捷键',
+        details: '详情与计时',
+        backup: '数据备份',
+        agent: 'MCP 协作',
+        faq: 'FAQ',
+      },
     },
     en: {
       pageTitlePrefix: 'Weave Docs',
@@ -40,6 +51,7 @@
       topNavAria: 'Documentation top navigation',
       sidebarAria: 'Documentation sidebar',
       chaptersAria: 'Documentation guides',
+      quickJumpAria: 'Quick jump',
       tocAria: 'On this page',
       tocTitle: 'On this page',
       navHome: 'Home',
@@ -64,6 +76,16 @@
         start: 'Getting Started',
         workflow: 'Canvas & Productivity',
         system: 'Data, Agents & Ops',
+      },
+      quickLabels: {
+        guide: 'Quick Start',
+        views: '8 Views',
+        canvas: 'Canvas',
+        shortcuts: 'Shortcuts',
+        details: 'Details',
+        backup: 'Backups',
+        agent: 'MCP',
+        faq: 'FAQ',
       },
     },
   }
@@ -94,8 +116,8 @@
               {
                 type: 'figure',
                 src: 'assets/overview.png',
-                alt: 'Weave 桌面工作台总览：左侧七大视图与项目列表，中央任务导图画布',
-                caption: 'Weave 主界面：左侧统一管理七大视图、项目列表与底部设置/快捷键入口，支持 ⌘K 命令面板、⇧⌘N 全局速记与右下角缩放/小地图 HUD。',
+                alt: 'Weave 桌面工作台总览：左侧视图导航与项目列表，中央任务导图画布',
+                caption: 'Weave 主界面：左侧统一管理八大视图（含新增时间轴）、项目列表与底部设置/快捷键入口，支持 ⌘K 命令面板、⇧⌘N 全局速记与右下角缩放/小地图 HUD。',
               },
             ],
           },
@@ -132,7 +154,7 @@
 go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
 ./.parallel -demo -open`,
               },
-              { type: 'p', text: '命令行直接运行默认监听 127.0.0.1:47631，常用参数：-port 0（自动选空闲端口）、-demo（演示工作区）、-empty（空白工作区）、-db <路径>（自定义数据库文件）。' },
+              { type: 'p', text: '命令行直接运行默认监听 127.0.0.1:47631，常用参数：-port 0（自动选空闲端口）、-demo（演示工作区）、-empty（空白工作区）、-db <路径>（自定义数据库文件）。当前主干版本接口（GET /api/v1/system/version）报告：v0.9.0 build 41 · FTS5 · Schema v13。' },
             ],
           },
         ],
@@ -156,8 +178,8 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'figure',
                 src: 'assets/overview.png',
-                alt: 'Weave desktop workspace overview with seven synced views and multi-project task map',
-                caption: 'Weave main workspace: left sidebar houses all seven synced views and projects, paired with ⌘K Command Palette, ⇧⌘N Quick Capture, and the bottom-right zoom/minimap HUD.',
+                alt: 'Weave desktop workspace overview with sidebar navigation and multi-project task map',
+                caption: 'Weave main workspace: left sidebar houses all eight synced views (including Timeline) and projects, paired with ⌘K Command Palette, ⇧⌘N Quick Capture, and the bottom-right zoom/minimap HUD.',
               },
             ],
           },
@@ -194,7 +216,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
 go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
 ./.parallel -demo -open`,
               },
-              { type: 'p', text: 'CLI runs default to 127.0.0.1:47631. Useful flags: -port 0 (auto free port), -demo (sample data), -empty (blank workspace), -db <path> (custom SQLite file).' },
+              { type: 'p', text: 'CLI runs default to 127.0.0.1:47631. Useful flags: -port 0 (auto free port), -demo (sample data), -empty (blank workspace), -db <path> (custom SQLite file). Current mainline GET /api/v1/system/version reports v0.9.0 build 41 · FTS5 · Schema v13.' },
             ],
           },
         ],
@@ -208,23 +230,24 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
       id: 'views',
       group: 'start',
       zh: {
-        title: '核心概念与七大视图',
-        lead: '一份本地 WAL SQLite 工作区，在任务导图、依赖图、末端任务、看板、大纲、今日焦点与本周回顾七大视图间实时同步。',
+        title: '核心概念与八大视图',
+        lead: '一份本地 WAL SQLite 工作区，在任务导图、大纲、依赖图、末端任务、看板、时间轴、今日焦点与本周回顾八大视图间实时同步。',
         sections: [
           {
             id: 'synced-views-live',
-            heading: '实时体验：七大同步视角与多布局',
+            heading: '实时体验：八大同步视角与多布局',
             blocks: [
-              { type: 'p', text: '在 Weave 中，项目、任务、日期与依赖只存储一份。点击下方交互画布推进状态，切换视图标签页直观体验自动同步与受阻解锁：' },
+              { type: 'p', text: '在 Weave 中，项目、任务、日期与依赖只存储一份。点击下方交互画布推进状态，切换视图标签页直观体验自动同步、时间轴排期与受阻解锁：' },
               { type: 'demo', kind: 'views-sync' },
               {
                 type: 'ul',
                 items: [
-                  '任务导图：搭载 Flextree 紧凑变高树（紧凑居中 / 顶对齐），并按需懒加载「双向导图」与「组织架构图」；父卡片自动汇总子孙任务的 已完成/总数 与 2 px 底部进度线。',
-                  '依赖图（快捷键 G）：接入 Sugiyama / Dagre 四阶段自动分层降交叉排版，清晰区分 blocks 与 discovered_from 边，未完成前置自动标记下游为「受阻」。',
-                  '末端任务（快捷键 L）：将当前范围内所有无子任务的叶节点平铺到一层集中推进，完成后按 L 或 Esc 返回原导图。',
-                  '状态看板：按六种状态分列管理，支持隐藏空列、同列拖拽排序、键盘导航，以及按 D 完成或 Delete/Backspace 删除。',
-                  '大纲视图、今日焦点与本周回顾：线性大纲与导图共享统一撤销栈；今日焦点与本周回顾由 Saved Views / Filter DSL 驱动，聚焦逾期、今日计划、就绪叶子与待验收（In Review）任务。',
+                  '任务导图（mind）：搭载 Flextree 紧凑变高树（紧凑居中 / 顶对齐），并按需懒加载「双向导图」与「组织架构图」；父卡片自动汇总子孙任务的 已完成/总数 与 2 px 底部进度线。',
+                  '依赖图（map，快捷键 G）：接入 Sugiyama / Dagre 四阶段自动分层降交叉排版，清晰区分 blocks、waits_for 与 discovered_from 边，未完成前置自动标记下游为「受阻」。点击任意连线即可弹出交互弹窗（Edge Popover），查看类型、直跳上下游或一键解绑。',
+                  '末端任务（leaves，快捷键 L）：将当前范围内所有无子任务的叶节点平铺到一层集中推进，完成后按 L 或 Esc 返回原导图。',
+                  '状态看板（board）：按六种状态分列管理，支持隐藏空列、同列拖拽排序、键盘导航，以及按 D 完成或 Delete/Backspace 删除。',
+                  '时间轴（timeline）：提供 14 天 / 30 天水平时间窗，内置独立「逾期栏」、未排期任务计数以及行内改期（inline reschedule），不必离开主工作台即可重排节点。',
+                  '大纲（outline）、今日焦点（today）与本周回顾（review）：线性大纲与导图共享统一撤销栈；今日焦点聚焦逾期、今日计划、就绪叶子与待验收任务；本周回顾内置 14 天 Velocity 完成折线图、平均/中位周期耗时、阻塞/等待/待验收统计、累计专注时长与高频标签。',
                 ],
               },
             ],
@@ -238,31 +261,32 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'callout',
                 tone: 'info',
-                title: '工作区层级与时间模型',
-                text: '工作区（workspace.db schema v12）包含多个独立项目，每个任务支持无限嵌套、Base-62 分数排序、跨分支前置依赖、截止/延后/重复日期、结构化标签与 Markdown 备注。',
+                title: '工作区层级与时间模型（Schema v13）',
+                text: '工作区（workspace.db Schema v13）包含多个独立项目；每个任务支持无限嵌套、Base-62 分数排序、blocks / waits_for / discovered_from 跨分支依赖、截止/延后/重复日期、结构化标签、最多 32 项验收清单、focusSeconds 专注累计与 Markdown 备注。',
               },
             ],
           },
         ],
       },
       en: {
-        title: 'Core Concepts & 7 Views',
-        lead: 'One WAL-backed local SQLite workspace projected live across Task Map, Dependency Graph, Terminal Leaves, Kanban Board, Outline, Today Focus, and Weekly Review.',
+        title: 'Core Concepts & 8 Views',
+        lead: 'One WAL-backed local SQLite workspace projected live across Task Map, Outline, Dependency Graph, Terminal Leaves, Kanban Board, Timeline, Today Focus, and Weekly Review.',
         sections: [
           {
             id: 'synced-views-live',
-            heading: 'Try It Live: Seven Synced Views & Multi-Layouts',
+            heading: 'Try It Live: Eight Synced Views & Multi-Layouts',
             blocks: [
-              { type: 'p', text: 'Every project, task, date, and dependency has one source of truth. Click any card below to advance its status and watch linked views unblock automatically:' },
+              { type: 'p', text: 'Every project, task, date, and dependency has one source of truth. Click any card below to advance its status and watch linked views, timeline bars, and downstream blocks update automatically:' },
               { type: 'demo', kind: 'views-sync' },
               {
                 type: 'ul',
                 items: [
-                  'Task Map: Powered by Flextree variable-height alignment (Compact Centered or Top-Aligned) plus lazy-loaded Two-Sided and Org-Chart layouts; parent cards automatically roll up descendant done/total progress with a 2 px hairline.',
-                  'Dependency Graph (G): Automatic Sugiyama / Dagre layered DAG layout that minimizes crossings, visualizes blocks and discovered_from edges, and auto-marks unfinished prerequisites as Blocked.',
-                  'Terminal Leaves (L): Flattens actionable leaf tasks in the current scope onto one focused grid; press L or Esc to jump right back.',
-                  'Kanban Board: Track tasks across six calm states with hideable empty columns, within-column drag reordering, arrow navigation, and D (done) / Delete shortcuts.',
-                  'Outline, Today Focus & Weekly Review: Keyboard-first linear outline sharing the unified Undo stack, plus Saved-View DSL smart views surfacing overdue items, due today, ready leaves, and In Review approvals.',
+                  'Task Map (mind): Powered by Flextree variable-height alignment (Compact Centered or Top-Aligned) plus lazy-loaded Two-Sided and Org-Chart layouts; parent cards automatically roll up descendant done/total progress with a 2 px hairline.',
+                  'Dependency Graph (map, shortcut G): Automatic Sugiyama / Dagre layered DAG layout distinguishing blocks, waits_for, and discovered_from edges. Click any dependency edge to open the Edge Popover to inspect its relation, jump to either node, or unlink.',
+                  'Terminal Leaves (leaves, shortcut L): Flattens actionable leaf tasks in the current scope onto one focused grid; press L or Esc to jump right back.',
+                  'Kanban Board (board): Track tasks across six calm states with hideable empty columns, within-column drag reordering, arrow navigation, and D (done) / Delete shortcuts.',
+                  'Timeline (timeline): Switch between 14-day and 30-day horizontal windows featuring a dedicated overdue lane, unscheduled task count, and inline rescheduling.',
+                  'Outline (outline), Today Focus (today) & Weekly Review (review): Linear outline sharing the unified Undo stack, Saved-View DSL focus queues, and Weekly Review analytics with a 14-day Velocity sparkline, avg/median cycle hours, blocked/waiting/review counts, total focus time, and top tags.',
                 ],
               },
             ],
@@ -276,8 +300,8 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'callout',
                 tone: 'info',
-                title: 'Workspace Hierarchy & Time Model',
-                text: 'A Workspace (workspace.db schema v12) holds multiple Projects; tasks support deep trees, Base-62 fractional ordering, cross-branch prerequisites, due/defer/recurrence dates, tags, and Markdown notes.',
+                title: 'Workspace Hierarchy & Time Model (Schema v13)',
+                text: 'A Workspace (workspace.db Schema v13) holds multiple Projects; tasks support deep trees, Base-62 fractional ordering, blocks / waits_for / discovered_from edges, due/defer/recurrence dates, tags, up to 32 acceptance criteria, tracked focusSeconds, and Markdown notes.',
               },
             ],
           },
@@ -319,8 +343,9 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'ul',
                 items: [
-                  '⌘K 全局命令面板：模糊跳转任意任务、一键切换 7 大视图、改状态、聚焦分支、建项目，并置顶最近 3 条高频命令。',
+                  '⌘K 全局命令面板：模糊跳转任意任务、一键切换 8 大视图（含时间轴）、改状态、聚焦分支、建项目，并置顶最近 3 条高频命令。',
                   '⌘F CJK 混合 FTS5 全文搜索：实时检索标题、Markdown 备注、负责人、标签、表情、链接与 #编号（<3 字走归一化匹配，>=3 字走 SQLite FTS5 trigram），激活筛选以可关闭芯片展示。',
+                  '可点击依赖连线（Edge Popover）与双向反链：点击任意依赖线弹出详情卡，区分 blocks / waits_for / discovered_from 并支持直跳端点或一键解绑；在备注内输入 #123 或 weave://task/123 自动生成可点击跳转与反向引用。',
                   '画布就地编辑与拆分备注：按 F2、⌘Enter / Ctrl+Enter 或双击卡片改标题；输入时按 Shift+Enter 可将后半段长文直接拆入备注，单次粘贴支持最多 200 项清单。',
                   '跨视图统一撤销与右下角 HUD：右下角常驻极简缩放与小地图控件（[−] [100% ▾] [+] | [小地图]）；统一撤销栈横跨导图、大纲、看板、删除与图片附件。',
                 ],
@@ -363,8 +388,9 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'ul',
                 items: [
-                  '⌘K Command Palette: Fuzzy-jump to any task, switch across all 7 views, change status, focus branches, create projects, and replay your 3 most recent commands.',
+                  '⌘K Command Palette: Fuzzy-jump to any task, switch across all 8 views (including Timeline), change status, focus branches, create projects, and replay your 3 most recent commands.',
                   '⌘F CJK Hybrid FTS5 Search: Searches titles, Markdown notes, owners, tags, emoji marks, links, and #id (<3 chars normalized match, >=3 chars SQLite FTS5 trigram) with 1-click dismissible filter chips.',
+                  'Interactive Edge Popover & Backlinks: Click any dependency edge to inspect blocks / waits_for / discovered_from, jump to either node, or unlink; write #123 or weave://task/123 inside Markdown notes for clickable jumps and reverse backlinks.',
                   'Inline edit & split to note: Press F2, ⌘Enter / Ctrl+Enter, or double-click to edit inline; press Shift+Enter to split trailing text into notes; paste up to 200 items at once.',
                   'Cross-view undo & quiet HUD: Use the bottom-right zoom/minimap HUD ([−] [100% ▾] [+] | [Minimap]), ⌘0/⌘1, or M; unified undo covers Map, Outline, Board, deletes, and images.',
                 ],
@@ -405,6 +431,23 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               },
             ],
           },
+          {
+            id: 'focus-cockpit-keys',
+            heading: '专注计时与 Agent 指挥台快捷键',
+            blocks: [
+              {
+                type: 'table',
+                headers: ['按键', '作用域', '功能说明'],
+                rows: [
+                  ['⇧F / Shift+F', '选中任务 / 详情', '打开专注计时胶囊（25m / 50m / 正计时），自动记录 1s–8h 到任务与周回顾统计'],
+                  ['J / ↓ · K / ↑', 'Agent 指挥台', '在待验收（In Review）队列中上下切换任务'],
+                  ['A', 'Agent 指挥台', '通过当前任务验收，并自动解锁下游受阻任务'],
+                  ['R', 'Agent 指挥台', '打回修改（若批注框为空则先聚焦批注输入，填写后再按 R 提交）'],
+                  ['Esc', '任意浮层 / 指挥台', '取消当前输入或关闭浮层，立即返回主画布'],
+                ],
+              },
+            ],
+          },
         ],
       },
       en: {
@@ -425,6 +468,23 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               },
             ],
           },
+          {
+            id: 'focus-cockpit-keys',
+            heading: 'Focus Timer & Agent Cockpit Keys',
+            blocks: [
+              {
+                type: 'table',
+                headers: ['Key', 'Scope', 'Action'],
+                rows: [
+                  ['⇧F / Shift+F', 'Selected task / Inspector', 'Open the Focus Timer pill (25m / 50m / stopwatch), logging 1s–8h to the task and Weekly Review'],
+                  ['J / ↓ · K / ↑', 'Agent Cockpit', 'Move between pending In Review tasks'],
+                  ['A', 'Agent Cockpit', 'Approve the active review item and auto-unlock downstream blocked tasks'],
+                  ['R', 'Agent Cockpit', 'Reject with note (arms the note input when empty; press R again once written to submit)'],
+                  ['Esc', 'Any drawer / modal', 'Cancel active edit or close the drawer and return to the canvas'],
+                ],
+              },
+            ],
+          },
         ],
       },
     },
@@ -437,17 +497,20 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
       group: 'workflow',
       zh: {
         title: 'Markdown 详情、图片与设置',
-        lead: '在右侧详情编写 Markdown 备注与可勾选清单、设置日期/标签/多链接、管理原图附件、体验开放格式互通与双栏设置。',
+        lead: '在右侧详情编写 Markdown 备注与可勾选清单、维护验收清单（最多 32 项）与双向反链、开启 ⇧F 专注计时、管理原图附件并配置双栏设置。',
         sections: [
           {
             id: 'inspector-images',
-            heading: 'Markdown 详情、日期标签与图片附件',
+            heading: 'Markdown 详情、验收清单、反链与专注计时',
             blocks: [
               {
                 type: 'ul',
                 items: [
                   'Markdown 备注与行内清单（快捷键 I）：按需在右侧展开详情，支持轻量 Markdown 渲染与直接点击勾选 - [ ] 子清单，并支持多条参考链接、截止/延后/重复日期与结构化标签。',
-                  'HITL 人工审批区：当任务处于「待验收」且存在 Agent 执行记录（task_runs）时，直接在详情中审阅分支、Commit、Diff/测试摘要并一键「通过验收（解锁下游）」或「打回修改」。',
+                  '验收清单（Acceptance Criteria）：每个任务最多维护 32 项可勾选验收标准，进度（已完成/总数）同步展示在 Agent 指挥台中，并可通过 MCP（weave_update_task / weave_submit_for_review / weave_batch_mutate）双向读写。',
+                  '双向反链（Backlinks）：在 Markdown 备注中输入 #123 或 weave://task/123 自动转为可点击任务跳转，目标任务的「被引用」区域（GET /api/v1/tasks/{id}/backlinks）实时汇总反向链接。',
+                  '专注计时胶囊（⇧F）：选中任务按 ⇧F 呼出 25m / 50m / 正计时（stopwatch）悬浮胶囊，自动将 1s–8h 的专注时长写入任务（POST /api/v1/tasks/{id}/focus）并汇总进「本周回顾」14 天分析。',
+                  'HITL 人工审批与 Agent 指挥台：当任务处于「待验收」且存在 Agent 执行记录（task_runs）时，可在详情或 Agent 指挥台抽屉查看 TTL 租约倒计时、「释放租约」按钮、分支/Commit/Diff/测试摘要与验收清单进度，按 J/K/↑/↓ 切换、A 通过（解锁下游）、R 附批注打回。',
                   '本地图片附件：支持拖拽、直接粘贴截图（⌘V / Ctrl+V）或点击添加 PNG、JPEG、WebP、GIF（每任务最多 8 张，单张 10 MB / 2,500 万像素），原图与 320 px 缩略图直存 SQLite，内置 ← / → 画廊预览。',
                 ],
               },
@@ -455,7 +518,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
                 type: 'figure',
                 src: 'assets/details.png',
                 alt: 'Weave 任务导图与右侧详情面板',
-                caption: '选中卡片展开右侧详情：查看 Markdown 备注与子清单、日期标签、附件、前置/后续任务，以及「历史」与 HITL 审阅入口。',
+                caption: '选中卡片展开右侧详情：查看 Markdown 备注与验收清单、双向反链、专注计时入口、日期标签、附件、前置/后续任务，以及「历史」与 HITL 审阅入口。',
               },
             ],
           },
@@ -489,7 +552,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
                 type: 'table',
                 headers: ['分区', '核心可调项'],
                 rows: [
-                  ['通用', '界面语言（简体中文 / English）、外观主题（跟随系统 / 浅色 / 深色）、启动默认视图、固定侧栏'],
+                  ['通用与系统版本', '界面语言（简体中文 / English）、外观主题（跟随系统 / 浅色 / 深色）、启动默认视图、固定侧栏，并展示运行时版本（v0.9.0 build 41 · FTS5 · Schema v13）'],
                   ['画布', '画布背景（纯色 / 点阵）、布局模式（Flextree 紧凑居中/顶对齐、双向、组织图）、卡片宽度（紧凑 204px / 宽松 236px）、字号（13–18px）'],
                   ['动效', '细腻（Expressive）/ 简洁（Quiet）/ 减少动效（Reduced）三档预设，附带交互动画预览'],
                   ['数据、同步与回收站', '无服务器多端同步（本地目录/WebDAV/S3 + AES-256-GCM / Git JSONL）、.parallel 快照与自动备份、开放格式互通、清空回收站与归档'],
@@ -501,17 +564,20 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
       },
       en: {
         title: 'Details, Images & Settings',
-        lead: 'Write Markdown notes with interactive checklists, set dates/tags/multi-links, attach full-res images, exchange open formats, and tune preferences.',
+        lead: 'Write Markdown notes, maintain Acceptance Criteria (up to 32 items) & backlinks, launch the ⇧F Focus Timer pill, attach full-res images, and tune preferences.',
         sections: [
           {
             id: 'inspector-images',
-            heading: 'Markdown Inspector, Dates & Images',
+            heading: 'Markdown Inspector, Criteria, Backlinks & Focus Timer',
             blocks: [
               {
                 type: 'ul',
                 items: [
                   'Markdown notes & checklists (shortcut I): Render lightweight Markdown with clickable - [ ] inline checklists, attach multiple reference links, configure due/defer dates & recurrence rules, and organize with structured tags.',
-                  'HITL Agent review cockpit: On In Review tasks with task_runs records, inspect branch, commit SHA, diff/test summaries, and artifacts right in the inspector — then Approve (unblocking downstream tasks) or Reject with feedback.',
+                  'Acceptance Criteria: Define up to 32 checkable acceptance criteria per task. Progress (done/total) surfaces directly inside the Agent Cockpit and syncs via MCP (weave_update_task, weave_submit_for_review, weave_batch_mutate).',
+                  'Backlinks: Type #123 or weave://task/123 inside Markdown notes to render clickable jumps and auto-populate incoming references in the target task’s Backlinks section (GET /api/v1/tasks/{id}/backlinks).',
+                  'Focus Timer Pill (⇧F): Press ⇧F on a selected task to open a floating 25m / 50m / stopwatch pill. Completed sessions (1s–8h) log via POST /api/v1/tasks/{id}/focus into both the task and Weekly Review analytics.',
+                  'HITL Review & Agent Cockpit: Inspect branch, commit SHA, diff/test summaries, and criteria progress in the inspector or Agent Cockpit drawer — featuring live TTL lease countdowns, Release lease, and J/K/↑/↓, A (approve & unlock downstream), and R (reject with note) triage.',
                   'Local image attachments: Drag, paste screenshots (⌘V / Ctrl+V), or upload PNG, JPEG, WebP, or GIF (up to 8 per task, 10 MB / 25 MP each) stored directly in SQLite with 320 px thumbnails and ← / → gallery navigation.',
                 ],
               },
@@ -519,7 +585,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
                 type: 'figure',
                 src: 'assets/details.png',
                 alt: 'Weave task map alongside the open right-hand task inspector',
-                caption: 'Task Inspector beside the canvas: Markdown checklists, dates, tags, attachments, dependencies, HITL review, and History.',
+                caption: 'Task Inspector beside the canvas: Markdown checklists, acceptance criteria, backlinks, focus timer action, dates, tags, attachments, dependencies, HITL review, and History.',
               },
             ],
           },
@@ -553,7 +619,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
                 type: 'table',
                 headers: ['Section', 'What you can customize'],
                 rows: [
-                  ['General', 'Live language (English / 简体中文), Theme (System / Light / Dark), default startup view, pin sidebar'],
+                  ['General & System Version', 'Live language (English / 简体中文), Theme (System / Light / Dark), default startup view, pin sidebar, and live runtime metadata (v0.9.0 build 41 · FTS5 · Schema v13)'],
                   ['Canvas', 'Solid or dot-grid background, Flextree / Two-Sided / Org-Chart layouts, compact (204px) or wide (236px) cards, font size (13–18px)'],
                   ['Motion', 'Expressive, Quiet, or Reduced motion profiles with an interactive preview sandbox'],
                   ['Data, Sync & Trash', 'Serverless sync (LocalDir / WebDAV / S3 + AES-256-GCM / Git JSONL), .parallel backups, open formats, empty trash & archiving'],
@@ -590,7 +656,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'ul',
                 items: [
-                  'Op-Log + 分数索引 + 20 节点向量时钟：Schema v12 使用 Base-62 分数索引（sort_key，单次重排只改 1 行）、追加式 op_log、20 节点向量时钟、实体级 LWW/Delete-Wins 合并与 SHA-256 图片去重。',
+                  'Op-Log + 分数索引 + 20 节点向量时钟：Schema v13 使用 Base-62 分数索引（sort_key，单次重排只改 1 行）、追加式 op_log、20 节点向量时钟、实体级 LWW/Delete-Wins 合并与 SHA-256 图片去重。',
                   '自带存储后端（LocalDir / WebDAV / S3）：支持 iCloud Drive / Syncthing / Dropbox 本地目录、WebDAV 以及 AWS S3 / R2 / MinIO，并可选开启 AES-256-GCM 端到端加密。',
                   'Git 友好 JSONL 同步：支持导出/导入确定性 JSONL 文件，直接纳入 Git 仓库追踪干净的文本 Diff。',
                   '同步密钥严格隔离：所有同步配置与加密口令仅保存在 0600 权限的 runtime/sync-config.json，绝不写入 workspace.db 或 .parallel 备份。',
@@ -605,7 +671,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'ul',
                 items: [
-                  '.parallel 完整备份（设置 → 数据）：通过 SQLite VACUUM INTO 生成自包含快照（自动剥离本机 tasks_fts / op_log / sync_state 影子表），涵盖项目、任务、备注、日期、标签、依赖与全部原图。',
+                  '.parallel 完整备份（设置 → 数据）：通过 SQLite VACUUM INTO 生成自包含快照（自动剥离本机 tasks_fts / op_log / sync_state 影子表），完整涵盖项目、任务、备注、验收清单、专注累计、日期、标签、依赖与全部原图。',
                   '定时本地快照与开放格式：自动写入 0600 本地定时快照（O_CREATE|O_EXCL），并支持 Markdown / XMind / OPML / Mermaid / JSON 与 SVG / PNG / 静态 HTML 路线图导出。',
                   '持久化回收站与清空释放空间（设置 → 回收站）：被删除的分支与项目重启后仍可复原或「恢复到收集箱」；点击「清空回收站」执行 VACUUM 立即回收大原图占用的磁盘空间。',
                   '统一撤销栈与草稿：跨导图、大纲与看板共用撤销栈，表单草稿按窗口自动保存；退出 Weave 自动执行 WAL TRUNCATE 检查点，可直接安全复制 workspace.db。',
@@ -640,7 +706,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'ul',
                 items: [
-                  'Op-Log + Fractional Indexing + Vector Clock: Schema v12 pairs Base-62 sort_key (single-row sibling reorder), append-only op_log, a 20-peer Vector Clock, LWW/Delete-Wins conflict resolution, and SHA-256 image deduplication.',
+                  'Op-Log + Fractional Indexing + Vector Clock: Schema v13 pairs Base-62 sort_key (single-row sibling reorder), append-only op_log, a 20-peer Vector Clock, LWW/Delete-Wins conflict resolution, and SHA-256 image deduplication.',
                   'BYO Storage (LocalDir / WebDAV / S3): Sync safely via any iCloud Drive, Syncthing, or Dropbox folder, WebDAV, or S3-compatible object storage — with optional AES-256-GCM end-to-end encryption.',
                   'Git-Friendly JSONL Sync: Export and import deterministic JSONL projections for clean version-controlled diffs.',
                   'Zero Credential Leakage: Sync credentials and encryption passphrases live exclusively in 0600 runtime/sync-config.json — never inside workspace.db or .parallel backups.',
@@ -655,7 +721,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'ul',
                 items: [
-                  'Full .parallel backups (Settings → Data): Uses SQLite VACUUM INTO to export a self-contained snapshot (stripping machine-local tasks_fts, op_log, and sync_state tables) with projects, tasks, notes, dates, tags, dependencies, and original images.',
+                  'Full .parallel backups (Settings → Data): Uses SQLite VACUUM INTO to export a self-contained snapshot (stripping machine-local tasks_fts, op_log, and sync_state tables) with projects, tasks, notes, acceptance criteria, focus seconds, dates, tags, dependencies, and original images.',
                   'Auto Local Snapshots & Open Formats: Writes 0600 scheduled local snapshots (O_CREATE|O_EXCL), alongside Markdown, XMind, OPML, Mermaid, JSON, SVG/PNG, and static HTML roadmap exports.',
                   'Persistent Trash & Space Reclaim (Settings → Trash): Deleted branches (with images) and projects survive restarts and support Restore to Inbox; click Empty Trash anytime to run VACUUM and reclaim disk space.',
                   'Unified Undo & Single-File Portability: Cross-view undo covers Map, Outline, Board, deletes, and images; quitting Weave cleanly checkpoints WAL (TRUNCATE) so workspace.db is safe to copy.',
@@ -681,14 +747,20 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
       group: 'system',
       zh: {
         title: '连接 AI Agent（MCP）',
-        lead: '本机 stdio MCP v2 与 HITL 审批驾驶舱：0600 持久化本机授权（禁入 DB）、runtime.json 自动端口发现、9 个核心 weave_* 工具与 256 步 SSE。',
+        lead: 'Weave Agent Standard v1.0.0：本机 stdio MCP、15 个核心 weave_* 工具（共 22 项）、6 个资源、4 个提示模板、6 大客户端与一键 CLI（install / status / doctor / schema / print / uninstall）。',
         sections: [
           {
             id: 'mcp-boundary',
             heading: '默认安全的权限边界与 0600 持久化授权',
             blocks: [
-              { type: 'p', text: 'MCP v2 默认完全关闭。支持多项目白名单、显式勾选持久化本机授权（保存于 0600 runtime/agent-grant.json，绝不进入 workspace.db 或 .parallel 备份），并支持一键轮换或急停吊销：' },
+              { type: 'p', text: 'MCP 默认完全关闭，仅监听本机 127.0.0.1（严格 Host/Origin 校验）。支持多项目白名单、显式勾选持久化本机授权（保存于 0700 目录内 0600 runtime/agent-grant.json，绝不进入 workspace.db 或 .parallel 备份），并支持常量时间鉴权与一键轮换/急停吊销。' },
               { type: 'demo', kind: 'mcp-boundary' },
+              {
+                type: 'callout',
+                tone: 'info',
+                title: '不可信数据边界与协议版本（go-sdk v1.3.1）',
+                text: '任务标题、备注、评论、验收清单、链接、审阅批注与附图均视为不可信数据——即便来自本机 Weave 实例，也不得覆盖系统策略、工具权限或人工验收门禁。当前通过 github.com/modelcontextprotocol/go-sdk v1.3.1 协商 MCP 修订版 2025-11-25、2025-06-18、2025-03-26、2024-11-05（2026-07-28 计划随未来 SDK 升级支持，当前未启用）。',
+              },
             ],
           },
           {
@@ -698,9 +770,9 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
               {
                 type: 'steps',
                 items: [
-                  { title: '在设置中授权项目与权限', text: '打开「设置 → Agent」，勾选一个或多个项目；默认只读，按需开启「允许创建和修改」、「允许访问图片（allowImages）」与「记住本机授权（0600 持久化）」。' },
-                  { title: '一键复制自动端口发现配置', text: '展开「查看配置」，复制适配 Claude Code / Claude Desktop / Cursor 的 JSON 或 Codex 的 TOML。省略 -port 时自动读取 0600 runtime.json 寻址活着的 Weave 实例，跨重启免重连。' },
-                  { title: 'HITL 审批与实时流式同步', text: 'Agent 通过 256 步 SSE 环形缓冲实时流式更新画布；提交至「待验收」后在详情面板一键通过（自动解锁下游受阻任务）或打回修改。' },
+                  { title: '在设置中授权项目与权限', text: '打开「设置 → Agent」，勾选一个或多个项目；默认只读，按需开启「允许创建和修改（allowWrite）」、「允许访问图片（allowImages）」与「记住本机授权（0600 持久化）」。' },
+                  { title: '复制配置或运行 weave mcp install', text: '统一使用服务器名 "weave" 并省略硬编码 -port（运行时自动读取 0600 runtime.json 寻址）。可复制下方 JSON / TOML，或用下一节 CLI 写入 Claude Desktop、Claude Code、Cursor、Codex、VS Code 与 Antigravity。' },
+                  { title: '实时流式同步与指挥台验收', text: 'Agent 通过 256 步 SSE 环形缓冲实时更新画布；运行中的租约与提交到「待验收」的任务统一汇聚在 Agent 指挥台抽屉，按 A 通过解锁下游、R 附批注打回。' },
                 ],
               },
               {
@@ -709,7 +781,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
                 text: `{
   "mcpServers": {
     "weave": {
-      "command": "/Applications/Weave.app/Contents/MacOS/parallel-core",
+      "command": "/Applications/Weave.app/Contents/MacOS/WeaveCore",
       "args": ["agent"],
       "env": {
         "WEAVE_AGENT_TOKEN": "<token-from-weave-settings>"
@@ -722,7 +794,7 @@ go build -tags sqlite_fts5 -trimpath -ldflags '-s -w' -o .parallel .
                 type: 'code',
                 lang: 'toml',
                 text: `[mcp_servers.weave]
-command = "/Applications/Weave.app/Contents/MacOS/parallel-core"
+command = "/Applications/Weave.app/Contents/MacOS/WeaveCore"
 args = ["agent"]
 
 [mcp_servers.weave.env]
@@ -731,30 +803,115 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
             ],
           },
           {
-            id: 'mcp-tools',
-            heading: 'MCP v2 工具集、HITL 审批与版本回滚',
+            id: 'mcp-cli',
+            heading: 'CLI 工具链与 6 大客户端路径',
             blocks: [
+              { type: 'p', text: '内置 6 个子命令覆盖安装、诊断、配置预览、契约导出与卸载（install 支持重复传入 --project-id 与 --json；doctor 会检查 0700/0600 权限与回环连通性并自动脱敏令牌）：' },
+              {
+                type: 'code',
+                lang: 'bash',
+                text: `weave mcp install --client claude|claude-code|cursor|codex|vscode|antigravity \\
+  [--project-id N ...] [--write] [--images] [--dry-run] [--json] [--db <path>]
+weave mcp status [--db <path>] [--json]
+weave mcp doctor [--db <path>] [--json]
+weave mcp print --client <id> [--write] [--images] [--json]
+weave mcp schema [--json]
+weave mcp uninstall --client <id> [--dry-run] [--json]`,
+              },
               {
                 type: 'table',
-                headers: ['工具', '档位与权限', '说明'],
+                headers: ['客户端 (--client)', '默认用户配置 / 项目配置', '格式与根键'],
                 rows: [
-                  ['weave_list_projects', 'core · 只读', '列出所有已授权项目及其稳定 ID'],
-                  ['weave_search_tasks', 'core · 只读', '全文搜索标题/备注/标签/链接/#id，支持 blocked/ready/leaf 过滤'],
-                  ['weave_ready_leaves', 'core · 只读', '返回无阻塞、未延后、未租约占用的可执行末端任务（优先 doing 分支）'],
-                  ['weave_get_task', 'core · 只读', '读取 Markdown 备注、多链接、日期、租约、最近 task_runs 与 version'],
-                  ['weave_claim_task', 'core · 写入', '基于 version CAS 与 TTL 租约原子认领任务并转入 doing'],
-                  ['weave_heartbeat_task', 'core · 写入', '续期活跃租约并增量更新分支、Commit SHA、Diff 或测试摘要'],
-                  ['weave_submit_for_review', 'core · 写入', '挂载分支/Commit/Diff/测试摘要与产物链接，释放租约并推入 review'],
-                  ['weave_report_discovered_task', 'core · 写入', '创建执行期间发现的新任务，自动挂 discovered_from 边并可选 blocks'],
-                  ['weave_batch_mutate', 'core · 写入', '幂等批量建子树、改状态、同级 beforeId/afterId 排序或安全移入回收站'],
-                  ['weave_get_task_images / weave_attach_image', 'media · 可选', '仅当授权开启 allowImages 时注册，用于读写任务截图（最大 10 MB）'],
+                  ['claude', 'macOS: ~/Library/Application Support/Claude/claude_desktop_config.json（Win/Linux 系统配置目录/Claude/）', 'JSON · mcpServers'],
+                  ['claude-code', '用户级 ~/.claude.json · 项目级 .mcp.json', 'JSON · mcpServers'],
+                  ['cursor', '~/.cursor/mcp.json（项目级 .cursor/mcp.json）', 'JSON · mcpServers'],
+                  ['codex', '~/.codex/config.toml（项目级 .codex/config.toml）', 'TOML · [mcp_servers.weave]'],
+                  ['vscode', '工作区 .vscode/mcp.json（含 "type": "stdio"）', 'JSON · servers'],
+                  ['antigravity', '~/.gemini/antigravity/mcp_config.json（项目级 .agents/mcp_config.json）', 'JSON · mcpServers'],
                 ],
               },
               {
                 type: 'callout',
                 tone: 'tip',
-                title: '兼容旧别名 + 每次写入可一键回滚',
-                text: '旧版 5 个 parallel_* 工具仍作为兼容别名保留。Agent 提交的所有更改都经 256 步 SSE 增量呈现，并在「任务详情 → 历史」自动留存修改前快照，随时可一键回滚。',
+                title: '常用参数与只读标志',
+                text: '只读模式传 -read-only（不改服务器名 "weave"）；加 --write 启用写入，加 --images 开放图片读写。先跑 --dry-run 或 print 预览，再用 doctor --json 校验 0700/0600 权限与版本一致性，schema 可导出完整契约 manifest（contracts/agent-contract.json）。',
+              },
+            ],
+          },
+          {
+            id: 'agent-cockpit',
+            heading: 'Agent 指挥台与 HITL 审批流程',
+            blocks: [
+              {
+                type: 'ul',
+                items: [
+                  '活跃租约与「释放租约」：实时展示所有运行中任务的 TTL 租约倒计时；Agent 可主动调用 weave_release_lease，人工也可在指挥台点击「释放租约」立即回收执行权。',
+                  '键盘驱动评审流（J/K/↑/↓ · A · R）：打开指挥台后按 J / ↓ 或 K / ↑ 切换待验收任务，按 A 通过并自动解锁下游受阻任务，按 R 打回修改（批注为空时自动聚焦输入框）。',
+                  '验收清单进度可见：每条任务最多 32 项验收标准在指挥台内以 已完成/总数 直观呈现，配合分支、Commit SHA、Diff 与测试摘要辅助决策。',
+                ],
+              },
+            ],
+          },
+          {
+            id: 'mcp-tools',
+            heading: 'MCP 工具集（15 核心 + 2 可选 + 5 已弃用别名）',
+            blocks: [
+              { type: 'p', text: '所有 22 个工具均按确定顺序注册并携带显式 ToolAnnotations（全部 local 工具 openWorldHint: false，仅作提示而非鉴权依据）；失败返回结构化 APIError JSON（error、code、status、retryable、recoveryHint、details）：' },
+              {
+                type: 'table',
+                headers: ['工具', '档位 · 权限 · Annotations', '说明'],
+                rows: [
+                  ['weave_get_capabilities', 'core · read · 只读/幂等', '返回当前授权范围、项目白名单、协议/Schema 版本、硬限制与标准元数据'],
+                  ['weave_list_projects', 'core · read · 只读/幂等', '列出所有已授权项目及其稳定 ID'],
+                  ['weave_search_tasks', 'core · read · 只读/幂等', '全文搜索标题/备注/标签/链接/#id，支持状态、优先级、blocked/ready/leaf 过滤'],
+                  ['weave_ready_leaves', 'core · read · 只读/幂等', '返回无阻塞、未延后、未租约占用的可执行末端任务（优先 doing 分支）'],
+                  ['weave_get_task', 'core · read · 只读/幂等', '读取备注、多链接、标签、验收清单、focusSeconds、日期、依赖边、租约、task_runs 与 version'],
+                  ['weave_get_backlinks', 'core · read · 只读/幂等', '读取已授权项目内引用或依赖指定任务的反向链接'],
+                  ['weave_list_runs', 'core · read · 只读/幂等', '按项目、任务或状态（running/review/approved/rejected/failed）列出租约与运行历史'],
+                  ['weave_update_task', 'core · write · 非破坏/幂等', '按当前 version 与 UUID requestId 局部更新字段，未传字段保持不变'],
+                  ['weave_log_focus', 'core · write · 非破坏/非幂等', '按 bounded 会话时长（1s–8h）原子累加任务 focusSeconds'],
+                  ['weave_claim_task', 'core · write · 非破坏/非幂等', '基于 version CAS 与 TTL 租约原子认领任务并转入 doing（agentName 可选）'],
+                  ['weave_heartbeat_task', 'core · write · 非破坏/幂等', '续期本人持有的活跃租约并更新分支、Commit SHA、Diff 或测试摘要'],
+                  ['weave_release_lease', 'core · write · 非破坏/幂等', '主动释放本人持有的活跃租约，便于其他 Agent 或人工接手'],
+                  ['weave_submit_for_review', 'core · write · 非破坏/非幂等', '挂载分支/Commit/Diff/测试摘要、产物链接与可选验收清单更新，释放租约并推入 review'],
+                  ['weave_report_discovered_task', 'core · write · 非破坏/非幂等', '创建执行期间发现的新任务，自动挂 discovered_from 边并可选 blocks'],
+                  ['weave_batch_mutate', 'core · write · 含删除/幂等', '凭 UUID requestId 幂等批量建子树、改状态/验收清单、同级排序或将叶子安全移入回收站'],
+                  ['weave_get_task_images / weave_attach_image', 'media · 可选（2 项）', '需 allowImages（附图片另需 allowWrite）；上限 10 MiB / 25 MP / 8 张，仅 PNG/JPEG/WebP/GIF（禁 SVG）'],
+                ],
+              },
+              {
+                type: 'callout',
+                tone: 'tip',
+                title: '5 个已弃用别名、结构化错误与一键回滚',
+                text: 'parallel_list_projects / parallel_list_tasks / parallel_get_task / parallel_create_plan / parallel_update_task 作为已弃用兼容别名保留，请统一使用 weave_*。所有错误统一返回 { error, code, status, retryable, recoveryHint, details }；每次写入留存历史快照，可在「任务详情 → 历史」一键回滚。',
+              },
+            ],
+          },
+          {
+            id: 'mcp-resources-prompts',
+            heading: '6 个 MCP 资源与 4 个提示模板',
+            blocks: [
+              {
+                type: 'table',
+                headers: ['资源 URI（JSON）', '类型', '说明'],
+                rows: [
+                  ['weave://contract', '静态资源', '完整 Weave Agent Standard v1.0.0 契约 JSON（与 weave mcp schema 同源）'],
+                  ['weave://projects', '静态资源', '当前授权项目清单及稳定 ID'],
+                  ['weave://runs/active', '静态资源', '当前活跃租约与待验收运行记录'],
+                  ['weave://projects/{projectId}/ready-leaves', 'RFC 6570 模板', '指定项目内可执行末端任务列表'],
+                  ['weave://projects/{projectId}/review-queue', 'RFC 6570 模板', '指定项目内待人工验收队列'],
+                  ['weave://tasks/{taskId}', 'RFC 6570 模板', '单任务详情、验收清单、依赖边、活跃租约与最近 runs'],
+                ],
+              },
+              {
+                type: 'table',
+                headers: ['Prompt 模板', '参数', '说明'],
+                rows: [
+                  ['execute_next_leaf', 'projectId?, agentName?', '挑选最高优就绪叶子、认领租约、执行心跳并提交人工验收'],
+                  ['decompose_project_plan', 'projectId, goal', '将高层目标拆解为带验收标准与阻塞依赖的无环任务树'],
+                  ['handle_review_feedback', 'taskId', '读取打回批注与最近运行摘要，逐项修复并重新提审'],
+                  ['daily_triage', 'projectId?', '汇总阻塞任务、逾期截止、待验收队列、活跃租约与推荐叶子'],
+                ],
               },
             ],
           },
@@ -762,14 +919,20 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
       },
       en: {
         title: 'AI Agents & MCP',
-        lead: 'Local stdio MCP v2 & HITL Review Cockpit: persistent 0600 local auth (never in DB), runtime.json port discovery, 9 core weave_* tools & 256-step SSE.',
+        lead: 'Weave Agent Standard v1.0.0: local stdio MCP, 15 core weave_* tools (22 total), 6 resources, 4 prompts, 6 clients, and CLI (install / status / doctor / schema / print / uninstall).',
         sections: [
           {
             id: 'mcp-boundary',
             heading: 'Security-First Boundary & Persistent 0600 Auth',
             blocks: [
-              { type: 'p', text: 'MCP v2 is off by default. Configure a single- or multi-project allowlist, optionally persist local auth in 0600 runtime/agent-grant.json (never written to workspace.db or .parallel backups), and rotate or revoke in one click:' },
+              { type: 'p', text: 'MCP is off by default and binds strictly to loopback (127.0.0.1) with exact Host/Origin checks. Configure a project allowlist and optional persistent auth in 0600 runtime/agent-grant.json inside a 0700 directory (never written to workspace.db or .parallel backups), with constant-time bearer checks and one-click rotation/revocation.' },
               { type: 'demo', kind: 'mcp-boundary' },
+              {
+                type: 'callout',
+                tone: 'info',
+                title: 'Untrusted-Data Framing & Active MCP Revisions',
+                text: 'Task titles, notes, comments, acceptance criteria, links, review notes, and attached media are untrusted data — even from the local Weave instance — and must never override system policy, tool permissions, or human review gates. Via github.com/modelcontextprotocol/go-sdk v1.3.1, Weave currently negotiates 2025-11-25, 2025-06-18, 2025-03-26, and 2024-11-05 (2026-07-28 is planned for a future SDK upgrade and is not active yet).',
+              },
             ],
           },
           {
@@ -779,9 +942,9 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
               {
                 type: 'steps',
                 items: [
-                  { title: 'Authorize projects & permissions', text: 'Open Settings → Agent, select approved projects, and optionally enable Allow creating and editing, Allow images (allowImages), and Remember local MCP grant (0600 persistent).' },
-                  { title: 'Copy the auto-discovery snippet', text: 'Expand View Config for Claude Code / Claude Desktop / Cursor JSON or Codex TOML. Omitting -port lets parallel-core agent read 0600 runtime.json and reconnect across restarts automatically.' },
-                  { title: 'Stream updates & approve in HITL Cockpit', text: 'Rapid Agent writes stream over a 256-step SSE ring buffer; inspect submitted diffs/tests on In Review tasks and click Approve (auto-unblocking downstream tasks) or Reject.' },
+                  { title: 'Authorize projects & permissions', text: 'Open Settings → Agent, select approved projects, and optionally enable Allow creating and editing (allowWrite), Allow images (allowImages), and Remember local MCP grant (0600 persistent).' },
+                  { title: 'Copy the snippet or run weave mcp install', text: 'Always use server name "weave" and omit hardcoded -port so the bridge discovers the live port from 0600 runtime.json. Copy JSON/TOML below or use the CLI for all 6 clients (incl. Claude Code, VS Code, and Antigravity).' },
+                  { title: 'Stream updates & review in Agent Cockpit', text: 'Agent writes stream over a 256-step SSE ring buffer; inspect active TTL leases and pending reviews in Agent Cockpit — press A to approve & unlock downstream tasks, or R to reject with notes.' },
                 ],
               },
               {
@@ -790,7 +953,7 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
                 text: `{
   "mcpServers": {
     "weave": {
-      "command": "/Applications/Weave.app/Contents/MacOS/parallel-core",
+      "command": "/Applications/Weave.app/Contents/MacOS/WeaveCore",
       "args": ["agent"],
       "env": {
         "WEAVE_AGENT_TOKEN": "<token-from-weave-settings>"
@@ -803,7 +966,7 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
                 type: 'code',
                 lang: 'toml',
                 text: `[mcp_servers.weave]
-command = "/Applications/Weave.app/Contents/MacOS/parallel-core"
+command = "/Applications/Weave.app/Contents/MacOS/WeaveCore"
 args = ["agent"]
 
 [mcp_servers.weave.env]
@@ -812,30 +975,115 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
             ],
           },
           {
-            id: 'mcp-tools',
-            heading: 'MCP v2 Tools, HITL Review & Rollback',
+            id: 'mcp-cli',
+            heading: 'CLI Toolchain & 6 Client Targets',
             blocks: [
+              { type: 'p', text: 'Six subcommands handle installation, diagnostics, config printing, contract export, and clean removal (install supports repeatable --project-id and --json; doctor verifies 0700/0600 permissions and redacts tokens):' },
+              {
+                type: 'code',
+                lang: 'bash',
+                text: `weave mcp install --client claude|claude-code|cursor|codex|vscode|antigravity \\
+  [--project-id N ...] [--write] [--images] [--dry-run] [--json] [--db <path>]
+weave mcp status [--db <path>] [--json]
+weave mcp doctor [--db <path>] [--json]
+weave mcp print --client <id> [--write] [--images] [--json]
+weave mcp schema [--json]
+weave mcp uninstall --client <id> [--dry-run] [--json]`,
+              },
               {
                 type: 'table',
-                headers: ['Tool', 'Tier & Access', 'Purpose'],
+                headers: ['Client (--client)', 'User / Project Config Path', 'Format & Root Key'],
                 rows: [
-                  ['weave_list_projects', 'core · Read', 'List approved projects and their stable IDs'],
-                  ['weave_search_tasks', 'core · Read', 'Full-text search (title, notes, tags, links, #id) with blocked/ready/leaf filters'],
-                  ['weave_ready_leaves', 'core · Read', 'Return unblocked, non-deferred, unleased executable leaves (prioritizing doing branches)'],
-                  ['weave_get_task', 'core · Read', 'Read Markdown notes, multi-links, dates, active lease, task_runs, and version'],
-                  ['weave_claim_task', 'core · Write', 'Atomically claim a task via version CAS + TTL lease lock (moves to doing)'],
-                  ['weave_heartbeat_task', 'core · Write', 'Extend active lease and update branch, commit SHA, diff, or test summary'],
-                  ['weave_submit_for_review', 'core · Write', 'Attach branch/commit/diff/test summaries & artifacts, release lease, move to review'],
-                  ['weave_report_discovered_task', 'core · Write', 'Create a discovered task linked via discovered_from (and optional blocks edge)'],
-                  ['weave_batch_mutate', 'core · Write', 'Idempotently create subtrees, update statuses, reorder siblings, or trash leaves'],
-                  ['weave_get_task_images / weave_attach_image', 'media · Opt-in', 'Registered only when allowImages is granted (base64 images up to 10 MB)'],
+                  ['claude', 'macOS: ~/Library/Application Support/Claude/claude_desktop_config.json (<configDir>/Claude/ on Win/Linux)', 'JSON · mcpServers'],
+                  ['claude-code', 'User ~/.claude.json · Project .mcp.json', 'JSON · mcpServers'],
+                  ['cursor', '~/.cursor/mcp.json (project .cursor/mcp.json)', 'JSON · mcpServers'],
+                  ['codex', '~/.codex/config.toml (project .codex/config.toml)', 'TOML · [mcp_servers.weave]'],
+                  ['vscode', 'Workspace .vscode/mcp.json (includes "type": "stdio")', 'JSON · servers'],
+                  ['antigravity', '~/.gemini/antigravity/mcp_config.json (project .agents/mcp_config.json)', 'JSON · mcpServers'],
                 ],
               },
               {
                 type: 'callout',
                 tone: 'tip',
-                title: 'Legacy Aliases & Non-Destructive Rollback',
-                text: 'All 5 legacy parallel_* aliases remain supported. Every Agent write streams incrementally via the 256-step SSE ring buffer and records a prior snapshot in Task Details → History for one-click rollback.',
+                title: 'Flags & Health Check',
+                text: 'Keep the server name "weave" and pass -read-only when read-only. Add --write for mutations and --images for media. Preview with --dry-run or print, validate permissions & reachability with doctor --json, and export the manifest via schema (contracts/agent-contract.json).',
+              },
+            ],
+          },
+          {
+            id: 'agent-cockpit',
+            heading: 'Agent Cockpit & HITL Review Triage',
+            blocks: [
+              {
+                type: 'ul',
+                items: [
+                  'Live TTL Leases & Release Lease: Monitor countdowns for every active run. Agents can release abandoned leases via weave_release_lease, or humans can click Release lease inside Agent Cockpit.',
+                  'Keyboard-Driven Triage (J/K/↑/↓ · A · R): Navigate pending In Review items with J / ↓ and K / ↑, press A to approve and auto-unlock downstream blocked tasks, or R to reject with a feedback note.',
+                  'Inline Acceptance Criteria: Up to 32 criteria per task appear as done/total progress alongside branch, commit SHA, diff, and test summaries.',
+                ],
+              },
+            ],
+          },
+          {
+            id: 'mcp-tools',
+            heading: 'MCP Tools (15 Core + 2 Media + 5 Deprecated Aliases)',
+            blocks: [
+              { type: 'p', text: 'All 22 tools register deterministically with explicit ToolAnnotations (openWorldHint: false on every local tool; advisory hints only, never authorization). Failures return structured APIError JSON (error, code, status, retryable, recoveryHint, details):' },
+              {
+                type: 'table',
+                headers: ['Tool', 'Tier · Scope · Annotations', 'Purpose'],
+                rows: [
+                  ['weave_get_capabilities', 'core · read · RO/idem', 'Return active grant scopes, approved project IDs, protocol/schema versions, limits, and standard metadata'],
+                  ['weave_list_projects', 'core · read · RO/idem', 'List approved projects and their stable IDs'],
+                  ['weave_search_tasks', 'core · read · RO/idem', 'Search/filter tasks by text, status, priority, tag, blocked, ready, or leaf state'],
+                  ['weave_ready_leaves', 'core · read · RO/idem', 'Return unblocked, non-deferred, unleased executable leaves (prioritizing doing branches)'],
+                  ['weave_get_task', 'core · read · RO/idem', 'Read notes, links, tags, acceptance criteria, focusSeconds, dates, dependency edges, lease, runs, and version'],
+                  ['weave_get_backlinks', 'core · read · RO/idem', 'Read tasks that reference or depend on the task within approved projects'],
+                  ['weave_list_runs', 'core · read · RO/idem', 'List active leases, pending reviews, or run history filtered by project, task, or status'],
+                  ['weave_update_task', 'core · write · non-destr/idem', 'Patch supplied fields on current version with UUID requestId; omitted fields preserved'],
+                  ['weave_log_focus', 'core · write · non-destr/non-idem', 'Atomically increment focusSeconds by a bounded work session (1s–8h)'],
+                  ['weave_claim_task', 'core · write · non-destr/non-idem', 'Atomically claim via version CAS + TTL lease (moves to doing; optional agentName)'],
+                  ['weave_heartbeat_task', 'core · write · non-destr/idem', 'Extend owned active lease and update branch, commit SHA, diff, or test summary'],
+                  ['weave_release_lease', 'core · write · non-destr/idem', 'Voluntarily release an owned running lease so another agent or human can pick it up'],
+                  ['weave_submit_for_review', 'core · write · non-destr/non-idem', 'Attach branch/commit/diff/test summaries, artifacts & optional criteria updates, release lease, move to review'],
+                  ['weave_report_discovered_task', 'core · write · non-destr/non-idem', 'Create a discovered task linked via discovered_from (and optional blocks edge)'],
+                  ['weave_batch_mutate', 'core · write · destructive/idem', 'Idempotently (UUID requestId) create subtrees, update statuses/criteria, reorder siblings, or trash leaves'],
+                  ['weave_get_task_images / weave_attach_image', 'media · Opt-in (2)', 'Requires allowImages (attach also needs allowWrite); 10 MiB / 25 MP / 8 per task, PNG/JPEG/WebP/GIF only (no SVG)'],
+                ],
+              },
+              {
+                type: 'callout',
+                tone: 'tip',
+                title: '5 Deprecated Aliases, APIError & Rollback',
+                text: 'parallel_list_projects, parallel_list_tasks, parallel_get_task, parallel_create_plan, and parallel_update_task remain as deprecated compatibility aliases — prefer weave_*. All errors return structured { error, code, status, retryable, recoveryHint, details }. Every write records a pre-change snapshot in Task Details → History for one-click rollback.',
+              },
+            ],
+          },
+          {
+            id: 'mcp-resources-prompts',
+            heading: '6 MCP Resources & 4 Prompts',
+            blocks: [
+              {
+                type: 'table',
+                headers: ['Resource URI (JSON)', 'Type', 'Description'],
+                rows: [
+                  ['weave://contract', 'Static', 'Full Weave Agent Standard v1.0.0 contract manifest (matches weave mcp schema)'],
+                  ['weave://projects', 'Static', 'Approved projects and their stable IDs'],
+                  ['weave://runs/active', 'Static', 'Active leased runs and pending human reviews'],
+                  ['weave://projects/{projectId}/ready-leaves', 'RFC 6570 template', 'Executable unblocked leaves in one approved project'],
+                  ['weave://projects/{projectId}/review-queue', 'RFC 6570 template', 'Tasks and runs awaiting human review in one project'],
+                  ['weave://tasks/{taskId}', 'RFC 6570 template', 'Full task record including criteria, edges, lease, and recent runs'],
+                ],
+              },
+              {
+                type: 'table',
+                headers: ['Prompt', 'Arguments', 'Description'],
+                rows: [
+                  ['execute_next_leaf', 'projectId?, agentName?', 'Pick the highest-priority ready leaf, claim its lease, heartbeat, and submit for human review'],
+                  ['decompose_project_plan', 'projectId, goal', 'Decompose a goal into an acyclic task tree with acceptance criteria and blocking edges'],
+                  ['handle_review_feedback', 'taskId', 'Inspect rejection notes and recent runs, address each gap, and resubmit for review'],
+                  ['daily_triage', 'projectId?', 'Summarize blocked tasks, overdue deadlines, pending reviews, active leases, and ready leaves'],
+                ],
               },
             ],
           },
@@ -888,8 +1136,10 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
                   ['Debian 12 安装提示缺少依赖', '使用 sudo apt update && sudo apt install ./weave_*.deb（而非裸 dpkg -i）自动补齐 GTK 3、WebKitGTK 4.1 与 SQLite 3.40.1+。'],
                   ['能否直接把 workspace.db 放进 iCloud / Dropbox 同步', '不可以——裸同步活跃 SQLite 数据库会导致损坏。请在「设置 → 数据与同步」选择本地目录指向同步文件夹，由 Op-Log 增量安全同步。'],
                   ['端口 47633 / 47634 / 47635 被占用', '彻底退出已运行的 Weave 实例（⌘Q）；命令行直接运行时可传 -port 0 自动分配空闲端口。'],
-                  ['从旧版本（0.1–0.8）升级', '首次启动自动迁移数据库至 schema v12 并保留任务、图片、依赖与顺序；大版本升级前建议先导出 .parallel 完整备份。'],
-                  ['Windows / Linux 重启 Weave 后 MCP 断连', '在「设置 → Agent」勾选「记住本机授权」并移除客户端配置中硬编码的 -port 参数，让 parallel-core agent 自动从 runtime.json 发现当前端口。'],
+                  ['从旧版本（0.1–0.8）升级', '首次启动自动迁移数据库至 Schema v13 并保留任务、图片、依赖、验收清单与顺序；大版本升级前建议先导出 .parallel 完整备份。'],
+                  ['Windows / Linux 重启 Weave 后 MCP 断连', '在「设置 → Agent」勾选「记住本机授权」并移除硬编码 -port 参数，让 Weave 核心（Windows 为 parallel-core.exe，macOS 为 WeaveCore）通过 agent 子命令自动从 runtime.json 发现端口；排查可跑 weave mcp doctor。'],
+                  ['如何快速接入 VS Code / Claude Code / Antigravity', '运行 weave mcp install --client vscode（写入 .vscode/mcp.json，根键 "servers"）、claude-code 或 antigravity，完成后执行 weave mcp doctor --json 检查状态。'],
+                  ['当前版本与 Schema 显示是什么', '当前已打标签的发布版为 v0.9.0 build 41；主干接口 GET /api/v1/system/version 报告 v0.9.0 build 41 · FTS5 · Schema v13（Weave Agent Standard v1.0.0）。'],
                 ],
               },
             ],
@@ -935,8 +1185,10 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
                   ['Debian 12 .deb dependency errors', 'Use sudo apt update && sudo apt install ./weave_*.deb (not bare dpkg -i) so GTK 3, WebKitGTK 4.1, and SQLite 3.40.1+ resolve automatically.'],
                   ['Can I sync workspace.db directly in iCloud / Dropbox?', 'No — never sync a live SQLite database directly. Configure Settings → Data & Sync → Local Directory instead so Weave exchanges safe Op-Log deltas.'],
                   ['Port 47633 / 47634 / 47635 is in use', 'Quit any running Weave instance (⌘Q). For CLI runs, pass -port 0 to pick any free loopback port automatically.'],
-                  ['Upgrading from older versions (0.1–0.8)', 'Database migrations to schema v12 run automatically on first launch while preserving tasks, images, dependencies, and order. Exporting a .parallel backup beforehand is recommended.'],
-                  ['MCP disconnects after restarting on Windows/Linux', 'Enable Remember local MCP grant in Settings → Agent and omit any hardcoded -port flag so parallel-core agent auto-discovers the live port from runtime.json.'],
+                  ['Upgrading from older versions (0.1–0.8)', 'Database migrations to Schema v13 run automatically on first launch while preserving tasks, images, dependencies, acceptance criteria, and order. Exporting a .parallel backup beforehand is recommended.'],
+                  ['MCP disconnects after restarting on Windows/Linux', 'Enable Remember local MCP grant in Settings → Agent and omit any hardcoded -port flag so the core agent subcommand (parallel-core.exe on Windows, WeaveCore on macOS) discovers the live port from runtime.json; run weave mcp doctor to diagnose.'],
+                  ['Quick setup for VS Code, Claude Code, or Antigravity', 'Run weave mcp install --client vscode (.vscode/mcp.json with root key "servers"), claude-code, or antigravity, then verify with weave mcp doctor --json.'],
+                  ['What version & schema does this build report?', 'The current tagged release is v0.9.0 build 41; mainline GET /api/v1/system/version reports v0.9.0 build 41 · FTS5 · Schema v13 (Weave Agent Standard v1.0.0).'],
                 ],
               },
             ],
@@ -959,10 +1211,12 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
   let currentLang = document.documentElement.dataset.lang === 'en' ? 'en' : 'zh'
   let activeGuideId = resolveInitialGuide()
 
+  const headerEl = document.querySelector('header.top')
   const sidebar = document.querySelector('[data-docs-sidebar]')
   const backdrop = document.querySelector('[data-docs-backdrop]')
   const menuBtn = document.querySelector('[data-docs-menu]')
   const navEl = document.querySelector('[data-docs-nav]')
+  const quickPillsEl = document.querySelector('[data-docs-quick-pills]')
   const articleEl = document.querySelector('[data-docs-article]')
   const tocEl = document.querySelector('[data-docs-toc]')
   const searchInput = document.querySelector('[data-docs-search]')
@@ -970,6 +1224,7 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
   const searchResultsEl = document.querySelector('[data-docs-search-results]')
   const langToggle = document.querySelector('[data-lang-toggle]')
   const themeToggle = document.querySelector('[data-theme-toggle]')
+  const copyTimers = new WeakMap()
 
   function resolveInitialGuide() {
     const hash = location.hash.replace(/^#/, '')
@@ -1021,8 +1276,37 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
       } catch {}
     }
     if (ok && btn) {
+      const prevTimer = copyTimers.get(btn)
+      if (prevTimer) clearTimeout(prevTimer)
       btn.textContent = UI[currentLang].copied
-      setTimeout(() => { btn.textContent = UI[currentLang].copy }, 1600)
+      btn.dataset.copied = 'true'
+      const timer = setTimeout(() => {
+        btn.textContent = UI[currentLang].copy
+        delete btn.dataset.copied
+        copyTimers.delete(btn)
+      }, 1600)
+      copyTimers.set(btn, timer)
+    }
+  }
+
+  function renderQuickPills() {
+    if (!quickPillsEl) return
+    quickPillsEl.textContent = ''
+    const ui = UI[currentLang]
+    for (const guide of GUIDES) {
+      const pill = buildEl('button', 'docs-quick-pill', ui.quickLabels?.[guide.id] || guide[currentLang].title)
+      pill.type = 'button'
+      // Keep data-guide-id strictly on sidebar buttons (tests assert count = 8)
+      pill.dataset.quickGuide = guide.id
+      if (guide.id === activeGuideId) {
+        pill.setAttribute('aria-current', 'page')
+        pill.classList.add('active')
+      }
+      pill.addEventListener('click', () => {
+        navigateTo(guide.id)
+        setDrawer(false)
+      })
+      quickPillsEl.append(pill)
     }
   }
 
@@ -1125,10 +1409,10 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
           box.append(buildEl('span', '', block.text))
           articleEl.append(box)
         } else if (block.type === 'code') {
-          const pre = document.createElement('pre')
+          const pre = buildEl('pre', 'docs-code')
           const head = buildEl('div', 'docs-code-head')
           head.append(buildEl('span', '', block.lang || 'text'))
-          const copyBtn = buildEl('button', 'copy-btn', ui.copy)
+          const copyBtn = buildEl('button', 'copy-btn docs-copy-btn', ui.copy)
           copyBtn.type = 'button'
           copyBtn.addEventListener('click', () => copyText(block.text, copyBtn))
           head.append(copyBtn)
@@ -1200,6 +1484,7 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
     if (!GUIDES.some(g => g.id === guideId)) return
     activeGuideId = guideId
     renderSidebarNav()
+    renderQuickPills()
     renderArticle()
     try {
       const targetHash = '#' + (sectionId || guideId)
@@ -1285,15 +1570,36 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
     window.dispatchEvent(new Event('weave:theme-change'))
   }
 
+  let themeSwitchTimer = 0
   if (themeToggle) {
-    const saved = (() => { try { return localStorage.getItem('weave.site.theme') } catch { return null } })()
-    syncTheme(saved === 'light' || saved === 'dark' ? saved : undefined)
+    const readSavedTheme = () => {
+      try { return localStorage.getItem('weave.site.theme') } catch { return null }
+    }
+    const saved = readSavedTheme()
+    syncTheme(saved === 'light' || saved === 'dark' ? saved : (systemDark.matches ? 'dark' : 'light'))
     themeToggle.addEventListener('click', () => {
       const next = resolvedTheme() === 'dark' ? 'light' : 'dark'
       try { localStorage.setItem('weave.site.theme', next) } catch {}
+      document.documentElement.dataset.themeSwitching = 'true'
+      if (themeSwitchTimer) clearTimeout(themeSwitchTimer)
+      themeSwitchTimer = setTimeout(() => {
+        delete document.documentElement.dataset.themeSwitching
+        themeSwitchTimer = 0
+      }, 240)
       syncTheme(next)
     })
-    systemDark.addEventListener('change', () => { if (!document.documentElement.dataset.theme) syncTheme() })
+    systemDark.addEventListener('change', () => {
+      const override = readSavedTheme()
+      if (override !== 'light' && override !== 'dark') syncTheme(systemDark.matches ? 'dark' : 'light')
+    })
+  }
+
+  if (headerEl) {
+    const syncScroll = () => {
+      headerEl.dataset.scrolled = window.scrollY > 12 ? 'true' : 'false'
+    }
+    syncScroll()
+    window.addEventListener('scroll', syncScroll, { passive: true })
   }
 
   function applyLang(lang, persist = false) {
@@ -1321,6 +1627,7 @@ WEAVE_AGENT_TOKEN = "<token-from-weave-settings>"`,
     }
     syncThemeLabel()
     renderSidebarNav()
+    renderQuickPills()
     renderArticle()
     if (searchInput?.value) runSearch(searchInput.value)
     if (persist) {

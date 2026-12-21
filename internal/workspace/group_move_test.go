@@ -95,7 +95,9 @@ func TestGroupMovePreservesBranchHistoryAcrossRestart(t *testing.T) {
 	if err != nil || len(moved.Tasks) != 2 {
 		t.Fatalf("move: %+v, %v", moved, err)
 	}
-	if replay, err := store.MoveTopicGroups(ctx, input); err != nil || !reflect.DeepEqual(replay, moved) {
+	wantReplay := moved
+	wantReplay.Replayed = true
+	if replay, err := store.MoveTopicGroups(ctx, input); err != nil || !reflect.DeepEqual(replay, wantReplay) {
 		t.Fatalf("retry: %+v, %v", replay, err)
 	}
 	if err := store.Close(); err != nil {
