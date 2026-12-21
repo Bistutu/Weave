@@ -103,6 +103,9 @@ func (s *Store) ReplayTaskImages(ctx context.Context, taskID int64, request Imag
 				return Change{}, err
 			}
 		}
+		if err := updateTaskImageStatsTx(ctx, tx, taskID); err != nil {
+			return Change{}, err
+		}
 		change, err := imageChange(ctx, tx, taskID, request.ImageIDs, request.Attach)
 		if err != nil || request.Attach {
 			return change, err
@@ -153,8 +156,15 @@ func detachImage(ctx context.Context, tx *sql.Tx, taskID, id int64, clientID str
 }
 
 func restoreImage(ctx context.Context, tx *sql.Tx, id int64) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO task_images (id, task_id, name, mime, original, thumbnail)
-		SELECT id, task_id, name, mime, original, thumbnail FROM temp.task_image_history WHERE id = ?`, id); err != nil {
+	var taskID int64
+	var name, mime string
+	var orig, thumb []byte
+	if err := tx.QueryRowContext(ctx, `SELECT task_id, name, mime, original, thumbnail FROM temp.task_image_history WHERE id = ?`, id).
+		Scan(&taskID, &name, &mime, &orig, &thumb); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO task_images (id, task_id, name, mime, original, thumbnail, sha256, size_bytes)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, taskID, name, mime, orig, thumb, computeSHA256Hex(orig), int64(len(orig))); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE temp.task_image_history SET removed_at = NULL,

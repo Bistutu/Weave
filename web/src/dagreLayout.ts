@@ -7,50 +7,72 @@ interface AcyclicGraph {
   reverse: Map<number, number[]>
 }
 
-const cachedRanks = new WeakMap<TaskIndex, Map<number, number>>()
+const cachedRanksByDependents = new WeakMap<TaskIndex['dependents'], { depsRev: number; ranks: Map<number, number> }>()
 
 /**
- * Stage 1: Break cycles via DFS back-edge reversal so cyclic inputs still produce a valid DAG.
+ * Stage 1: Break cycles via iterative DFS back-edge reversal so cyclic inputs still produce a valid DAG
+ * without stack overflows on deep chains or O(deg^2) Array.includes scans on high fan-out hubs.
  */
 export function breakDependencyCycles(index: TaskIndex): AcyclicGraph {
   const edges = new Map<number, number[]>()
   const reverse = new Map<number, number[]>()
+  const edgeSeen = new Map<number, Set<number>>()
   const state = new Map<number, 1 | 2>() // 1 = active stack, 2 = finished
   const addEdge = (from: number, to: number) => {
     if (from === to) return
+    let seen = edgeSeen.get(from)
+    if (!seen) {
+      seen = new Set<number>()
+      edgeSeen.set(from, seen)
+    } else if (seen.has(to)) {
+      return
+    }
+    seen.add(to)
     const out = edges.get(from)
-    if (out) { if (!out.includes(to)) out.push(to) } else edges.set(from, [to])
+    if (out) out.push(to)
+    else edges.set(from, [to])
     const inc = reverse.get(to)
-    if (inc) { if (!inc.includes(from)) inc.push(from) } else reverse.set(to, [from])
+    if (inc) inc.push(from)
+    else reverse.set(to, [from])
   }
 
-  function visit(id: number) {
-    state.set(id, 1)
-    for (const next of index.dependents.get(id) ?? []) {
-      const nextState = state.get(next.id)
+  const stack: { id: number; idx: number; deps: readonly { id: number }[] }[] = []
+  for (const startId of index.tasks.keys()) {
+    if (state.has(startId)) continue
+    state.set(startId, 1)
+    stack.push({ id: startId, idx: 0, deps: index.dependents.get(startId) ?? [] })
+    while (stack.length) {
+      const frame = stack[stack.length - 1]
+      if (frame.idx >= frame.deps.length) {
+        state.set(frame.id, 2)
+        stack.pop()
+        continue
+      }
+      const nextId = frame.deps[frame.idx++].id
+      const nextState = state.get(nextId)
       if (nextState === 1) {
         // Back-edge: reverse orientation to keep graph acyclic
-        addEdge(next.id, id)
+        addEdge(nextId, frame.id)
       } else {
-        addEdge(id, next.id)
-        if (!nextState) visit(next.id)
+        addEdge(frame.id, nextId)
+        if (!nextState) {
+          state.set(nextId, 1)
+          stack.push({ id: nextId, idx: 0, deps: index.dependents.get(nextId) ?? [] })
+        }
       }
     }
-    state.set(id, 2)
-  }
-
-  for (const id of index.tasks.keys()) {
-    if (!state.has(id)) visit(id)
   }
   return { edges, reverse }
 }
 
 /**
  * Stage 2: Longest-path topological ranking on the acyclic dependency graph.
+ * Keyed on index.dependents + depsRev so non-structural edits (title/notes/status/position) reuse ranks.
  */
 export function sugiyamaRanks(index: TaskIndex): Map<number, number> {
-  const hit = cachedRanks.get(index)
-  if (hit) return hit
+  const depsRev = index.depsRev ?? 0
+  const hit = cachedRanksByDependents.get(index.dependents)
+  if (hit && hit.depsRev === depsRev) return hit.ranks
   const { edges } = breakDependencyCycles(index)
   const indegree = new Map<number, number>()
   for (const targets of edges.values()) {
@@ -68,52 +90,73 @@ export function sugiyamaRanks(index: TaskIndex): Map<number, number> {
     const id = queue[i]
     const nextRank = (ranks.get(id) ?? 0) + 1
     for (const to of edges.get(id) ?? []) {
-      ranks.set(to, Math.max(nextRank, ranks.get(to) ?? 0))
+      const prev = ranks.get(to) ?? 0
+      if (nextRank > prev) ranks.set(to, nextRank)
       const left = (indegree.get(to) ?? 1) - 1
       indegree.set(to, left)
       if (left === 0) queue.push(to)
     }
   }
-  cachedRanks.set(index, ranks)
+  cachedRanksByDependents.set(index.dependents, { depsRev, ranks })
   return ranks
+}
+
+function countInversionsFenwick(targets: readonly number[], maxVal: number, bitBuf: Int32Array): number {
+  const n = maxVal
+  if (n <= 1 || targets.length <= 1) return 0
+  bitBuf.fill(0, 0, n + 1)
+  let crossings = 0
+  for (let i = targets.length - 1; i >= 0; i--) {
+    const v = targets[i]
+    // Query count of values strictly smaller than targets[i] seen to the right
+    for (let j = v; j > 0; j -= j & -j) crossings += bitBuf[j]
+    // Update Fenwick tree at 1-based index v + 1
+    for (let j = v + 1; j <= n; j += j & -j) bitBuf[j] += 1
+  }
+  return crossings
 }
 
 function countLayerCrossings(
   left: readonly MindNode[],
   right: readonly MindNode[],
   adjacency: ReadonlyMap<string, readonly string[]>,
+  rightPos: Map<string, number>,
+  bitBuf: Int32Array,
 ): number {
-  const rightPos = new Map<string, number>()
-  right.forEach((node, i) => rightPos.set(node.topic.key, i))
+  rightPos.clear()
+  for (let i = 0; i < right.length; i++) rightPos.set(right[i].topic.key, i)
   const targets: number[] = []
-  for (const node of left) {
-    const connected = adjacency.get(node.topic.key)
+  const indices: number[] = []
+  for (let i = 0; i < left.length; i++) {
+    const connected = adjacency.get(left[i].topic.key)
     if (!connected?.length) continue
-    const indices = connected
-      .map(key => rightPos.get(key))
-      .filter((pos): pos is number => pos !== undefined)
-      .sort((a, b) => a - b)
-    for (const pos of indices) targets.push(pos)
-  }
-  let crossings = 0
-  for (let i = 0; i < targets.length; i++) {
-    for (let j = i + 1; j < targets.length; j++) {
-      if (targets[i] > targets[j]) crossings++
+    indices.length = 0
+    for (let k = 0; k < connected.length; k++) {
+      const pos = rightPos.get(connected[k])
+      if (pos !== undefined) indices.push(pos)
     }
+    if (indices.length > 1) indices.sort((a, b) => a - b)
+    for (let k = 0; k < indices.length; k++) targets.push(indices[k])
   }
-  return crossings
+  return countInversionsFenwick(targets, right.length, bitBuf)
 }
 
-function totalCrossings(layers: readonly MindNode[][], forwardAdj: ReadonlyMap<string, readonly string[]>): number {
+function totalCrossings(
+  layers: readonly MindNode[][],
+  forwardAdj: ReadonlyMap<string, readonly string[]>,
+  posMap: Map<string, number>,
+  bitBuf: Int32Array,
+): number {
   let sum = 0
   for (let i = 0; i < layers.length - 1; i++) {
-    sum += countLayerCrossings(layers[i], layers[i + 1], forwardAdj)
+    sum += countLayerCrossings(layers[i], layers[i + 1], forwardAdj, posMap, bitBuf)
   }
   return sum
 }
 
 /**
- * Stage 3: Multi-pass barycenter crossing reduction (forward & backward sweeps).
+ * Stage 3: Multi-pass barycenter crossing reduction (forward & backward sweeps)
+ * with O((V + E) log V) Fenwick-tree inversion counting.
  */
 export function reduceLayerCrossings(
   layers: MindNode[][],
@@ -122,38 +165,61 @@ export function reduceLayerCrossings(
   passes = 4,
 ): MindNode[][] {
   if (layers.length < 2) return layers.map(layer => layer.slice())
-  let current = layers.map(layer => layer.slice())
+  let maxRightLen = 0
+  for (let i = 1; i < layers.length; i++) {
+    if (layers[i].length > maxRightLen) maxRightLen = layers[i].length
+  }
+  const bitBuf = new Int32Array(maxRightLen + 1)
+  const posMap = new Map<string, number>()
+
+  const current = layers.map(layer => layer.slice())
   let best = current.map(layer => layer.slice())
-  let bestCount = totalCrossings(best, forwardAdj)
+  let bestCount = totalCrossings(best, forwardAdj, posMap, bitBuf)
 
   const orderByNeighbors = (layer: MindNode[], reference: readonly MindNode[], adj: ReadonlyMap<string, readonly string[]>) => {
-    const pos = new Map<string, number>()
-    reference.forEach((node, i) => pos.set(node.topic.key, i))
-    const scored = layer.map((node, index) => {
-      const neighbors = adj.get(node.topic.key) ?? []
+    posMap.clear()
+    for (let i = 0; i < reference.length; i++) posMap.set(reference[i].topic.key, i)
+    const len = layer.length
+    const scored = new Array<{ node: MindNode; weight: number; index: number }>(len)
+    for (let index = 0; index < len; index++) {
+      const node = layer[index]
+      const neighbors = adj.get(node.topic.key)
       let sum = 0
       let count = 0
-      for (const key of neighbors) {
-        const p = pos.get(key)
-        if (p !== undefined) { sum += p; count++ }
+      if (neighbors) {
+        for (let k = 0; k < neighbors.length; k++) {
+          const p = posMap.get(neighbors[k])
+          if (p !== undefined) { sum += p; count++ }
+        }
       }
-      return { node, weight: count ? sum / count : index, index }
-    })
+      scored[index] = { node, weight: count ? sum / count : index, index }
+    }
     scored.sort((a, b) => a.weight - b.weight || a.index - b.index)
-    return scored.map(item => item.node)
+    let changed = false
+    const next = new Array<MindNode>(len)
+    for (let i = 0; i < len; i++) {
+      const node = scored[i].node
+      if (node !== layer[i]) changed = true
+      next[i] = node
+    }
+    return changed ? next : layer
   }
 
   for (let pass = 0; pass < passes && bestCount > 0; pass++) {
+    let anyChanged = false
     if (pass % 2 === 0) {
       for (let i = 1; i < current.length; i++) {
-        current[i] = orderByNeighbors(current[i], current[i - 1], backwardAdj)
+        const next = orderByNeighbors(current[i], current[i - 1], backwardAdj)
+        if (next !== current[i]) { current[i] = next; anyChanged = true }
       }
     } else {
       for (let i = current.length - 2; i >= 0; i--) {
-        current[i] = orderByNeighbors(current[i], current[i + 1], forwardAdj)
+        const next = orderByNeighbors(current[i], current[i + 1], forwardAdj)
+        if (next !== current[i]) { current[i] = next; anyChanged = true }
       }
     }
-    const count = totalCrossings(current, forwardAdj)
+    if (!anyChanged) break
+    const count = totalCrossings(current, forwardAdj, posMap, bitBuf)
     if (count < bestCount) {
       bestCount = count
       best = current.map(layer => layer.slice())

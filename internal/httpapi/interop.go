@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"parallel/internal/workspace"
 )
@@ -49,6 +50,7 @@ func parseInteropImportQuery(r *http.Request) (workspace.InteropImportOptions, e
 }
 
 func readTextOrJSONInteropBody(w http.ResponseWriter, r *http.Request) (content string, opts workspace.InteropImportOptions, ok bool) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 	opts, err := parseInteropImportQuery(r)
 	if err != nil {
 		result(w, 0, nil, err)
@@ -98,6 +100,7 @@ func readTextOrJSONInteropBody(w http.ResponseWriter, r *http.Request) (content 
 }
 
 func (a *routes) finishInteropImport(w http.ResponseWriter, r *http.Request, doc workspace.InteropDocument, opts workspace.InteropImportOptions) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	res, err := a.store.ImportInteropDocument(r.Context(), doc, opts)
 	if err == nil {
 		a.updates.publishImport(res.Revision)
@@ -119,6 +122,7 @@ func (a *routes) importMarkdown(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *routes) exportMarkdown(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	projectID, err := parseExportProjectID(r)
 	if err != nil {
 		result(w, 0, nil, err)
@@ -131,12 +135,14 @@ func (a *routes) exportMarkdown(w http.ResponseWriter, r *http.Request) {
 	}
 	out := workspace.FormatMarkdown(doc)
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="weave-project-%d.md"`, projectID))
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, out)
 }
 
 func (a *routes) importXMind(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 	opts, err := parseInteropImportQuery(r)
 	if err != nil {
 		result(w, 0, nil, err)
@@ -161,6 +167,7 @@ func (a *routes) importXMind(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *routes) exportXMind(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	projectID, err := parseExportProjectID(r)
 	if err != nil {
 		result(w, 0, nil, err)
@@ -177,6 +184,7 @@ func (a *routes) exportXMind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/vnd.xmind.workbook")
+	w.Header().Set("Content-Length", strconv.Itoa(len(archive)))
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="weave-project-%d.xmind"`, projectID))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(archive)
@@ -196,6 +204,7 @@ func (a *routes) importOPML(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *routes) exportOPML(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	projectID, err := parseExportProjectID(r)
 	if err != nil {
 		result(w, 0, nil, err)
@@ -212,6 +221,7 @@ func (a *routes) exportOPML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/x-opml; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(xmlBytes)))
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="weave-project-%d.opml"`, projectID))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(xmlBytes)
@@ -231,6 +241,7 @@ func (a *routes) importMermaid(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *routes) exportMermaid(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	projectID, err := parseExportProjectID(r)
 	if err != nil {
 		result(w, 0, nil, err)
@@ -247,6 +258,7 @@ func (a *routes) exportMermaid(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="weave-project-%d.mmd"`, projectID))
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, out)

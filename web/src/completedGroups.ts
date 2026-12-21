@@ -13,8 +13,9 @@ export function focusedCompletion(scene: MindScene) {
 export function completedColumnKey(scene: MindScene, node: MindNode) {
   if (focusedCompletion(scene)) return 'done-' + scene.root.topic.key + '-' + node.parentKey
   if (scene.layout === 'mind' && node.parentKey?.startsWith('t')) return 'done-siblings-' + node.parentKey
-  return ['done', scene.layout, scene.root.topic.task ? scene.root.topic.key : '', node.topic.projectId,
-    scene.columns[node.rank]?.rank].join('-')
+  const rootId = scene.root.topic.task ? scene.root.topic.key : ''
+  const colRank = scene.columns[node.rank]?.rank ?? ''
+  return 'done-' + scene.layout + '-' + rootId + '-' + node.topic.projectId + '-' + colRank
 }
 
 export function completedCollectKey(
@@ -23,13 +24,17 @@ export function completedCollectKey(
   hoveredKey?: string,
   visibleKeys?: ReadonlySet<string>,
 ) {
-  if (hoveredKey && group.members.some(member => member.topic.key === hoveredKey)) return hoveredKey
-  if (activeKey && group.members.some(member => member.topic.key === activeKey)) return activeKey
-  if (visibleKeys) {
-    const visible = group.members.find(member => visibleKeys.has(member.topic.key))
-    if (visible) return visible.topic.key
+  const members = group.members
+  if (!members.length) return undefined
+  let activeHit: string | undefined
+  let visibleHit: string | undefined
+  for (let i = 0; i < members.length; i++) {
+    const key = members[i].topic.key
+    if (hoveredKey && key === hoveredKey) return key
+    if (!activeHit && activeKey && key === activeKey) activeHit = key
+    if (!visibleHit && visibleKeys && visibleKeys.has(key)) visibleHit = key
   }
-  return group.members[0]?.topic.key
+  return activeHit ?? visibleHit ?? members[0].topic.key
 }
 
 export function groupCompletedNodes(scene: MindScene) {

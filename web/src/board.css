@@ -98,7 +98,10 @@
 }
 .board-card {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 100%;
+  contain: layout style;
   display: flex;
   flex-direction: column;
   justify-content: center;

@@ -1,7 +1,7 @@
 {
   "standardVersion": "1.0.0",
   "httpProtocolVersion": "2",
-  "schemaVersion": 13,
+  "schemaVersion": 14,
   "serverName": "weave",
   "serverTitle": "Weave",
   "appVersion": "0.9.0",

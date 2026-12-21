@@ -33,10 +33,30 @@ export function hasCardMarkers(task?: Pick<Task, 'markers'>) {
   return Boolean(task?.markers?.length)
 }
 
+const titleHeightCacheLimit = 50_000
+let titleCacheWidth = -1
+let titleCacheMinimum = -1
+let titleCacheFontSize = -1
+let titleCacheMaxLines = -1
+const titleHeightCache = new Map<string, number>()
+
 export function cardTitleHeight(title: string, width: number, minimum: number, fontSize = 14, maxLines = Infinity) {
+  if (width !== titleCacheWidth || minimum !== titleCacheMinimum || fontSize !== titleCacheFontSize || maxLines !== titleCacheMaxLines) {
+    titleHeightCache.clear()
+    titleCacheWidth = width
+    titleCacheMinimum = minimum
+    titleCacheFontSize = fontSize
+    titleCacheMaxLines = maxLines
+  }
+  const cached = titleHeightCache.get(title)
+  if (cached !== undefined) return cached
   const room = Math.max(32, width - 26) * 14 / fontSize
   // An astral glyph uses two UTF-16 units, so 15 per unit bounds every estimated glyph.
-  if (title.length * 15 <= room && !lineBreak.test(title)) return minimum
+  if (title.length * 15 <= room && !lineBreak.test(title)) {
+    if (titleHeightCache.size >= titleHeightCacheLimit) titleHeightCache.clear()
+    titleHeightCache.set(title, minimum)
+    return minimum
+  }
   let lines = 0
   for (const paragraph of title.split(lineBreak)) {
     let occupied = 0
@@ -63,7 +83,10 @@ export function cardTitleHeight(title: string, width: number, minimum: number, f
       }
     }
   }
-  return minimum + (Math.min(lines, maxLines) - 1) * (fontSize + 4)
+  const height = minimum + (Math.min(lines, maxLines) - 1) * (fontSize + 4)
+  if (titleHeightCache.size >= titleHeightCacheLimit) titleHeightCache.clear()
+  titleHeightCache.set(title, height)
+  return height
 }
 
 function titleGlyphWidth(character: string) {

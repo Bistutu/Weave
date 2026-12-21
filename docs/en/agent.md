@@ -2,7 +2,7 @@
 
 [Docs Hub](../index.md) · [Normative Standard](../agent-standard.md) · [Interactive Online Guide](https://bistutu.github.io/Weave/docs.html#agent) · [简体中文](../zh/agent.md) · [Technical Reference](../agent.md)
 
-Weave ships an optional, **local-only stdio MCP server** implementing **Weave Agent Standard v1.0.0** (SQLite **Schema v13**) and a **Human-in-the-Loop (HITL) Review Cockpit** so **Claude Desktop, Claude Code, Cursor, Codex, VS Code, and Antigravity** can query ready tasks, claim leaves with TTL leases and `sessionId` ownership checks, and submit diffs/artifacts for your one-click approval — while all data stays 100% on your device.
+Weave ships an optional, **local-only stdio MCP server** implementing **Weave Agent Standard v1.0.0** (SQLite **Schema v14**) and a **Human-in-the-Loop (HITL) Review Cockpit** so **Claude Desktop, Claude Code, Cursor, Codex, VS Code, and Antigravity** can query ready tasks, claim leaves with TTL leases and `sessionId` ownership checks, and submit diffs/artifacts for your one-click approval — while all data stays 100% on your device.
 
 ## Security Boundary & Persistent `0600` Auth
 

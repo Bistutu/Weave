@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
-import { buildCommandPaletteItems, filterCommandSections, readRecentCommands, recordRecentCommand } from './commandPalette'
+import { buildStaticCommandItems, readRecentCommands, recordRecentCommand, searchCommandPaletteSections } from './commandPalette'
 import type { CommandItem } from './commandPalette'
-import type { Project, Task } from './model'
+import type { Project, Task, TaskIndex } from './model'
 import type { MindAlign, MindLayout, Theme } from './preferences'
 import type { WorkspaceView } from './workspaceViews'
 import { t } from './locale'
@@ -11,6 +11,7 @@ import { t } from './locale'
 const props = defineProps<{
   projects: readonly Project[]
   tasks: readonly Task[]
+  taskIndex?: TaskIndex
   projectCounts: ReadonlyMap<number, number>
   currentView: WorkspaceView
   theme: Theme
@@ -40,14 +41,28 @@ const emit = defineEmits<{
 }>()
 
 const query = ref('')
+const debouncedQuery = ref('')
+let queryTimer = 0
+watch(query, value => {
+  clearTimeout(queryTimer)
+  if (!value.trim()) { debouncedQuery.value = ''; return }
+  queryTimer = window.setTimeout(() => { debouncedQuery.value = value }, 70)
+})
+onBeforeUnmount(() => clearTimeout(queryTimer))
+
 const input = ref<HTMLInputElement>()
 const list = ref<HTMLElement>()
 const activeIndex = ref(0)
 const recentIds = ref<string[]>(readRecentCommands(localStorage))
 
-const allItems = computed(() => buildCommandPaletteItems({
+const projectNames = computed(() => {
+  const map = new Map<number, string>()
+  for (const p of props.projects) map.set(p.id, p.name)
+  return map
+})
+
+const staticItems = computed(() => buildStaticCommandItems({
   projects: props.projects,
-  tasks: props.tasks,
   projectCounts: props.projectCounts,
   currentView: props.currentView,
   theme: props.theme,
@@ -73,7 +88,16 @@ const allItems = computed(() => buildCommandPaletteItems({
   hasSelectedTask: props.hasSelectedTask,
 }))
 
-const sections = computed(() => filterCommandSections(allItems.value, query.value, recentIds.value, t))
+const sections = computed(() => searchCommandPaletteSections(
+  staticItems.value,
+  props.tasks,
+  projectNames.value,
+  debouncedQuery.value,
+  recentIds.value,
+  t,
+  id => emit('jumpToTask', id),
+  props.taskIndex?.tasks,
+))
 const flatItems = computed(() => sections.value.flatMap(section => section.items))
 const activeItem = computed(() => flatItems.value[activeIndex.value])
 
@@ -123,6 +147,10 @@ function onKeydown(event: KeyboardEvent) {
     scrollActiveIntoView()
   } else if (event.key === 'Enter') {
     event.preventDefault()
+    if (debouncedQuery.value !== query.value) {
+      clearTimeout(queryTimer)
+      debouncedQuery.value = query.value
+    }
     if (activeItem.value) execute(activeItem.value)
   }
 }

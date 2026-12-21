@@ -40,17 +40,17 @@ func (s *Store) DeleteTask(ctx context.Context, id int64, input TaskArchiveReque
 	}
 	return s.writeTaskArchive(ctx, id, input, false, func(tx *sql.Tx) (Change, error) {
 		if input.Descendants != nil {
-			return deleteBranch(ctx, tx, id, input)
+			return deleteBranch(ctx, tx, s.fts5, id, input)
 		}
 		budget := int64(maxUndoImageBytes)
-		if err := deleteArchivedTask(ctx, tx, TopicVersion{ID: id, Version: input.Version}, "", &budget); err != nil {
+		if err := deleteArchivedTask(ctx, tx, s.fts5, TopicVersion{ID: id, Version: input.Version}, "", &budget); err != nil {
 			return Change{}, err
 		}
 		return Change{RemovedTask: id}, nil
 	})
 }
 
-func deleteArchivedTask(ctx context.Context, tx *sql.Tx, task TopicVersion, creationID string, budget *int64) error {
+func deleteArchivedTask(ctx context.Context, tx *sql.Tx, fts5 bool, task TopicVersion, creationID string, budget *int64) error {
 	id := task.ID
 	location, err := checkedTopicLocation(ctx, tx, id, task.Version)
 	if err != nil {
@@ -71,7 +71,14 @@ func deleteArchivedTask(ctx context.Context, tx *sql.Tx, task TopicVersion, crea
 	if hasImages && creationID != "" {
 		return InvalidInput("任务中已有图片。移除图片后可以撤销这次新建。")
 	}
+	oldText, err := readTaskSearchTextTx(ctx, tx, id)
+	if err != nil {
+		return err
+	}
 	if err := archiveTaskRow(ctx, tx, id, location, creationID, budget); err != nil {
+		return err
+	}
+	if err := deleteTaskSearchAndRefsTx(ctx, tx, fts5, id, oldText); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM tasks WHERE id = ?", id)
@@ -87,11 +94,11 @@ func archiveTaskRow(ctx context.Context, tx *sql.Tx, id int64, location topicLoc
 	if err := tx.QueryRowContext(ctx, `INSERT INTO task_deletions (
 		id, project_id, parent_id, position, sort_key, before_id, after_id, title, status, priority, markers, owner, notes, link,
 		links, tags, acceptance_criteria, focus_seconds, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version, deleted_at, image_bytes, creation_id
-	) SELECT id, project_id, parent_id, position, sort_key, ?, ?, title, status, priority, markers, owner, notes, link,
-		links, tags, acceptance_criteria, focus_seconds, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1,
+	) SELECT t.id, t.project_id, t.parent_id, t.position, t.sort_key, ?, ?, t.title, t.status, t.priority, t.markers, t.owner, COALESCE(b.notes, ''), COALESCE(b.link, ''),
+		COALESCE(b.links, '[]'), t.tags, COALESCE(b.acceptance_criteria, '[]'), t.focus_seconds, t.created_at, t.updated_at, t.completed_at, t.due_at, t.defer_until, t.recurrence_rule, t.version + 1,
 		(SELECT revision FROM workspace_meta),
-		(SELECT COALESCE(SUM(length(original) + length(thumbnail)), 0) FROM task_images WHERE task_id = tasks.id), ?
-	FROM tasks WHERE id = ? RETURNING image_bytes`, before, after, creationID, id).Scan(&imageBytes); err != nil {
+		(SELECT COALESCE(SUM(length(original) + length(thumbnail)), 0) FROM task_images WHERE task_id = t.id), ?
+	FROM tasks AS t LEFT JOIN task_bodies AS b ON b.task_id = t.id WHERE t.id = ? RETURNING image_bytes`, before, after, creationID, id).Scan(&imageBytes); err != nil {
 		return err
 	}
 	if imageBytes > *budget {
@@ -144,7 +151,7 @@ func (s *Store) RestoreTask(ctx context.Context, id int64, input TaskArchiveRequ
 		}
 		for _, member := range members {
 			// Descendants have no live siblings under their restored parent.
-			positions, err := restoreArchivedRow(ctx, tx, member, "", member.ID != id)
+			positions, err := restoreArchivedRow(ctx, tx, s.fts5, member, "", member.ID != id)
 			if err != nil {
 				return Change{}, err
 			}
@@ -161,7 +168,7 @@ func (s *Store) RestoreTask(ctx context.Context, id int64, input TaskArchiveRequ
 	})
 }
 
-func restoreArchivedRow(ctx context.Context, tx *sql.Tx, deleted TopicVersion, creationID string, fixedPosition bool) ([]TaskPosition, error) {
+func restoreArchivedRow(ctx context.Context, tx *sql.Tx, fts5 bool, deleted TopicVersion, creationID string, fixedPosition bool) ([]TaskPosition, error) {
 	id := deleted.ID
 	location, placement, err := restorationPlacement(ctx, tx, deleted, creationID)
 	if err != nil {
@@ -222,11 +229,36 @@ func restoreArchivedRow(ctx context.Context, tx *sql.Tx, deleted TopicVersion, c
 		}
 		sortKey = sortKeys[0]
 	}
+	var title, owner, rawMarkers, rawTags, notes, link, rawLinks, rawCriteria string
+	if err := tx.QueryRowContext(ctx, `SELECT title, owner, markers, tags, notes, link, links, acceptance_criteria FROM task_deletions WHERE id = ?`, id).
+		Scan(&title, &owner, &rawMarkers, &rawTags, &notes, &link, &rawLinks, &rawCriteria); err != nil {
+		return nil, err
+	}
+	snippet, hasLinkInt, accTotal, accDone := recomputeTaskDenorm(notes, link, rawLinks, rawCriteria)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, parent_id, position, sort_key, title, status, priority, markers, owner, notes, link,
-			links, tags, acceptance_criteria, focus_seconds, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version)
-			SELECT id, project_id, parent_id, ?, ?, title, status, priority, markers, owner, notes, link,
-				links, tags, acceptance_criteria, focus_seconds, created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1 FROM task_deletions WHERE id = ?`,
-		position, sortKey, id); err != nil {
+			links, tags, acceptance_criteria, focus_seconds, note_snippet, has_link, acceptance_total, acceptance_done,
+			created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version)
+			SELECT id, project_id, parent_id, ?, ?, title, status, priority, markers, owner, '', '',
+				'[]', tags, '[]', focus_seconds, ?, ?, ?, ?,
+				created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, version + 1 FROM task_deletions WHERE id = ?`,
+		position, sortKey, snippet, hasLinkInt, accTotal, accDone, id); err != nil {
+		return nil, err
+	}
+	if notes != "" || link != "" || (rawLinks != "" && rawLinks != "[]") || (rawCriteria != "" && rawCriteria != "[]") {
+		if rawLinks == "" {
+			rawLinks = "[]"
+		}
+		if rawCriteria == "" {
+			rawCriteria = "[]"
+		}
+		if err := upsertTaskBodyTx(ctx, tx, id, notes, link, rawLinks, rawCriteria); err != nil {
+			return nil, err
+		}
+	}
+	if err := syncTaskSearchAndRefsTx(ctx, tx, fts5, id, nil, taskSearchText{
+		title: title, notes: notes, owner: owner,
+		rawMarkers: rawMarkers, rawTags: rawTags, link: link, rawLinks: rawLinks,
+	}); err != nil {
 		return nil, err
 	}
 	return positions, nil
@@ -237,11 +269,41 @@ func restoreArchivedContents(ctx context.Context, tx *sql.Tx, id int64) error {
 			SELECT task_id, prerequisite_id, kind FROM deleted_dependencies WHERE task_id = ?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO task_images (id, task_id, name, mime, original, thumbnail)
-			SELECT id, task_id, name, mime, original, thumbnail FROM deleted_images WHERE task_id = ?`, id); err != nil {
+	imgRows, err := tx.QueryContext(ctx, `SELECT id, task_id, name, mime, original, thumbnail FROM deleted_images WHERE task_id = ?`, id)
+	if err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, "DELETE FROM task_deletions WHERE id = ?", id)
+	type delImg struct {
+		id, taskID  int64
+		name, mime  string
+		orig, thumb []byte
+	}
+	var imgs []delImg
+	for imgRows.Next() {
+		var di delImg
+		if err := imgRows.Scan(&di.id, &di.taskID, &di.name, &di.mime, &di.orig, &di.thumb); err != nil {
+			imgRows.Close()
+			return err
+		}
+		imgs = append(imgs, di)
+	}
+	if err := imgRows.Err(); err != nil {
+		imgRows.Close()
+		return err
+	}
+	imgRows.Close()
+	for _, di := range imgs {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO task_images (id, task_id, name, mime, original, thumbnail, sha256, size_bytes)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, di.id, di.taskID, di.name, di.mime, di.orig, di.thumb, computeSHA256Hex(di.orig), int64(len(di.orig))); err != nil {
+			return err
+		}
+	}
+	if len(imgs) > 0 {
+		if err := updateTaskImageStatsTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM task_deletions WHERE id = ?", id)
 	return err
 }
 

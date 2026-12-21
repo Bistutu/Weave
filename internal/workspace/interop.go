@@ -125,7 +125,7 @@ func (s *Store) ExportProjectTree(ctx context.Context, projectID int64) (Interop
 		return InteropDocument{}, err
 	}
 
-	rows, err := tx.QueryContext(ctx, "SELECT "+taskColumns+", notes, link, links FROM tasks WHERE project_id = ? ORDER BY CASE WHEN sort_key = '' THEN 1 ELSE 0 END, sort_key, position, id", projectID)
+	rows, err := tx.QueryContext(ctx, "SELECT "+taskDetailColumns+" FROM "+taskDetailJoin+" WHERE t.project_id = ? ORDER BY t.sort_key, t.position, t.id", projectID)
 	if err != nil {
 		return InteropDocument{}, err
 	}
@@ -139,7 +139,7 @@ func (s *Store) ExportProjectTree(ctx context.Context, projectID int64) (Interop
 	byID := make(map[int64]*InteropNode)
 	for rows.Next() {
 		var t Task
-		if err := scanTask(rows, &t, true); err != nil {
+		if err := scanTaskV14(rows, &t, true); err != nil {
 			return InteropDocument{}, err
 		}
 		node := &InteropNode{
@@ -318,7 +318,7 @@ func (s *Store) ImportInteropDocument(ctx context.Context, doc InteropDocument, 
 					Link:      link,
 					Tags:      tags,
 				}
-				task, err := insertTaskWithSortKey(ctx, tx, sanitizeInteropTitle(node.Title), fields, parentID, first+int64(i)*gap, sortKeys[i])
+				task, err := insertTaskWithSortKey(ctx, tx, s.fts5, sanitizeInteropTitle(node.Title), fields, parentID, first+int64(i)*gap, sortKeys[i])
 				if err != nil {
 					return err
 				}
@@ -339,8 +339,35 @@ func (s *Store) ImportInteropDocument(ctx context.Context, doc InteropDocument, 
 			return Change{}, err
 		}
 
+		// In-memory adjacency map for O(V+E) cycle checks (eliminates per-edge SQLite CTE).
+		prereqAdj := make(map[int64][]int64, len(doc.Edges))
+		visited := make(map[int64]int, len(doc.Edges))
+		visitGen := 0
+		hasBlockingPath := func(start, target int64) bool {
+			visitGen++
+			stack := []int64{start}
+			for len(stack) > 0 {
+				u := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				if u == target {
+					return true
+				}
+				if visited[u] == visitGen {
+					continue
+				}
+				visited[u] = visitGen
+				stack = append(stack, prereqAdj[u]...)
+			}
+			return false
+		}
+
 		edgeCount := 0
 		seenEdges := make(map[[2]int64]bool, len(doc.Edges))
+		insEdge, err := tx.PrepareContext(ctx, "INSERT INTO dependencies(task_id, prerequisite_id, kind) VALUES (?, ?, ?) ON CONFLICT(task_id, prerequisite_id) DO UPDATE SET kind = excluded.kind")
+		if err != nil {
+			return Change{}, err
+		}
+		defer insEdge.Close()
 		for _, edge := range doc.Edges {
 			fromID := keyToID[edge.FromKey]
 			toID := keyToID[edge.ToKey]
@@ -356,20 +383,12 @@ func (s *Store) ImportInteropDocument(ctx context.Context, doc InteropDocument, 
 				continue
 			}
 			if isBlockingDependencyKind(kind) {
-				// Prevent introducing a blocking cycle during import.
-				var cycle bool
-				if err := tx.QueryRowContext(ctx, `WITH RECURSIVE ancestors(id) AS (
-					SELECT ?
-					UNION SELECT dependencies.prerequisite_id FROM dependencies JOIN ancestors ON dependencies.task_id = ancestors.id
-					WHERE dependencies.kind IN ('blocks', 'waits_for')
-				) SELECT EXISTS(SELECT 1 FROM ancestors WHERE id = ?)`, fromID, toID).Scan(&cycle); err != nil {
-					return Change{}, err
-				}
-				if cycle {
+				if hasBlockingPath(fromID, toID) {
 					continue
 				}
+				prereqAdj[toID] = append(prereqAdj[toID], fromID)
 			}
-			if err := insertTypedEdge(ctx, tx, toID, fromID, kind); err != nil {
+			if _, err := insEdge.ExecContext(ctx, toID, fromID, kind); err != nil {
 				return Change{}, err
 			}
 			seenEdges[pair] = true

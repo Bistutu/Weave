@@ -34,7 +34,7 @@ export function createDraftSlot<T>(
     checkpoint(draft) {
       if (released || !storage) return
       const next = JSON.stringify(draft)
-      if (savedKey === key && payload === next && readDraftValue(storage, key) === savedRaw) return
+      if (savedKey === key && payload === next && (unlock || readDraftValue(storage, key) === savedRaw)) return
       const raw = JSON.stringify({ ...draft, savedAt: clock() })
       try { storage.setItem(key, raw) } catch { return }
       if (savedRaw && savedKey !== key) removeIfCurrent(storage, savedKey, savedRaw)

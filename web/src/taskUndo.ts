@@ -23,7 +23,10 @@ export function isCreationUndo(step: TaskUndo): step is CreationUndo {
   return step.kind === 'remove-creation' || step.kind === 'restore-creation'
 }
 
-export function createTaskUndoHistory(initialRevision = -1) {
+const maxHistorySteps = 100
+
+export function createTaskUndoHistory(initialRevision = -1, options: { maxSteps?: number } = {}) {
+  const maxSteps = options.maxSteps ?? maxHistorySteps
   let latestRevision = initialRevision
   let clearedThrough = initialRevision
   const stacks: Record<HistoryCommand, HistoryStep[]> = { undo: [], redo: [] }
@@ -36,6 +39,18 @@ export function createTaskUndoHistory(initialRevision = -1) {
   const advance = (id: number) => localWrites.set(id, writes(id) + 1)
   const stamp = ({ id, version }: TaskVersion, archived = false): TaskVersion =>
     (advance(id), { id, version: archived ? version : versionStamp(id, version) })
+  function pruneWrites() {
+    if (!stacks.undo.length && !stacks.redo.length) { localWrites.clear(); return }
+    if (localWrites.size <= 512) return
+    const keep = new Set<number>()
+    for (const s of [...stacks.undo, ...stacks.redo]) {
+      if ('id' in s) keep.add(s.id)
+      if ('descendants' in s && s.descendants) for (const d of s.descendants) keep.add(d.id)
+      if (s.kind === 'group-placement') for (const m of s.moves) for (const t of m.tasks) keep.add(t.id)
+      else if (isCreationUndo(s)) for (const t of s.tasks) keep.add(t.id)
+    }
+    for (const id of localWrites.keys()) if (!keep.has(id)) localWrites.delete(id)
+  }
   function currentVersions(expected: TaskVersion[], tasks: ReadonlyMap<number, Task>): TaskVersion[] | undefined {
     const current: TaskVersion[] = []
     for (const { id, version } of expected) {
@@ -99,6 +114,7 @@ export function createTaskUndoHistory(initialRevision = -1) {
       const command = replay?.command === 'undo' ? 'redo' : 'undo'
       const entry: HistoryStep = { ...action, command, revision: replay?.revision ?? change.revision }
       stacks[command].push(entry)
+      if (stacks[command].length > maxSteps) { stacks[command].shift(); pruneWrites() }
       return entry
     },
     cut(revision: number) {
@@ -106,7 +122,7 @@ export function createTaskUndoHistory(initialRevision = -1) {
       latestRevision = Math.max(latestRevision, revision)
       // A late response to an edit can cut older steps without discarding newer ones.
       for (const k of ['undo', 'redo'] as const) stacks[k] = stacks[k].filter(entry => entry.revision > revision)
-      if (!stacks.undo.length && !stacks.redo.length) localWrites.clear()
+      pruneWrites()
     },
   }
 }

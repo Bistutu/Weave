@@ -85,7 +85,15 @@ async function loadRuns() {
   }
 }
 
-watch(() => props.revision, () => { void loadRuns() }, { immediate: true })
+let runsDebounce = 0
+watch(() => props.revision, (_rev, prev) => {
+  clearTimeout(runsDebounce)
+  if (prev === undefined) {
+    void loadRuns()
+  } else {
+    runsDebounce = window.setTimeout(() => { void loadRuns() }, 250)
+  }
+}, { immediate: true })
 watch(activeIdx, () => {
   reviewNote.value = ''
   rejectArmed.value = false
@@ -103,6 +111,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(runsDebounce)
   abortCtrl?.abort()
   clearInterval(tickTimer)
 })

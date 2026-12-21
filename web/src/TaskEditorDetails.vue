@@ -3,11 +3,12 @@ import { computed, nextTick, reactive, ref, watchEffect } from 'vue'
 import Icon from './Icon.vue'
 import TaskDependencyField from './TaskDependencyField.vue'
 import { t } from './locale'
-import type { Project, Task } from './model'
+import type { Project, Task, TaskIndex } from './model'
 import type { TaskFormValues } from './taskDraft'
 
 const props = defineProps<{
   form: TaskFormValues; initial: TaskFormValues; initialDetail?: 'notes' | 'marks' | 'link' | 'dependencies'; taskId?: number; tasks: Task[]; projects: Project[]
+  taskIndex?: TaskIndex; projectIndex?: ReadonlyMap<number, Project>
 }>()
 const choices = [
   { key: 'notes', label: '备注' },
@@ -45,7 +46,7 @@ function showField(detail: Detail) {
         <span>{{ t('来源链接') }}</span><input :value="form.link" type="url" maxlength="2048" @input="form.link = val($event)">
       </label>
       <TaskDependencyField v-if="fields.has('dependencies')" key="dependencies" :form
-        data-detail="dependencies" :task-id :tasks :projects />
+        data-detail="dependencies" :task-id :tasks :projects :task-index="taskIndex" :project-index="projectIndex" />
     </TransitionGroup>
     <div v-if="available.length" class="task-detail-options" role="group" :aria-label="t('可添加内容')">
       <button v-for="c in available" :key="c.key" type="button" class="button quiet task-detail-chip" @click="showField(c.key)">

@@ -35,6 +35,10 @@ func (s *Store) PatchTask(ctx context.Context, id int64, patch TaskPatch) (Chang
 }
 
 func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope int64) (Change, error) {
+	return s.patchTaskWithScope(ctx, id, patch, scope, nil)
+}
+
+func (s *Store) patchTaskWithScope(ctx context.Context, id int64, patch TaskPatch, scope int64, allowed []int64) (Change, error) {
 	if patch.Version < 1 || !taskOperationUUID.MatchString(patch.RequestID) {
 		return Change{}, InvalidInput("请提供任务版本和有效的操作编号。")
 	}
@@ -45,13 +49,23 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 		patch.DependsOn == nil && patch.ParentID == nil {
 		return Change{}, InvalidInput("请选择要修改的任务字段。")
 	}
-	return s.writeTaskChangeInProject(ctx, patch.RequestID, "patch", id, scope, patch, func(tx *sql.Tx) (Change, error) {
+	return s.writeTaskChangeInProjects(ctx, patch.RequestID, "patch", id, scope, allowed, patch, func(tx *sql.Tx) (Change, error) {
 		task, err := readTask(ctx, tx, id)
 		if err != nil {
 			return Change{}, err
 		}
+		if len(allowed) > 0 && !projectInScope(allowed, task.ProjectID) {
+			return Change{}, ErrNotFound
+		}
 		if task.Version != patch.Version {
 			return Change{}, ErrConflict
+		}
+		if err := rememberTaskVersionTask(ctx, tx, task, "patch"); err != nil {
+			return Change{}, err
+		}
+		editScope := scope
+		if len(allowed) > 0 {
+			editScope = task.ProjectID
 		}
 		edit := TaskEdit{
 			Title:             task.Title,
@@ -118,15 +132,15 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 		}
 		if patch.DependsOn != nil {
 			edit.DependsOn = *patch.DependsOn
-			if scope != 0 {
+			if editScope != 0 {
 				if len(edit.DependsOn) > 200 {
 					return Change{}, InvalidInput("单项任务最多关联 200 项前置任务。")
 				}
-				if err := requireProjectTasks(ctx, tx, scope, edit.DependsOn...); err != nil {
+				if err := requireProjectTasks(ctx, tx, editScope, edit.DependsOn...); err != nil {
 					return Change{}, err
 				}
 				visible := []Task{{ID: id}}
-				if err := readPageDependencies(ctx, tx, visible, scope); err != nil {
+				if err := readPageDependencies(ctx, tx, visible, editScope); err != nil {
 					return Change{}, err
 				}
 				edit.DependsOn = slices.Clone(edit.DependsOn)
@@ -141,8 +155,8 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 			if *patch.ParentID < 0 {
 				return Change{}, InvalidInput("上级任务编号无效。")
 			}
-			if scope != 0 && *patch.ParentID != 0 {
-				if err := requireProjectTasks(ctx, tx, scope, *patch.ParentID); err != nil {
+			if editScope != 0 && *patch.ParentID != 0 {
+				if err := requireProjectTasks(ctx, tx, editScope, *patch.ParentID); err != nil {
 					return Change{}, err
 				}
 			}
@@ -156,6 +170,6 @@ func (s *Store) patchTask(ctx context.Context, id int64, patch TaskPatch, scope 
 			return Change{}, err
 		}
 		from := topicLocation{projectID: task.ProjectID, parentID: task.ParentID, position: task.Position, sortKey: task.SortKey}
-		return editTask(ctx, tx, id, from, title, edit)
+		return editTask(ctx, tx, s.fts5, id, from, &task, title, edit, patch.DependsOn == nil)
 	})
 }

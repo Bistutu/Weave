@@ -26,10 +26,25 @@ const deletingBusy = ref(false)
 const hideEmpty = ref(readHideEmpty())
 const columnOrder = shallowRef<Partial<Record<Status, number[]>>>({})
 const columns = ref<InstanceType<typeof BoardColumn>[]>([])
-const columnFor = (task: Task) => props.index.completed.has(task.id) ? 'done' : task.status
+const columnFor = (task: Task, completed: ReadonlySet<number>) => completed.has(task.id) ? 'done' : task.status
+const completedIds = computed<ReadonlySet<number>>(prev => {
+  const completed = props.index.completed
+  if (!completed.size) return prev?.size === 0 ? prev : new Set()
+  const ids: number[] = []
+  for (let i = 0; i < props.tasks.length; i++) {
+    const id = props.tasks[i].id
+    if (completed.has(id)) ids.push(id)
+  }
+  if (prev && prev.size === ids.length && ids.every(id => prev.has(id))) return prev
+  return new Set(ids)
+})
 const groups = computed(() => {
+  const completed = completedIds.value
   const byStatus: Record<Status, Task[]> = { todo: [], doing: [], waiting: [], review: [], done: [] }
-  for (const task of props.tasks) byStatus[columnFor(task)].push(task)
+  for (let i = 0; i < props.tasks.length; i++) {
+    const task = props.tasks[i]
+    byStatus[columnFor(task, completed)].push(task)
+  }
   for (const status of statuses) {
     const custom = columnOrder.value[status]
     if (custom?.length) {
@@ -77,7 +92,7 @@ async function reorderInColumn(status: Status, draggedTask: Task, targetTask: Ta
 async function focusTask(id: number) {
   const task = props.index.tasks.get(id)
   if (!task) return false
-  return await column(columnFor(task))?.focusTask(id) ?? false
+  return await column(columnFor(task, completedIds.value))?.focusTask(id) ?? false
 }
 function navigate(current: Status, step: -1 | 1, offset: number) {
   const list = visibleStatuses.value

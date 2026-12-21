@@ -84,6 +84,16 @@ export function lodTextBarWidth(title: string, available: number): number {
   return Math.min(available, estimated)
 }
 
+function appendRoundedRect(path: Path2D, x: number, y: number, w: number, h: number) {
+  const r = Math.min(cardRadius, w / 2, h / 2)
+  path.moveTo(x + r, y)
+  path.arcTo(x + w, y, x + w, y + h, r)
+  path.arcTo(x + w, y + h, x, y + h, r)
+  path.arcTo(x, y + h, x, y, r)
+  path.arcTo(x, y, x + w, y, r)
+  path.closePath()
+}
+
 export function paintLodNodes(
   ctx: CanvasRenderingContext2D,
   scene: MindScene,
@@ -111,10 +121,18 @@ export function paintLodNodes(
     currentFont = spec
   }
 
-  ctx.textBaseline = 'middle'
-  ctx.textAlign = 'left'
+  // Group card fills and borders into batched Path2Ds (compatible with minimal Path2D: moveTo/arcTo/closePath)
+  const fillPaths = new Map<string, Path2D>()
+  const baseBorders = new Path2D()
+  let hasBaseBorders = false
+  const tracedBorders = new Map<string, Path2D>()
+  let activePath: Path2D | undefined
+  const stripesByColor = new Map<string, [x: number, y: number, w: number, h: number][]>()
+  const textItems: { x: number; y: number; w: number; h: number; label: string; color: string; heading: boolean; barColor?: string; barRatio?: number }[] = []
+  const placeholderBars: { x: number; y: number; w: number; h: number; color: string; alpha: number }[] = []
 
-  for (const node of visible) {
+  for (let i = 0; i < visible.length; i++) {
+    const node = visible[i]
     if (!node.width || !node.height) continue
     const x = snapPhysical(node.x, scale)
     const y = snapPhysical(node.y, scale)
@@ -123,64 +141,125 @@ export function paintLodNodes(
 
     if (node.progress) {
       if (drawText) {
-        setFont(`600 ${Math.max(12, cardFontSize)}px ${palette.font}`)
-        ctx.fillStyle = palette.ink
-        ctx.fillText(node.topic.title, x, y + h / 2, w)
+        textItems.push({ x, y, w, h, label: node.topic.title, color: palette.ink, heading: true })
       } else {
-        ctx.save()
-        ctx.globalAlpha = .4
-        ctx.fillStyle = palette.muted
-        ctx.fillRect(x, y + h * .34, lodTextBarWidth(node.topic.title, Math.min(w, 160)), 6)
-        ctx.restore()
+        placeholderBars.push({ x, y: y + h * .34, w: lodTextBarWidth(node.topic.title, Math.min(w, 160)), h: 6, color: palette.muted, alpha: .4 })
       }
       continue
     }
 
     const state: State = node.completed ? 'done' : node.topic.task ? taskState(node.topic.task, index) : 'todo'
     const isActive = activeKey === node.topic.key
-    const isTraced = tracedNodes?.has(node.topic.key) ?? false
-    const path = lodCardPath(node, x, y, w, h)
+    const isTraced = !isActive && (tracedNodes?.has(node.topic.key) ?? false)
 
-    ctx.fillStyle = isActive ? palette.selection
+    const fillColor = isActive ? palette.selection
       : node.topic.context ? palette.contextSurface
       : palette.surface[state]
-    ctx.fill(path)
+    let fillGroup = fillPaths.get(fillColor)
+    if (!fillGroup) fillPaths.set(fillColor, fillGroup = new Path2D())
+    appendRoundedRect(fillGroup, x, y, w, h)
 
-    ctx.lineWidth = isActive ? 2.2 / zoom : (isTraced ? 1.5 : 1) / zoom
-    ctx.strokeStyle = isActive ? palette.brand : (isTraced ? palette.accent[state] : palette.line)
-    ctx.stroke(path)
+    if (isActive) {
+      activePath = lodCardPath(node, x, y, w, h)
+    } else if (isTraced) {
+      const borderColor = palette.accent[state]
+      let tracedGroup = tracedBorders.get(borderColor)
+      if (!tracedGroup) tracedBorders.set(borderColor, tracedGroup = new Path2D())
+      appendRoundedRect(tracedGroup, x, y, w, h)
+    } else {
+      appendRoundedRect(baseBorders, x, y, w, h)
+      hasBaseBorders = true
+    }
 
-    // Left status stripe for quick visual scanning at low zoom
-    const stripeW = 4
-    ctx.fillStyle = palette.accent[state]
-    ctx.fillRect(x + 2, y + 6, stripeW, Math.max(8, h - 12))
+    const stripeColor = palette.accent[state]
+    const stripeList = stripesByColor.get(stripeColor)
+    const stripeRect: [number, number, number, number] = [x + 2, y + 6, 4, Math.max(8, h - 12)]
+    if (stripeList) stripeList.push(stripeRect)
+    else stripesByColor.set(stripeColor, [stripeRect])
 
     const contentX = x + 13
     const contentW = Math.max(12, w - 22)
-    if (drawText) {
-      setFont(`600 ${cardFontSize}px ${palette.font}`)
-      ctx.fillStyle = node.topic.context ? palette.contextInk
-        : state === 'done' ? palette.doneTitle : palette.ink
+    if (drawText && w * zoom >= 24) {
       const label = node.completed ? `${node.completed.count}` : node.topic.title
-      ctx.fillText(label, contentX, y + h * .46, contentW)
-      if (node.rollup) {
-        const barY = y + h - 4
-        ctx.fillStyle = palette.line
-        ctx.fillRect(x + 8, barY, Math.max(8, w - 16), 2)
-        ctx.fillStyle = palette.accent[node.rollup.done === node.rollup.total ? 'done' : state]
-        ctx.fillRect(x + 8, barY, Math.max(8, w - 16) * (node.rollup.done / node.rollup.total), 2)
-      }
-    } else {
-      ctx.save()
-      ctx.globalAlpha = .42
-      ctx.fillStyle = node.topic.context ? palette.contextInk : palette.accent[state]
+      const color = node.topic.context ? palette.contextInk
+        : state === 'done' ? palette.doneTitle : palette.ink
+      const rollup = node.rollup
+      textItems.push({
+        x: contentX, y, w: contentW, h, label, color, heading: false,
+        barColor: rollup ? palette.accent[rollup.done === rollup.total ? 'done' : state] : undefined,
+        barRatio: rollup ? rollup.done / rollup.total : undefined,
+      })
+    } else if (!drawText) {
+      const barColor = node.topic.context ? palette.contextInk : palette.accent[state]
       const barW = lodTextBarWidth(node.topic.title, contentW)
-      ctx.fillRect(contentX, y + h * .34, barW, 5)
+      placeholderBars.push({ x: contentX, y: y + h * .34, w: barW, h: 5, color: barColor, alpha: .42 })
       if (h >= 54) {
-        ctx.globalAlpha = .24
-        ctx.fillRect(contentX, y + h * .58, barW * .62, 4)
+        placeholderBars.push({ x: contentX, y: y + h * .58, w: barW * .62, h: 4, color: barColor, alpha: .24 })
       }
-      ctx.restore()
+    }
+  }
+
+  for (const [color, path] of fillPaths) {
+    ctx.fillStyle = color
+    ctx.fill(path)
+  }
+  if (hasBaseBorders) {
+    ctx.lineWidth = 1 / zoom
+    ctx.strokeStyle = palette.line
+    ctx.stroke(baseBorders)
+  }
+  if (tracedBorders.size) {
+    ctx.lineWidth = 1.5 / zoom
+    for (const [color, path] of tracedBorders) {
+      ctx.strokeStyle = color
+      ctx.stroke(path)
+    }
+  }
+  if (activePath) {
+    ctx.lineWidth = 2.2 / zoom
+    ctx.strokeStyle = palette.brand
+    ctx.stroke(activePath)
+  }
+  for (const [color, rects] of stripesByColor) {
+    ctx.fillStyle = color
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i]
+      ctx.fillRect(r[0], r[1], r[2], r[3])
+    }
+  }
+
+  if (placeholderBars.length) {
+    const prevAlpha = ctx.globalAlpha
+    let curAlpha = prevAlpha
+    let curColor = ''
+    for (let i = 0; i < placeholderBars.length; i++) {
+      const b = placeholderBars[i]
+      if (b.alpha !== curAlpha) { ctx.globalAlpha = curAlpha = b.alpha }
+      if (b.color !== curColor) { ctx.fillStyle = curColor = b.color }
+      ctx.fillRect(b.x, b.y, b.w, b.h)
+    }
+    ctx.globalAlpha = prevAlpha
+  }
+
+  if (textItems.length) {
+    ctx.textBaseline = 'middle'
+    ctx.textAlign = 'left'
+    const headingFont = `600 ${Math.max(12, cardFontSize)}px ${palette.font}`
+    const cardFont = `600 ${cardFontSize}px ${palette.font}`
+    for (let i = 0; i < textItems.length; i++) {
+      const item = textItems[i]
+      setFont(item.heading ? headingFont : cardFont)
+      ctx.fillStyle = item.color
+      ctx.fillText(item.label, item.x, item.y + item.h * (item.heading ? .5 : .46), item.w)
+      if (item.barColor !== undefined && item.barRatio !== undefined) {
+        const bx = item.x - 5
+        const bw = Math.max(8, item.w + 6)
+        const by = item.y + item.h - 4
+        ctx.fillStyle = palette.line
+        ctx.fillRect(bx, by, bw, 2)
+        ctx.fillStyle = item.barColor
+        ctx.fillRect(bx, by, bw * item.barRatio, 2)
+      }
     }
   }
 }

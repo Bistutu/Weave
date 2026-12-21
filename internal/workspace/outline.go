@@ -143,8 +143,16 @@ func reserveSortKeys(ctx context.Context, tx *sql.Tx, projectID, movingID int64,
 	if count <= 0 {
 		return nil, nil
 	}
-	if err := backfillSiblingGroupSortKeys(ctx, tx, projectID, p.ParentID); err != nil {
+	// Only repair sort_keys lazily if an uninitialized row exists in this sibling group.
+	var hasMissing bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id = ? AND parent_id IS NULLIF(?, 0) AND sort_key = '' LIMIT 1)`,
+		projectID, p.ParentID).Scan(&hasMissing); err != nil {
 		return nil, err
+	}
+	if hasMissing {
+		if err := backfillSiblingGroupSortKeys(ctx, tx, projectID, p.ParentID); err != nil {
+			return nil, err
+		}
 	}
 	args := []any{projectID, p.ParentID, movingID}
 	anchor := p.BeforeID
@@ -174,6 +182,15 @@ func reserveSortKeys(ctx context.Context, tx *sql.Tx, projectID, movingID int64,
 	if err != nil {
 		return nil, err
 	}
+	if anchorKey == "" || ValidateSortKey(anchorKey) != nil {
+		if err := backfillSiblingGroupSortKeys(ctx, tx, projectID, p.ParentID); err != nil {
+			return nil, err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT sort_key, position FROM tasks WHERE "+placementSiblings+" AND id = ?", append(args, anchor)...).
+			Scan(&anchorKey, &anchorPos); err != nil {
+			return nil, err
+		}
+	}
 	if p.BeforeID != 0 {
 		var leftKey string
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sort_key FROM tasks WHERE `+placementSiblings+`
@@ -182,7 +199,7 @@ func reserveSortKeys(ctx context.Context, tx *sql.Tx, projectID, movingID int64,
 		if err != nil {
 			return nil, err
 		}
-		if leftKey != "" && leftKey >= anchorKey {
+		if leftKey != "" && (leftKey >= anchorKey || ValidateSortKey(leftKey) != nil) {
 			if err := backfillSiblingGroupSortKeys(ctx, tx, projectID, p.ParentID); err != nil {
 				return nil, err
 			}
@@ -197,7 +214,7 @@ func reserveSortKeys(ctx context.Context, tx *sql.Tx, projectID, movingID int64,
 	if err != nil {
 		return nil, err
 	}
-	if rightKey != "" && anchorKey >= rightKey {
+	if rightKey != "" && (anchorKey >= rightKey || ValidateSortKey(rightKey) != nil) {
 		rightKey = ""
 	}
 	return GenerateNSortKeysBetween(anchorKey, rightKey, count)
@@ -291,9 +308,12 @@ func prepareTopicMove(ctx context.Context, tx *sql.Tx, id int64, from topicLocat
 
 func (s *Store) MoveTopic(ctx context.Context, id int64, input TopicMove) (Change, error) {
 	return s.writeTaskChange(ctx, input.RequestID, "placement", id, input, func(tx *sql.Tx) (Change, error) {
-		from, err := checkedTopicLocation(ctx, tx, id, input.Version)
+		oldTask, err := readTask(ctx, tx, id)
 		if err != nil {
 			return Change{}, err
+		}
+		if oldTask.Version != input.Version {
+			return Change{}, ErrConflict
 		}
 		var projectExists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)", input.ProjectID).Scan(&projectExists); err != nil {
@@ -302,18 +322,30 @@ func (s *Store) MoveTopic(ctx context.Context, id int64, input TopicMove) (Chang
 		if !projectExists {
 			return Change{}, InvalidInput("目标项目已不存在。")
 		}
+		if err := rememberTaskVersionTask(ctx, tx, oldTask, "placement"); err != nil {
+			return Change{}, err
+		}
+		from := topicLocation{projectID: oldTask.ProjectID, parentID: oldTask.ParentID, position: oldTask.Position, sortKey: oldTask.SortKey}
 		position, sortKey, change, err := prepareTopicMove(ctx, tx, id, from,
 			TopicPlacement{Placement: input.Placement, ProjectID: input.ProjectID})
 		if err != nil {
 			return Change{}, err
 		}
-		err = placeTopic(ctx, tx, id, input.ProjectID, input.ParentID, position, sortKey)
-		if err != nil {
+		nowStr := nowUTC()
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET project_id = ?, parent_id = NULLIF(?, 0),
+			position = ?, sort_key = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
+			input.ProjectID, input.ParentID, position, sortKey, nowStr, id); err != nil {
 			return Change{}, err
 		}
-		task, err := readTask(ctx, tx, id)
+		task := oldTask
+		task.ProjectID = input.ProjectID
+		task.ParentID = input.ParentID
+		task.Position = position
+		task.SortKey = sortKey
+		task.UpdatedAt = nowStr
+		task.Version = oldTask.Version + 1
 		change.Tasks = []Task{task}
-		return change, err
+		return change, nil
 	})
 }
 
@@ -330,14 +362,38 @@ func (s *Store) RenameTopic(ctx context.Context, id int64, input TitleEdit) (Cha
 		return Change{}, err
 	}
 	return s.writeTaskChange(ctx, input.RequestID, "title", id, input, func(tx *sql.Tx) (Change, error) {
-		if err := checkVersion(tx.QueryRowContext(ctx, "SELECT version FROM tasks WHERE id = ?", id), input.Version); err != nil {
-			return Change{}, err
-		}
-		_, err := tx.ExecContext(ctx, "UPDATE tasks SET title = ?, updated_at = ?, version = version + 1 WHERE id = ?", title, nowUTC(), id)
+		oldTask, err := readTask(ctx, tx, id)
 		if err != nil {
 			return Change{}, err
 		}
-		task, err := readTask(ctx, tx, id)
-		return Change{Tasks: []Task{task}}, err
+		if input.Version < 1 || oldTask.Version != input.Version {
+			return Change{}, ErrConflict
+		}
+		if err := rememberTaskVersionTask(ctx, tx, oldTask, "title"); err != nil {
+			return Change{}, err
+		}
+		nowStr := nowUTC()
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET title = ?, updated_at = ?, version = version + 1 WHERE id = ?", title, nowStr, id); err != nil {
+			return Change{}, err
+		}
+		if oldTask.Title != title {
+			rawMarkers := encodeMarkers(oldTask.Markers)
+			rawTags := encodeTags(oldTask.Tags)
+			rawLinks := encodeTaskLinks(oldTask.Links)
+			oldText := taskSearchText{
+				title: oldTask.Title, notes: oldTask.Notes, owner: oldTask.Owner,
+				rawMarkers: rawMarkers, rawTags: rawTags, link: oldTask.Link, rawLinks: rawLinks,
+			}
+			newText := oldText
+			newText.title = title
+			if err := syncTaskSearchAndRefsTx(ctx, tx, s.fts5, id, &oldText, newText); err != nil {
+				return Change{}, err
+			}
+		}
+		task := oldTask
+		task.Title = title
+		task.UpdatedAt = nowStr
+		task.Version = oldTask.Version + 1
+		return Change{Tasks: []Task{task}}, nil
 	})
 }

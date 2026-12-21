@@ -17,8 +17,8 @@ import { api, message, workspaceResourceURL } from './api'
 import { scopedOutline, topicsInScope } from './outline'
 import type { FlowLayout, Outline } from './outline'
 import { shortcutLabel } from './shortcuts'
-import { filterLabels, indexTasks, matches, matchesPriority, parseView, priorityLabels, taskQuery, viewQuery, workspaceCounts } from './model'
-import type { Project, Task, ViewState } from './model'
+import { activeAgentCountFromIndex, filterLabels, indexTasks, matches, matchesPriority, parseView, priorityLabels, taskQuery, viewQuery, workspaceCounts } from './model'
+import type { Project, Task, TaskIndex, ViewState } from './model'
 import type { EditorState, WorkspaceWriteState } from './workspaceActions'
 import type { SearchMatch } from './workspaceSearch'
 import type { QuickCapturePreset } from './deepLinks'
@@ -67,17 +67,16 @@ const { motion, systemReduced } = useMotionPreference(preferences)
 const { theme } = useThemePreference(preferences)
 const error = ref('')
 function readWorkspace(revision?: number) {
-  const deps = [
-    folds.restoring,
-    sidebarDocked.value && loadSidebar(),
-    state.view === 'leaves' && !terminals.value && loadTerminals(),
-    projectionPending.value && loadOutlineProjections(),
-    state.view === 'map' && !dagreLayout.value && loadDagreLayout(),
-  ].filter(Boolean)
+  // Kick secondary module loads off in parallel without blocking snapshot hydration.
+  if (sidebarDocked.value) void loadSidebar()
+  if (projectionPending.value) void loadOutlineProjections()
+  if (state.view === 'map' && !dagreLayout.value) void loadDagreLayout()
+  if (state.view === 'leaves' && !terminals.value) void loadTerminals()
   const snap = api.snapshot(revision)
-  return deps.length ? Promise.all([snap, ...deps]).then(([data]) => data) : snap
+  const gate = folds.restoring
+  return gate ? Promise.all([snap, gate]).then(([data]) => data) : snap
 }
-const { snapshot, loading, refresh, receive, accept: applyWorkspaceChange, adoptSnapshot } =
+const { snapshot, lastDelta, loading, refresh, receive, accept: applyWorkspaceChange, adoptSnapshot } =
   useWorkspaceSync(readWorkspace, text => { error.value = text })
 const canvasPositions = createCanvasPositions(localStorage)
 const toast = shallowRef<{ text: string; step?: HistoryStep } | null>()
@@ -131,10 +130,20 @@ const archivedProjects = computed(() => projects.value.filter(p => p.archived))
 const allTasks = computed(() => snapshot.value?.tasks ?? [])
 const projectIndex = computed(() => new Map(projects.value.map(project => [project.id, project])))
 const project = computed(() => projectIndex.value.get(state.project ?? 0))
-const index = computed(() => indexTasks(allTasks.value))
+let lastIndexedRevision = -1
+const index = computed<TaskIndex>(previous => {
+  const snap = snapshot.value
+  const delta = lastDelta.value
+  if (snap && previous && delta?.patch && delta.revision === snap.revision && delta.fromRevision === lastIndexedRevision) {
+    lastIndexedRevision = snap.revision
+    return delta.patch(previous, allTasks.value, delta.changedTasks, delta.removedTaskIds)
+  }
+  lastIndexedRevision = snap?.revision ?? -1
+  return indexTasks(allTasks.value)
+})
 const counts = computed(() => workspaceCounts(allTasks.value, index.value))
 const graph = computed<Outline>(previous =>
-  scopedOutline(state.project ? projects.value : activeProjects.value, allTasks.value, { projectId: project.value?.id, branch: state.branch }, previous))
+  scopedOutline(state.project ? projects.value : activeProjects.value, allTasks.value, { projectId: project.value?.id, branch: state.branch }, previous, index.value))
 const scope = computed(() => {
   const onlyLeaves = state.view === 'leaves'
   if (!state.branch && !onlyLeaves) return project.value ? graph.value.projectTasks! : allTasks.value
@@ -143,6 +152,12 @@ const scope = computed(() => {
   return tasks
 })
 const serverSearch = shallowRef<{ query: string; matches: ReadonlyMap<number, SearchMatch> }>()
+function sameSearchMatchIds(a?: ReadonlyMap<number, SearchMatch>, b?: ReadonlyMap<number, SearchMatch>) {
+  if (a === b) return true
+  if (!a || !b || a.size !== b.size) return false
+  for (const key of a.keys()) if (!b.has(key)) return false
+  return true
+}
 let searchTimer = 0
 let searchAbort: AbortController | undefined
 watch([() => state.query, () => project.value?.id, () => snapshot.value?.revision], ([raw, pid]) => {
@@ -154,7 +169,11 @@ watch([() => state.query, () => project.value?.id, () => snapshot.value?.revisio
   const controller = searchAbort = new AbortController()
   searchTimer = setTimeout(() => {
     void import('./workspaceSearch').then(m => m.searchWorkspaceTasks(trimmed, pid, controller.signal)).then(found => {
-      if (!disposed && searchAbort === controller) serverSearch.value = found ? { query: trimmed, matches: found } : undefined
+      if (disposed || searchAbort !== controller) return
+      if (!found) { serverSearch.value = undefined; return }
+      const current = serverSearch.value
+      if (current?.query === trimmed && sameSearchMatchIds(current.matches, found)) return
+      serverSearch.value = { query: trimmed, matches: found }
     })
   }, 110)
 })
@@ -178,7 +197,7 @@ const collapsedProjectProgress = computed(() => {
 })
 const selected = computed(() => index.value.tasks.get(state.task ?? 0))
 const focusTask = computed(() => focusTaskId.value ? index.value.tasks.get(focusTaskId.value) : undefined)
-const agentCount = computed(() => allTasks.value.filter(task => !projectIndex.value.get(task.projectId)?.archived && (task.activeRun?.status === 'running' || task.activeRun?.status === 'review')).length)
+const agentCount = computed(() => activeAgentCountFromIndex(index.value, projectIndex.value, allTasks.value))
 const title = computed(() => project.value?.name ?? t('任务总览'))
 const scopeLabel = computed(() => {
   const b = (state.view === 'leaves' || filtering.value) && index.value.tasks.get(state.branch ?? 0)
@@ -258,7 +277,7 @@ const actAsync = <K extends keyof WorkspaceController>(fn: K, ...args: unknown[]
 watch(snapshot, (_, before) => {
   if (ctrl.value) ctrl.value.checkRoute(before)
   else if (state.project && !project.value) navigate({ project: null }, true)
-}, { flush: 'sync' })
+})
 watch(snapshot, () => {
   if (state.task && !changing.value && filtering.value) void act('run', 'runCheckPeerFilter', state.task, document.activeElement, location.search)
 })

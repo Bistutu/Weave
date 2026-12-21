@@ -1,9 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
-	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,7 +15,7 @@ import (
 
 const (
 	maxWorkspaceChangeBytes = 64 * 1024
-	workspaceUpdateRingSize = 256
+	workspaceUpdateRingSize = 4096
 )
 
 type workspaceChangeNotice struct {
@@ -24,18 +25,41 @@ type workspaceChangeNotice struct {
 
 type workspaceUpdateEntry struct {
 	revision int64
+	change   *workspace.Change
+	once     sync.Once
 	data     []byte
 }
 
-// workspaceUpdates retains a 256-step ring buffer of recent deltas so fast Agent
+func (e *workspaceUpdateEntry) encodedData() []byte {
+	if e == nil {
+		return nil
+	}
+	e.once.Do(func() {
+		if e.change == nil {
+			return
+		}
+		notice, err := json.Marshal(workspaceChangeNotice{
+			Revision: e.change.Revision,
+			Changes:  []workspace.Change{*e.change},
+		})
+		if err == nil && len(notice) <= maxWorkspaceChangeBytes {
+			e.data = notice
+		}
+		e.change = nil
+	})
+	return e.data
+}
+
+// workspaceUpdates retains a 4096-step ring buffer of recent deltas so fast Agent
 // writes and reconnecting clients (?sinceRevision= / Last-Event-ID) can replay
 // missed changes incrementally without forcing full workspace reloads.
+// Payloads are serialized lazily once on first subscriber read/replay.
 type workspaceUpdates struct {
 	mu          sync.Mutex
 	revision    int64
 	imported    int64
 	evictedUpTo int64
-	ring        [workspaceUpdateRingSize]workspaceUpdateEntry
+	ring        [workspaceUpdateRingSize]*workspaceUpdateEntry
 	head        int
 	count       int
 	changed     chan struct{}
@@ -47,10 +71,10 @@ func (u *workspaceUpdates) notify() {
 	u.changed = make(chan struct{})
 }
 
-func (u *workspaceUpdates) appendEntryLocked(entry workspaceUpdateEntry) {
+func (u *workspaceUpdates) appendEntryLocked(entry *workspaceUpdateEntry) {
 	if u.count == workspaceUpdateRingSize {
 		evicted := u.ring[u.head]
-		if evicted.revision > u.evictedUpTo {
+		if evicted != nil && evicted.revision > u.evictedUpTo {
 			u.evictedUpTo = evicted.revision
 		}
 		u.ring[u.head] = entry
@@ -62,43 +86,48 @@ func (u *workspaceUpdates) appendEntryLocked(entry workspaceUpdateEntry) {
 	u.count++
 }
 
-func (u *workspaceUpdates) latestDataLocked() []byte {
+func (u *workspaceUpdates) latestEntryLocked() *workspaceUpdateEntry {
 	if u.count == 0 {
 		return nil
 	}
 	idx := (u.head + u.count - 1) % workspaceUpdateRingSize
-	return u.ring[idx].data
+	return u.ring[idx]
 }
 
-func (u *workspaceUpdates) replayAfterLocked(since int64) (entries []workspaceUpdateEntry, complete bool) {
+func (u *workspaceUpdates) replayAfterLocked(since int64) (entries []*workspaceUpdateEntry, complete bool) {
 	if u.evictedUpTo > since {
 		return nil, false
 	}
 	if u.count == 0 {
 		return nil, true
 	}
-	for i := 0; i < u.count; i++ {
-		entry := u.ring[(u.head+i)%workspaceUpdateRingSize]
-		if entry.revision > since {
-			entries = append(entries, entry)
-		}
+	// Entries are strictly ordered by revision in the ring; locate first entry > since in O(log N).
+	start := sort.Search(u.count, func(i int) bool {
+		return u.ring[(u.head+i)%workspaceUpdateRingSize].revision > since
+	})
+	if start >= u.count {
+		return nil, true
+	}
+	entries = make([]*workspaceUpdateEntry, 0, u.count-start)
+	for i := start; i < u.count; i++ {
+		entries = append(entries, u.ring[(u.head+i)%workspaceUpdateRingSize])
 	}
 	return entries, true
 }
 
 func (u *workspaceUpdates) publish(change workspace.Change) {
-	var data []byte
+	var entry *workspaceUpdateEntry
 	if !change.Replayed && !change.Reload {
-		notice, err := json.Marshal(workspaceChangeNotice{Revision: change.Revision, Changes: []workspace.Change{change}})
-		if err == nil && len(notice) <= maxWorkspaceChangeBytes {
-			data = notice
-		}
+		cp := change
+		entry = &workspaceUpdateEntry{revision: change.Revision, change: &cp}
+	} else {
+		entry = &workspaceUpdateEntry{revision: change.Revision}
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if change.Revision > u.revision {
 		u.revision = change.Revision
-		u.appendEntryLocked(workspaceUpdateEntry{revision: change.Revision, data: data})
+		u.appendEntryLocked(entry)
 		u.notify()
 	}
 }
@@ -112,21 +141,27 @@ func (u *workspaceUpdates) publishImport(revision int64) {
 	u.imported = revision
 	if revision > u.revision {
 		u.revision = revision
-		u.appendEntryLocked(workspaceUpdateEntry{revision: revision, data: nil})
+		u.appendEntryLocked(&workspaceUpdateEntry{revision: revision})
 	}
 	u.notify()
 }
 
-func writeRevisionEvent(w http.ResponseWriter, control *http.ResponseController, id int64, includeID bool, data []byte) error {
-	_ = control.SetWriteDeadline(time.Now().Add(5 * time.Second))
+func appendRevisionEvent(buf *bytes.Buffer, id int64, includeID bool, data []byte) {
 	if includeID {
-		if _, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", id, data); err != nil {
-			return err
-		}
+		buf.WriteString("id: ")
+		buf.Write(strconv.AppendInt(buf.AvailableBuffer(), id, 10))
+		buf.WriteString("\ndata: ")
 	} else {
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-			return err
-		}
+		buf.WriteString("data: ")
+	}
+	buf.Write(data)
+	buf.WriteString("\n\n")
+}
+
+func writeSSEBuffer(w http.ResponseWriter, control *http.ResponseController, buf *bytes.Buffer) error {
+	_ = control.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if _, err := w.Write(buf.Bytes()); err != nil {
+		return err
 	}
 	return control.Flush()
 }
@@ -155,31 +190,32 @@ func (u *workspaceUpdates) stream(w http.ResponseWriter, r *http.Request) {
 
 	last, lastImport := int64(-1), int64(0)
 	initialSync := true
+	headersSent := false
 	if hasCursor {
 		last = cursor
 		lastImport = cursor
 		initialSync = false
 	}
 
+	var out bytes.Buffer
+	var numBuf [24]byte
 	for {
 		u.mu.Lock()
 		revision, imported, changed := u.revision, u.imported, u.changed
-		latestData := u.latestDataLocked()
-		var pending []workspaceUpdateEntry
+		latestEntry := u.latestEntryLocked()
+		var pending []*workspaceUpdateEntry
 		replayOK := false
 		if withChanges && !initialSync && revision > last {
 			pending, replayOK = u.replayAfterLocked(last)
 		}
 		u.mu.Unlock()
 
+		out.Reset()
 		if withChanges && imported > lastImport {
 			notice := strconv.AppendInt([]byte(`{"importedRevision":`), imported, 10)
-			if err := writeRevisionEvent(w, control, imported, includeID, append(notice, '}')); err != nil {
-				return
-			}
+			appendRevisionEvent(&out, imported, includeID, append(notice, '}'))
 			lastImport = imported
 			last = max(last, imported)
-			// Re-slice pending after import boundary so we only emit deltas strictly newer than imported.
 			if len(pending) > 0 {
 				filtered := pending[:0]
 				for _, entry := range pending {
@@ -193,39 +229,46 @@ func (u *workspaceUpdates) stream(w http.ResponseWriter, r *http.Request) {
 
 		if revision > last {
 			if !withChanges {
-				if err := writeRevisionEvent(w, control, revision, includeID, strconv.AppendInt(nil, revision, 10)); err != nil {
-					return
-				}
+				appendRevisionEvent(&out, revision, includeID, strconv.AppendInt(numBuf[:0], revision, 10))
 				last = revision
 			} else if initialSync {
-				payload := latestData
+				payload := latestEntry.encodedData()
 				if len(payload) == 0 {
-					payload = strconv.AppendInt(nil, revision, 10)
+					payload = strconv.AppendInt(numBuf[:0], revision, 10)
 				}
-				if err := writeRevisionEvent(w, control, revision, includeID, payload); err != nil {
-					return
-				}
+				appendRevisionEvent(&out, revision, includeID, payload)
 				last = revision
 			} else if replayOK && len(pending) > 0 {
 				for _, entry := range pending {
-					payload := entry.data
+					payload := entry.encodedData()
 					if len(payload) == 0 {
-						payload = strconv.AppendInt(nil, entry.revision, 10)
+						payload = strconv.AppendInt(numBuf[:0], entry.revision, 10)
 					}
-					if err := writeRevisionEvent(w, control, entry.revision, includeID, payload); err != nil {
-						return
-					}
+					appendRevisionEvent(&out, entry.revision, includeID, payload)
 					last = entry.revision
 				}
 			} else {
-				// Ring buffer overflowed (>256 missed revisions): signal full snapshot reload.
-				if err := writeRevisionEvent(w, control, revision, includeID, strconv.AppendInt(nil, revision, 10)); err != nil {
-					return
-				}
+				// Ring buffer overflowed (>4096 missed revisions): signal full snapshot reload.
+				appendRevisionEvent(&out, revision, includeID, strconv.AppendInt(numBuf[:0], revision, 10))
 				last = revision
 			}
 		}
 		initialSync = false
+
+		if out.Len() > 0 {
+			if err := writeSSEBuffer(w, control, &out); err != nil {
+				return
+			}
+			headersSent = true
+		} else if !headersSent {
+			// Flush response headers immediately so EventSource.onopen fires on quiet workspaces.
+			_ = control.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			w.WriteHeader(http.StatusOK)
+			if err := control.Flush(); err != nil {
+				return
+			}
+			headersSent = true
+		}
 
 		select {
 		case <-r.Context().Done():

@@ -882,7 +882,28 @@ func parseOptionalRFC3339(raw string) (time.Time, bool) {
 	return t.UTC(), true
 }
 
-func (s *Store) loadEvalSnapshot(ctx context.Context, projectID int64, now time.Time) (int64, []taskEvalInfo, error) {
+func filterNeedsBody(node filterNode) bool {
+	switch n := node.(type) {
+	case nil:
+		return false
+	case *filterAndNode:
+		return filterNeedsBody(n.left) || filterNeedsBody(n.right)
+	case *filterOrNode:
+		return filterNeedsBody(n.left) || filterNeedsBody(n.right)
+	case *filterNotNode:
+		return filterNeedsBody(n.child)
+	case *filterPredNode:
+		switch n.field {
+		case "", "notes", "link":
+			return true
+		case "has":
+			return n.value == "notes"
+		}
+	}
+	return false
+}
+
+func (s *Store) loadEvalSnapshot(ctx context.Context, projectID int64, now time.Time, needBody bool) (int64, []taskEvalInfo, error) {
 	if projectID < 0 {
 		return 0, nil, InvalidInput("项目编号无效。")
 	}
@@ -912,16 +933,30 @@ func (s *Store) loadEvalSnapshot(ctx context.Context, projectID int64, now time.
 		return 0, nil, ErrNotFound
 	}
 
-	rows, err := tx.QueryContext(ctx, "SELECT "+taskColumns+", notes, link, links FROM tasks ORDER BY id")
+	cols := taskSummaryColumns
+	from := "tasks AS t"
+	if needBody {
+		cols = taskDetailColumns
+		from = taskDetailJoin
+	}
+	taskQ := "SELECT " + cols + " FROM " + from
+	var taskArgs []any
+	if projectID != 0 {
+		taskQ += " WHERE t.project_id = ?"
+		taskArgs = append(taskArgs, projectID)
+	}
+	taskQ += " ORDER BY t.id"
+
+	rows, err := tx.QueryContext(ctx, taskQ, taskArgs...)
 	if err != nil {
 		return 0, nil, err
 	}
-	tasks := []Task{}
+	tasks := make([]Task, 0, 64)
 	byID := make(map[int64]int)
 	hasChild := make(map[int64]bool)
 	for rows.Next() {
 		var t Task
-		if err := scanTask(rows, &t, true); err != nil {
+		if err := scanTaskV14(rows, &t, needBody); err != nil {
 			rows.Close()
 			return 0, nil, err
 		}
@@ -932,30 +967,47 @@ func (s *Store) loadEvalSnapshot(ctx context.Context, projectID int64, now time.
 		tasks = append(tasks, t)
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return 0, nil, err
 	}
-	if err := fillSnapshotImageStats(ctx, tx, tasks, byID); err != nil {
-		return 0, nil, err
+	rows.Close()
+
+	// Load dependency edges only for tasks in scope and track blocking prerequisites accurately
+	// even when a prerequisite lives in another project.
+	blockedSet := make(map[int64]bool)
+	edgeQ := `SELECT d.task_id, d.prerequisite_id, d.kind, pre.status
+		FROM dependencies AS d
+		JOIN tasks AS pre ON pre.id = d.prerequisite_id`
+	var edgeArgs []any
+	if projectID != 0 {
+		edgeQ += " JOIN tasks AS t ON t.id = d.task_id WHERE t.project_id = ?"
+		edgeArgs = append(edgeArgs, projectID)
 	}
-	edges, err := tx.QueryContext(ctx, "SELECT task_id, prerequisite_id, kind FROM dependencies ORDER BY task_id, prerequisite_id")
+	edgeQ += " ORDER BY d.task_id, d.prerequisite_id"
+	edges, err := tx.QueryContext(ctx, edgeQ, edgeArgs...)
 	if err != nil {
 		return 0, nil, err
 	}
 	edgeCollector := newTaskEdgeCollector()
 	for edges.Next() {
-		var to, from int64
-		var kind string
-		if err := edges.Scan(&to, &from, &kind); err != nil {
+		var to, fromID int64
+		var kind, preStatus string
+		if err := edges.Scan(&to, &fromID, &kind, &preStatus); err != nil {
 			edges.Close()
 			return 0, nil, err
 		}
 		if idx, ok := byID[to]; ok {
-			edgeCollector.add(idx, &tasks[idx], from, kind)
+			edgeCollector.add(idx, &tasks[idx], fromID, kind)
+			if isBlockingDependencyKind(kind) && preStatus != "done" {
+				blockedSet[to] = true
+			}
 		}
 	}
 	if err := edges.Err(); err != nil {
+		edges.Close()
 		return 0, nil, err
 	}
+	edges.Close()
 	edgeCollector.finalize(tasks)
 	if err := fillSnapshotActiveRuns(ctx, tx, tasks, byID, now.UTC().Format(time.RFC3339)); err != nil {
 		return 0, nil, err
@@ -967,16 +1019,7 @@ func (s *Store) loadEvalSnapshot(ctx context.Context, projectID int64, now time.
 	now = now.UTC()
 	infos := make([]taskEvalInfo, 0, len(tasks))
 	for _, t := range tasks {
-		if projectID != 0 && t.ProjectID != projectID {
-			continue
-		}
-		blocked := false
-		for _, depID := range t.DependsOn {
-			if depIdx, ok := byID[depID]; ok && tasks[depIdx].Status != "done" {
-				blocked = true
-				break
-			}
-		}
+		blocked := blockedSet[t.ID]
 		dueTime, hasDue := parseOptionalRFC3339(t.DueAt)
 		deferTime, hasDefer := parseOptionalRFC3339(t.DeferUntil)
 		createdTime, hasCreated := parseOptionalRFC3339(t.CreatedAt)
@@ -1019,7 +1062,7 @@ func (s *Store) FilterTasks(ctx context.Context, expr string, projectID int64, n
 	} else {
 		now = now.UTC()
 	}
-	revision, infos, err := s.loadEvalSnapshot(ctx, projectID, now)
+	revision, infos, err := s.loadEvalSnapshot(ctx, projectID, now, filterNeedsBody(parsed.root))
 	if err != nil {
 		return FilterResult{}, err
 	}
@@ -1058,7 +1101,7 @@ func (s *Store) TodayView(ctx context.Context, projectID int64, now time.Time) (
 	} else {
 		now = now.UTC()
 	}
-	revision, infos, err := s.loadEvalSnapshot(ctx, projectID, now)
+	revision, infos, err := s.loadEvalSnapshot(ctx, projectID, now, false)
 	if err != nil {
 		return TodayViewResult{}, err
 	}
@@ -1162,7 +1205,7 @@ func (s *Store) ReviewView(ctx context.Context, projectID int64, windowDays int,
 	} else {
 		now = now.UTC()
 	}
-	revision, infos, err := s.loadEvalSnapshot(ctx, projectID, now)
+	revision, infos, err := s.loadEvalSnapshot(ctx, projectID, now, false)
 	if err != nil {
 		return ReviewViewResult{}, err
 	}

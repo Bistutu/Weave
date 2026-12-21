@@ -9,10 +9,11 @@ export function useThemePreference(preferences: Ref<Preferences>) {
   const theme = computed<'light' | 'dark'>(() =>
     preferences.value.theme === 'system' ? (systemDark.value ? 'dark' : 'light') : preferences.value.theme,
   )
-  watch([theme, () => preferences.value.locale], ([mode, lang]) => {
-    const root = document.documentElement
-    root.dataset.theme = mode
-    root.lang = lang
+  watch(theme, mode => {
+    document.documentElement.dataset.theme = mode
+  }, { immediate: true })
+  watch(() => preferences.value.locale, lang => {
+    document.documentElement.lang = lang
     void applyLocale(lang)
   }, { immediate: true })
   return { theme, systemDark }

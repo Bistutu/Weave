@@ -95,21 +95,127 @@ export function linkBounds(points: readonly Point[]) {
   return { minX, minY, maxX, maxY }
 }
 
-export function hitTestDependencyEdge(links: readonly FlowLink[], point: Point, tolerance = 8): EdgeHit | undefined {
-  let best: EdgeHit | undefined
-  for (const link of links) {
+interface IndexedDependencyEdge {
+  link: FlowLink
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+  order: number
+}
+
+interface DependencyEdgeIndex {
+  hasDeps: boolean
+  cellSize: number
+  buckets: Map<number, IndexedDependencyEdge[]>
+  large: IndexedDependencyEdge[]
+  byPair: Map<string, FlowLink[]>
+}
+
+const edgeCellSize = 256
+const edgeLargeSpanCells = 16
+const edgeIndexCache = new WeakMap<readonly FlowLink[], DependencyEdgeIndex>()
+
+function cellKey(cx: number, cy: number): number {
+  // Pack signed 24-bit cell coords into a safe 53-bit integer key without string allocations
+  return ((cx + 0x800000) * 0x1000000) + (cy + 0x800000)
+}
+
+function getEdgeIndex(links: readonly FlowLink[]): DependencyEdgeIndex {
+  const cached = edgeIndexCache.get(links)
+  if (cached) return cached
+  const buckets = new Map<number, IndexedDependencyEdge[]>()
+  const large: IndexedDependencyEdge[] = []
+  const byPair = new Map<string, FlowLink[]>()
+  let hasDeps = false
+  for (let i = 0; i < links.length; i++) {
+    const link = links[i]
     if (!isDependencyLink(link) || link.points.length < 2) continue
+    hasDeps = true
+    const pairKey = link.from.topic.key + '\0' + link.to.topic.key
+    const pairList = byPair.get(pairKey)
+    if (pairList) pairList.push(link)
+    else byPair.set(pairKey, [link])
+
     const box = linkBounds(link.points)
-    if (point.x < box.minX - tolerance || point.x > box.maxX + tolerance ||
-      point.y < box.minY - tolerance || point.y > box.maxY + tolerance) continue
-    const distance = pointToPolylineDistance(point, link.points)
-    if (distance <= tolerance && (!best || distance < best.distance)) {
-      const fromTask = link.from.topic.task!
-      const toTask = link.to.topic.task!
-      best = { link, fromTask, toTask, kind: dependencyEdgeKind(toTask, fromTask.id), distance, point }
+    const entry: IndexedDependencyEdge = { link, minX: box.minX, minY: box.minY, maxX: box.maxX, maxY: box.maxY, order: i }
+    const x0 = Math.floor(box.minX / edgeCellSize)
+    const x1 = Math.floor(box.maxX / edgeCellSize)
+    const y0 = Math.floor(box.minY / edgeCellSize)
+    const y1 = Math.floor(box.maxY / edgeCellSize)
+    const span = (x1 - x0 + 1) * (y1 - y0 + 1)
+    if (span > edgeLargeSpanCells) {
+      large.push(entry)
+    } else {
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cy = y0; cy <= y1; cy++) {
+          const k = cellKey(cx, cy)
+          const bucket = buckets.get(k)
+          if (bucket) bucket.push(entry)
+          else buckets.set(k, [entry])
+        }
+      }
     }
   }
-  return best
+  const index: DependencyEdgeIndex = { hasDeps, cellSize: edgeCellSize, buckets, large, byPair }
+  edgeIndexCache.set(links, index)
+  return index
+}
+
+export function hasDependencyLinks(links: readonly FlowLink[]): boolean {
+  return getEdgeIndex(links).hasDeps
+}
+
+export function findDependencyLinksBetween(links: readonly FlowLink[], fromKey: string, toKey: string): readonly FlowLink[] {
+  return getEdgeIndex(links).byPair.get(fromKey + '\0' + toKey) ?? []
+}
+
+let hitTestStamp = 0
+const seenEdgeStamp = new WeakMap<FlowLink, number>()
+
+export function hitTestDependencyEdge(links: readonly FlowLink[], point: Point, tolerance = 8): EdgeHit | undefined {
+  const index = getEdgeIndex(links)
+  if (!index.hasDeps) return undefined
+  const px = point.x
+  const py = point.y
+  const x0 = Math.floor((px - tolerance) / index.cellSize)
+  const x1 = Math.floor((px + tolerance) / index.cellSize)
+  const y0 = Math.floor((py - tolerance) / index.cellSize)
+  const y1 = Math.floor((py + tolerance) / index.cellSize)
+  const stamp = ++hitTestStamp
+  let bestEntry: IndexedDependencyEdge | undefined
+  let bestDist = Infinity
+
+  const testEntry = (entry: IndexedDependencyEdge) => {
+    if (px < entry.minX - tolerance || px > entry.maxX + tolerance ||
+      py < entry.minY - tolerance || py > entry.maxY + tolerance) return
+    const distance = pointToPolylineDistance(point, entry.link.points)
+    if (distance <= tolerance && (distance < bestDist || (distance === bestDist && (!bestEntry || entry.order < bestEntry.order)))) {
+      bestDist = distance
+      bestEntry = entry
+    }
+  }
+
+  for (let i = 0; i < index.large.length; i++) testEntry(index.large[i])
+  const multiCell = x0 !== x1 || y0 !== y1
+  for (let cx = x0; cx <= x1; cx++) {
+    for (let cy = y0; cy <= y1; cy++) {
+      const bucket = index.buckets.get(cellKey(cx, cy))
+      if (!bucket) continue
+      for (let i = 0; i < bucket.length; i++) {
+        const entry = bucket[i]
+        if (multiCell) {
+          if (seenEdgeStamp.get(entry.link) === stamp) continue
+          seenEdgeStamp.set(entry.link, stamp)
+        }
+        testEntry(entry)
+      }
+    }
+  }
+  if (!bestEntry) return undefined
+  const fromTask = bestEntry.link.from.topic.task!
+  const toTask = bestEntry.link.to.topic.task!
+  return { link: bestEntry.link, fromTask, toTask, kind: dependencyEdgeKind(toTask, fromTask.id), distance: bestDist, point }
 }
 
 export function hitTestBezierEdges<T extends BezierEdge>(

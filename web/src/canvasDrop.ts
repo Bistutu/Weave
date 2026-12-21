@@ -49,26 +49,26 @@ export interface MindDragHost {
   move: (task: Task, target: Placement, branches: Task[]) => Promise<void>
 }
 
-export function canvasPointAt(el: HTMLElement | undefined, origin: Point, zoom: number, x: number, y: number): Point | undefined {
+export function canvasPointAt(el: HTMLElement | undefined, origin: Point, zoom: number, x: number, y: number, rect?: DOMRectReadOnly): Point | undefined {
   if (!el) return
-  const rect = el.getBoundingClientRect()
-  const left = x - rect.left, top = y - rect.top
+  const r = rect ?? el.getBoundingClientRect()
+  const left = x - r.left, top = y - r.top
   if (left < 0 || top < 0 || left > el.clientWidth || top > el.clientHeight) return
   return { x: (left + el.scrollLeft - origin.x) / zoom, y: (top + el.scrollTop - origin.y) / zoom }
 }
 
 let activeDragPan: ReturnType<typeof createDragPan> | undefined
 export function resetDragPan() { activeDragPan = undefined }
-export function stepDragPan(el: HTMLElement, point: Point, time: number) {
-  return (activeDragPan ??= createDragPan())(el, point, time)
+export function stepDragPan(el: HTMLElement, point: Point, time: number, rect?: DOMRectReadOnly) {
+  return (activeDragPan ??= createDragPan())(el, point, time, rect)
 }
 export function paintDragAt(
   ctx: CanvasRenderingContext2D, el: HTMLElement, origin: Point, zoom: number,
   scene: MindScene, sourceKey: string | undefined,
   preview: { point: Point; drop?: BranchDrop; promote?: DragPromoteState },
-  position: (node: MindNode) => Point, dark = false,
+  position: (node: MindNode) => Point, dark = false, rect?: DOMRectReadOnly,
 ) {
-  const pointer = canvasPointAt(el, origin, zoom, preview.point.x, preview.point.y)
+  const pointer = canvasPointAt(el, origin, zoom, preview.point.x, preview.point.y, rect)
   if (pointer) paintDragPreview(ctx, scene, sourceKey, pointer, preview.drop, position, preview.promote, dark)
 }
 
@@ -577,8 +577,8 @@ function edgeSpeed(position: number, size: number) {
 export function createDragPan() {
   let previous: { time: number; left: number; top: number } | undefined
 
-  return (view: HTMLElement, point: Point, time: number) => {
-    const { left: x, top: y } = view.getBoundingClientRect()
+  return (view: HTMLElement, point: Point, time: number, rect?: DOMRectReadOnly) => {
+    const { left: x, top: y } = rect ?? view.getBoundingClientRect()
     const { clientWidth: width, clientHeight: height, scrollLeft: left, scrollTop: top } = view
     const localX = point.x - x, localY = point.y - y
     if (localX < 0 || localY < 0 || localX >= width || localY >= height) {
@@ -635,23 +635,26 @@ function traceBox(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
   ctx.closePath?.()
 }
 
-function dragPalette(dark: boolean) {
-  return dark
-    ? {
-      accent: '#7aa2e3', muted: '#5d7294',
-      slotSolid: 'rgba(122, 162, 227, 0.18)', slotSoft: 'rgba(122, 162, 227, 0.1)',
-      badgeBg: 'rgba(29, 34, 45, 0.94)', badgeReadyBg: '#1f395e',
-      badgeStroke: '#6d95d4', badgeReadyStroke: '#7aa2e3',
-      badgeInk: '#e6ebf2', badgeReadyInk: '#93b6ec',
-    }
-    : {
-      accent: '#4e69b3', muted: '#778ba8',
-      slotSolid: 'rgba(78, 105, 179, 0.12)', slotSoft: 'rgba(78, 105, 179, 0.07)',
-      badgeBg: 'rgba(255, 255, 255, 0.94)', badgeReadyBg: '#e8effa',
-      badgeStroke: '#7796c9', badgeReadyStroke: '#324e78',
-      badgeInk: '#232a2e', badgeReadyInk: '#283f62',
-    }
+const darkDragPalette = {
+  accent: '#7aa2e3', muted: '#5d7294',
+  slotSolid: 'rgba(122, 162, 227, 0.18)', slotSoft: 'rgba(122, 162, 227, 0.1)',
+  badgeBg: 'rgba(29, 34, 45, 0.94)', badgeReadyBg: '#1f395e',
+  badgeStroke: '#6d95d4', badgeReadyStroke: '#7aa2e3',
+  badgeInk: '#e6ebf2', badgeReadyInk: '#93b6ec',
 }
+const lightDragPalette = {
+  accent: '#4e69b3', muted: '#778ba8',
+  slotSolid: 'rgba(78, 105, 179, 0.12)', slotSoft: 'rgba(78, 105, 179, 0.07)',
+  badgeBg: 'rgba(255, 255, 255, 0.94)', badgeReadyBg: '#e8effa',
+  badgeStroke: '#7796c9', badgeReadyStroke: '#324e78',
+  badgeInk: '#232a2e', badgeReadyInk: '#283f62',
+}
+function dragPalette(dark: boolean) {
+  return dark ? darkDragPalette : lightDragPalette
+}
+
+let cachedBadgeLabel = ''
+let cachedBadgeWidth = 0
 
 function drawRoundedSlot(ctx: CanvasRenderingContext2D, box: Box, accent: string, solid: boolean, progress = 1, dark = false) {
   const palette = dragPalette(dark)
@@ -679,7 +682,14 @@ function drawDragBadge(ctx: CanvasRenderingContext2D, pointer: Point, title: str
   const label = (title.length > 16 ? title.slice(0, 15) + '…' : title) + hint
   ctx.save()
   ctx.font = '600 11.5px "PingFang SC", system-ui, sans-serif'
-  const textWidth = typeof ctx.measureText === 'function' ? ctx.measureText(label).width : label.length * 8
+  let textWidth: number
+  if (label === cachedBadgeLabel) {
+    textWidth = cachedBadgeWidth
+  } else {
+    textWidth = typeof ctx.measureText === 'function' ? ctx.measureText(label).width : label.length * 8
+    cachedBadgeLabel = label
+    cachedBadgeWidth = textWidth
+  }
   const boxW = Math.min(240, textWidth + 18)
   const boxH = 26
   const x = pointer.x + 12, y = pointer.y + 12

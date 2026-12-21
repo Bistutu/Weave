@@ -279,17 +279,18 @@ func TestSSERingBuffer256StepReplayAndOverflow(t *testing.T) {
 		return ids, datas
 	}
 
-	// Publish 256 sequential deltas (rev 1..256).
-	for rev := int64(1); rev <= 256; rev++ {
+	// Publish workspaceUpdateRingSize sequential deltas (rev 1..N).
+	ringCap := int64(workspaceUpdateRingSize)
+	for rev := int64(1); rev <= ringCap; rev++ {
 		updates.publish(workspace.Change{
 			Revision: rev,
 			Tasks:    []workspace.Task{{ID: rev, Title: fmt.Sprintf("T%d", rev)}},
 		})
 	}
 
-	// Replaying from sinceRevision=0 MUST deliver all 256 deltas in exact ascending order!
-	ids, datas := readEvents("?changes=1&sinceRevision=0", "", 256)
-	for i := 0; i < 256; i++ {
+	// Replaying from sinceRevision=0 MUST deliver all deltas in exact ascending order!
+	ids, datas := readEvents("?changes=1&sinceRevision=0", "", int(ringCap))
+	for i := 0; i < int(ringCap); i++ {
 		wantRev := int64(i + 1)
 		if ids[i] != strconv.FormatInt(wantRev, 10) {
 			t.Fatalf("event %d id = %q, want %d", i, ids[i], wantRev)
@@ -300,30 +301,32 @@ func TestSSERingBuffer256StepReplayAndOverflow(t *testing.T) {
 		}
 	}
 
-	// Replaying via Last-Event-ID: 250 MUST deliver exact 6 deltas (251..256).
-	tailIDs, _ := readEvents("?changes=1", "250", 6)
-	if tailIDs[0] != "251" || tailIDs[5] != "256" {
-		t.Fatalf("Last-Event-ID replay = %v, want 251..256", tailIDs)
+	// Replaying via Last-Event-ID: ringCap-6 MUST deliver exact 6 tail deltas.
+	tailStart := ringCap - 6
+	tailIDs, _ := readEvents("?changes=1", strconv.FormatInt(tailStart, 10), 6)
+	if tailIDs[0] != strconv.FormatInt(tailStart+1, 10) || tailIDs[5] != strconv.FormatInt(ringCap, 10) {
+		t.Fatalf("Last-Event-ID replay = %v, want %d..%d", tailIDs, tailStart+1, ringCap)
 	}
 
-	// Publish 5 more deltas (rev 257..261), evicting rev 1..5 from the 256-step ring.
-	for rev := int64(257); rev <= 261; rev++ {
+	// Publish 5 more deltas, evicting rev 1..5 from the ring.
+	for rev := ringCap + 1; rev <= ringCap+5; rev++ {
 		updates.publish(workspace.Change{
 			Revision: rev,
 			Tasks:    []workspace.Task{{ID: rev, Title: fmt.Sprintf("T%d", rev)}},
 		})
 	}
 
-	// Last-Event-ID: 5 still gets all 256 deltas (6..261)!
-	exactIDs, _ := readEvents("?changes=1", "5", 256)
-	if exactIDs[0] != "6" || exactIDs[255] != "261" {
-		t.Fatalf("boundary replay = [%s..%s], want [6..261]", exactIDs[0], exactIDs[255])
+	// Last-Event-ID: 5 still gets all ringCap deltas (6..ringCap+5)!
+	exactIDs, _ := readEvents("?changes=1", "5", int(ringCap))
+	if exactIDs[0] != "6" || exactIDs[int(ringCap)-1] != strconv.FormatInt(ringCap+5, 10) {
+		t.Fatalf("boundary replay = [%s..%s], want [6..%d]", exactIDs[0], exactIDs[int(ringCap)-1], ringCap+5)
 	}
 
-	// Last-Event-ID: 4 is evicted -> falls back to numeric revision 261 reload signal!
+	// Last-Event-ID: 4 is evicted -> falls back to numeric revision ringCap+5 reload signal!
 	ovIDs, ovData := readEvents("?changes=1", "4", 1)
-	if ovIDs[0] != "261" || ovData[0] != "261" {
-		t.Fatalf("overflow fallback = id:%q data:%q, want 261", ovIDs[0], ovData[0])
+	wantTop := strconv.FormatInt(ringCap+5, 10)
+	if ovIDs[0] != wantTop || ovData[0] != wantTop {
+		t.Fatalf("overflow fallback = id:%q data:%q, want %s", ovIDs[0], ovData[0], wantTop)
 	}
 }
 

@@ -37,7 +37,7 @@ func TestV13CockpitReleaseBacklinksAnalyticsFocusAndSystemVersion(t *testing.T) 
 	if err := json.Unmarshal(verW.Body.Bytes(), &sysVer); err != nil {
 		t.Fatal(err)
 	}
-	if sysVer.Version != "0.9.0" || sysVer.Build != "41" || sysVer.SchemaVersion != 13 || sysVer.FTS5Enabled != store.FTS5Enabled() {
+	if sysVer.Version != "0.9.0" || sysVer.Build != "41" || sysVer.SchemaVersion != workspace.SchemaVersion() || sysVer.FTS5Enabled != store.FTS5Enabled() {
 		t.Fatalf("unexpected system version: %+v", sysVer)
 	}
 

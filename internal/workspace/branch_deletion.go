@@ -3,7 +3,6 @@ package workspace
 import (
 	"context"
 	"database/sql"
-	"slices"
 )
 
 const liveDeletionBranch = `WITH RECURSIVE branch(id, version, depth) AS (
@@ -75,7 +74,7 @@ func deletionChange(branch []TopicVersion) Change {
 	return change
 }
 
-func deleteBranch(ctx context.Context, tx *sql.Tx, id int64, input TaskArchiveRequest) (Change, error) {
+func deleteBranch(ctx context.Context, tx *sql.Tx, fts5 bool, id int64, input TaskArchiveRequest) (Change, error) {
 	if len(input.Descendants) >= maxArchivedTasks {
 		return Change{}, InvalidInput("这个分支超过一次可恢复的任务数量。请分几次删除。")
 	}
@@ -100,8 +99,13 @@ func deleteBranch(ctx context.Context, tx *sql.Tx, id int64, input TaskArchiveRe
 		return Change{}, InvalidInput("其他任务仍依赖这个分支，请先移除这些关联。")
 	}
 	budget := int64(maxUndoImageBytes)
-	for _, member := range branch {
+	oldTexts := make([]taskSearchText, len(branch))
+	for i, member := range branch {
 		location, err := checkedTopicLocation(ctx, tx, member.ID, member.Version)
+		if err != nil {
+			return Change{}, err
+		}
+		oldTexts[i], err = readTaskSearchTextTx(ctx, tx, member.ID)
 		if err != nil {
 			return Change{}, err
 		}
@@ -114,7 +118,11 @@ func deleteBranch(ctx context.Context, tx *sql.Tx, id int64, input TaskArchiveRe
 		" DELETE FROM dependencies WHERE task_id IN (SELECT id FROM branch)", id); err != nil {
 		return Change{}, err
 	}
-	for _, member := range slices.Backward(branch) {
+	for i := len(branch) - 1; i >= 0; i-- {
+		member := branch[i]
+		if err := deleteTaskSearchAndRefsTx(ctx, tx, fts5, member.ID, oldTexts[i]); err != nil {
+			return Change{}, err
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM tasks WHERE id = ?", member.ID); err != nil {
 			return Change{}, err
 		}

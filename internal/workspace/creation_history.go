@@ -66,7 +66,7 @@ func (s *Store) UndoTaskCreation(ctx context.Context, requestID string, tasks []
 		}
 		budget := int64(maxUndoImageBytes)
 		for _, task := range order {
-			if err := deleteArchivedTask(ctx, tx, task, requestID, &budget); err != nil {
+			if err := deleteArchivedTask(ctx, tx, s.fts5, task, requestID, &budget); err != nil {
 				return Change{}, err
 			}
 		}
@@ -99,7 +99,7 @@ func (s *Store) RedoTaskCreation(ctx context.Context, requestID string, tasks []
 			}
 			slices.Reverse(order)
 			for _, task := range order {
-				positions, err := restoreArchivedRow(ctx, tx, task, requestID, false)
+				positions, err := restoreArchivedRow(ctx, tx, s.fts5, task, requestID, false)
 				if err != nil {
 					return Change{}, err
 				}

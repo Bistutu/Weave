@@ -173,7 +173,7 @@ func previousMoveGroups(ctx context.Context, tx *sql.Tx, groups []TopicMoveGroup
 // list restores in order at the end of its original parent.
 func siblingMoveRuns(ctx context.Context, tx *sql.Tx, from topicLocation, versions map[int64]int) ([]TopicMoveGroup, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM tasks WHERE project_id = ? AND parent_id IS NULLIF(?, 0)
-		ORDER BY CASE WHEN sort_key = '' THEN 1 ELSE 0 END, sort_key, position, id`, from.projectID, from.parentID)
+		ORDER BY sort_key, position, id`, from.projectID, from.parentID)
 	if err != nil {
 		return nil, err
 	}

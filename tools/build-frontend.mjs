@@ -65,6 +65,31 @@ export function measureStartupScripts(output) {
   return { scripts, gzipBytes, budgetBytes: startupScriptBudget }
 }
 
+export function measureStartupAssets(output, document = 'index.html') {
+  const scripts = []
+  const styles = []
+  let scriptGzipBytes = 0
+  let styleGzipBytes = 0
+  for (const path of validateOutput(output, document)) {
+    const bytes = gzipSync(readFileSync(join(output, path.slice(1)))).length
+    if (path.endsWith('.js')) {
+      scriptGzipBytes += bytes
+      scripts.push({ path, gzipBytes: bytes })
+    } else if (path.endsWith('.css')) {
+      styleGzipBytes += bytes
+      styles.push({ path, gzipBytes: bytes })
+    }
+  }
+  return {
+    scripts,
+    styles,
+    scriptGzipBytes,
+    styleGzipBytes,
+    totalGzipBytes: scriptGzipBytes + styleGzipBytes,
+    budgetBytes: startupScriptBudget,
+  }
+}
+
 function checkStartupBudget({ gzipBytes, budgetBytes }) {
   if (gzipBytes >= budgetBytes) {
     throw new Error(`首屏入口脚本的 gzip 体积须小于 ${budgetBytes} 字节，实际为 ${gzipBytes} 字节。`)
@@ -137,7 +162,8 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const output = resolve(import.meta.dirname, '../web/dist')
   if (process.argv[2] === '--check-startup') {
     const measurement = measureStartupScripts(output)
-    console.log(JSON.stringify(measurement, null, 2))
+    const assets = measureStartupAssets(output)
+    console.log(JSON.stringify({ ...measurement, assets }, null, 2))
     try { checkStartupBudget(measurement) }
     catch (error) {
       console.error(error.message)

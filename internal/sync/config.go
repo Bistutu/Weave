@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -240,12 +239,6 @@ func SaveConfig(dbPath string, cfg Config) (string, error) {
 			return "", writeErr
 		}
 		return "", closeErr
-	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(tmpPath, 0600); err != nil {
-			_ = os.Remove(tmpPath)
-			return "", err
-		}
 	}
 	target := filepath.Join(dir, ConfigFileName)
 	if err := os.Rename(tmpPath, target); err != nil {

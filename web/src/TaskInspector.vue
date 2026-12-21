@@ -452,7 +452,7 @@ function follow(id: number) {
 }
 
 watch(() => props.anchor.id, resetTrail)
-watch(() => props.index.tasks, tasks => {
+watch(() => [props.index.structureRev ?? 0, props.index.tasks] as const, ([, tasks]) => {
   if (trail.value.every(id => tasks.has(id))) return
   const last = trail.value.at(-1)
   trail.value = trail.value.filter(id => tasks.has(id))
@@ -508,19 +508,30 @@ watch(() => [taskId.value, task.value.version, task.value.activeRun?.id, reload.
     if (active && runs.value[0]?.taskId !== id) runs.value = []
   }
 }, { immediate: true })
-watch(() => [taskId.value, task.value.version, props.index.tasks.size, reload.value] as const, async ([id], _, onCleanup) => {
+let backlinkDebounce = 0
+watch(() => [taskId.value, task.value.version, props.index.tasks.size, reload.value] as const, ([id, version, size, rel], prev, onCleanup) => {
   let active = true
   const controller = new AbortController()
-  onCleanup(() => { active = false; controller.abort() })
-  try {
-    const data = await fetchTaskBacklinks(id, controller.signal)
-    if (active) backlinks.value = data.backlinks ?? []
-  } catch {
-    if (active) backlinks.value = []
+  clearTimeout(backlinkDebounce)
+  onCleanup(() => { active = false; clearTimeout(backlinkDebounce); controller.abort() })
+  const run = async () => {
+    try {
+      const data = await fetchTaskBacklinks(id, controller.signal)
+      if (active) backlinks.value = data.backlinks ?? []
+    } catch {
+      if (active) backlinks.value = []
+    }
+  }
+  // Refetch immediately on task switch, version bump, or manual reload; debounce unrelated burst adds/deletes.
+  if (!prev || prev[0] !== id || prev[1] !== version || prev[3] !== rel) {
+    void run()
+  } else if (prev[2] !== size) {
+    backlinkDebounce = window.setTimeout(() => { void run() }, 300)
   }
 }, { immediate: true })
 onBeforeUnmount(() => {
   clearTimeout(copiedLinkTimer)
+  clearTimeout(backlinkDebounce)
 })
 onBeforeUnmount(observeImageUploads((id, uploading) => {
   if (id !== taskId.value) return

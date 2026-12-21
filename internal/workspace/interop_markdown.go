@@ -83,16 +83,20 @@ func ParseMarkdown(raw string) (InteropDocument, error) {
 	stack := []stackEntry{{depth: 0, node: root}}
 	var lastNode *InteropNode
 	inFence := false
+	noteBuilders := make(map[*InteropNode]*strings.Builder)
 
 	appendNote := func(target *InteropNode, line string) {
 		if target == nil {
 			return
 		}
-		if target.Notes == "" {
-			target.Notes = line
+		nb := noteBuilders[target]
+		if nb == nil {
+			nb = &strings.Builder{}
+			noteBuilders[target] = nb
 		} else {
-			target.Notes += "\n" + line
+			nb.WriteByte('\n')
 		}
+		nb.WriteString(line)
 	}
 
 	for _, line := range lines {
@@ -151,6 +155,9 @@ func ParseMarkdown(raw string) (InteropDocument, error) {
 			root.Children = append(root.Children, node)
 			lastNode = node
 		}
+	}
+	for node, nb := range noteBuilders {
+		node.Notes = nb.String()
 	}
 
 	doc := InteropDocument{Nodes: root.Children}
