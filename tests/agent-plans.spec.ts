@@ -174,7 +174,7 @@ async function copyAgentConfiguration(context: BrowserContext, app: string, proj
     await clipboard.evaluate(element => { element.dataset.clipboardDenied = 'true' })
     await copyClient.click()
     await expect(clientBox.getByRole('status').first()).toContainText('请手动选中下方配置并复制')
-    return entry
+    return { ...entry, args: [...entry.args, '-port', new URL(app).port] }
   } finally {
     await closeCoveredPage(settings)
   }
