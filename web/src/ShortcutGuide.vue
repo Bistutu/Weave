@@ -1,73 +1,188 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import type { FlowLayout } from './outline'
-import { isMac, shortcutLabel, shortcutName } from './shortcuts'
+import { isMac, modShiftKeys, shortcutLabel, shortcutName } from './shortcuts'
 import { t } from './locale'
 
-const props = withDefaults(defineProps<{ layout?: FlowLayout }>(), { layout: 'mind' })
+withDefaults(defineProps<{
+  layout?: FlowLayout
+  singleKeyShortcuts?: boolean
+  showSingleKeyToggle?: boolean
+}>(), {
+  layout: 'mind',
+  singleKeyShortcuts: true,
+  showSingleKeyToggle: false,
+})
+const emit = defineEmits<{ toggleSingleKey: [enabled: boolean] }>()
 const localizeKeys = (keys: string[]) => keys.map(key => t(key))
 
-const outlineRows = [
-  { label: '添加下方同级', keys: ['Enter'] }, { label: '添加上方同级', keys: ['Shift', 'Enter'] },
-  { label: '添加子任务', keys: ['Tab'] }, { label: '提升一级', keys: ['Shift', 'Tab'], alternative: ['Alt', '←'] },
-  { label: '降为上一个同级的子任务', keys: ['Alt', '→'] }, { label: '在同级间调整顺序', keys: ['Alt', '↑'], alternative: ['Alt', '↓'] },
+interface ShortcutRow {
+  label: string
+  keys: string[]
+  alternative?: string[]
+  singleKey?: boolean
+}
+
+const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
+  {
+    title: '编辑与节点',
+    rows: [
+      { label: '添加下方同级', keys: ['Enter'] },
+      { label: '添加上方同级', keys: ['Shift', 'Enter'] },
+      { label: '添加子任务', keys: ['Tab'] },
+      { label: '提升一级', keys: ['Shift', 'Tab'], alternative: ['Alt', '←'] },
+      { label: '降为上一个同级的子任务', keys: ['Alt', '→'] },
+      { label: '在同级间调整顺序', keys: ['Alt', '↑'], alternative: ['Alt', '↓'] },
+      { label: '编辑标题', keys: ['F2'], alternative: ['CmdOrCtrl', 'Enter'] },
+      { label: '标记完成或重新打开', keys: ['D'], singleKey: true },
+      { label: '查看或关闭任务详情', keys: ['I'], singleKey: true },
+      { label: '折叠或展开子任务', keys: ['空格'] },
+      { label: '等级与表情标记', keys: ['E'], singleKey: true },
+      { label: '快速设置 / 清除重要等级', keys: ['1-4'], alternative: ['0'], singleKey: true },
+      { label: '复制分支为 Markdown', keys: ['CmdOrCtrl', 'C'] },
+      { label: '克隆所选分支', keys: ['CmdOrCtrl', 'D'] },
+      { label: '删除所选任务', keys: ['Delete'], alternative: ['Backspace'] },
+      { label: '多选卡片', keys: ['CmdOrCtrl', '点击'], alternative: ['Shift', '空格'] },
+      { label: '打开任务菜单', keys: ['Shift', 'F10'] },
+    ],
+  },
+  {
+    title: '视图与画布',
+    rows: [
+      { label: '切换工作区视图', keys: ['Alt', '1-5'] },
+      { label: '切换侧栏', keys: ['CmdOrCtrl', '\\'] },
+      { label: '聚焦分支', keys: ['F'], singleKey: true },
+      { label: '切换小地图', keys: ['M'], singleKey: true },
+      { label: '适应画布 / 实际大小', keys: ['CmdOrCtrl', '0'], alternative: ['CmdOrCtrl', '1'] },
+      { label: '放大 / 缩小', keys: ['CmdOrCtrl', '+'], alternative: ['CmdOrCtrl', '-'] },
+      { label: '缩放画布', keys: ['CmdOrCtrl', '滚动'], alternative: isMac ? ['Ctrl', '滚动'] : undefined },
+    ],
+  },
+  {
+    title: '全局与快捷面板',
+    rows: [
+      { label: '打开命令面板', keys: ['CmdOrCtrl', 'K'] },
+      { label: '快速速记', keys: modShiftKeys('N') },
+      { label: '新建任务', keys: ['CmdOrCtrl', 'N'] },
+      { label: '搜索任务', keys: ['CmdOrCtrl', 'F'] },
+      { label: '开始专注计时', keys: ['Shift', 'F'] },
+      { label: '撤销任务操作', keys: ['CmdOrCtrl', 'Z'] },
+      {
+        label: '重做任务操作',
+        keys: modShiftKeys('Z'),
+        alternative: isMac ? undefined : ['Ctrl', 'Y'],
+      },
+      { label: '设置 / 快捷键指南', keys: ['CmdOrCtrl', ','], alternative: ['?'] },
+      { label: '取消编辑或关闭菜单', keys: ['Escape'] },
+    ],
+  },
 ]
-const editTitle = { label: '编辑标题', keys: ['F2'], alternative: ['CmdOrCtrl', 'Enter'] }
-const toggleStatus = { label: '标记完成或重新打开', keys: ['D'] }
-const inspectTask = { label: '查看或关闭任务详情', keys: ['I'] }
-const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[]>(() => [
-  ...(props.layout === 'leaves' ? [{ label: '打开任务详情', keys: ['Enter'], alternative: ['I'] }, editTitle, toggleStatus] : [
-    ...outlineRows, inspectTask, editTitle, { label: '折叠或展开子任务', keys: ['空格'] }, toggleStatus,
-    { label: '等级与表情标记', keys: ['E'] }, { label: '快速设置 / 清除重要等级', keys: ['1-4'], alternative: ['0'] },
-    { label: '聚焦分支', keys: ['F'] }, { label: '多选卡片', keys: ['CmdOrCtrl', '点击'], alternative: ['Shift', '空格'] },
-  ]),
-  { label: '切换依赖图', keys: ['G'] },
-  { label: '切换末端任务', keys: ['L'] },
-  { label: '切换小地图', keys: ['M'] },
-  { label: '撤销任务操作', keys: ['CmdOrCtrl', 'Z'] },
-  { label: '重做任务操作', keys: isMac ? ['Shift', 'CmdOrCtrl', 'Z'] : ['CmdOrCtrl', 'Shift', 'Z'],
-    alternative: isMac ? undefined : ['Ctrl', 'Y'] },
-  { label: '打开任务菜单', keys: ['Shift', 'F10'] }, { label: '搜索任务', keys: ['CmdOrCtrl', 'F'] },
-  { label: '新建任务', keys: ['CmdOrCtrl', 'N'] }, { label: '设置', keys: ['CmdOrCtrl', ','] },
-  { label: '适应画布', keys: ['CmdOrCtrl', '0'] },
-  { label: '放大 / 缩小', keys: ['CmdOrCtrl', '+'], alternative: ['CmdOrCtrl', '-'] },
-  { label: '缩放画布', keys: ['CmdOrCtrl', '滚动'], alternative: isMac ? ['Ctrl', '滚动'] : undefined },
-  { label: props.layout === 'leaves' ? '返回导图或关闭弹窗' : '取消编辑或关闭菜单', keys: ['Escape'] },
-])
 </script>
 
 <template>
-  <div class="shortcut-map" role="group" :aria-label="t('导图方向键')">
-    <span class="shortcut-north"><kbd>↑</kbd>{{ t(layout === 'leaves' ? '往上一行' : layout === 'mind' ? '上一个同级' : '上一张卡片') }}</span>
-    <span class="shortcut-west"><kbd>←</kbd>{{ t(layout === 'leaves' ? '左侧卡片' : layout === 'mind' ? '上一级' : '前置方向') }}</span>
-    <strong>{{ t('当前任务') }}</strong>
-    <span class="shortcut-east"><kbd>→</kbd>{{ t(layout === 'leaves' ? '右侧卡片' : layout === 'mind' ? '下一级' : '后续方向') }}</span>
-    <span class="shortcut-south"><kbd>↓</kbd>{{ t(layout === 'leaves' ? '往下一行' : layout === 'mind' ? '下一个同级' : '下一张卡片') }}</span>
-  </div>
-  <dl class="shortcut-list">
-    <div v-for="{ label, keys, alternative } in rows" :key="label">
-      <dt>{{ t(label) }}</dt>
-      <dd>
-        <kbd :title="shortcutName(...localizeKeys(keys))" :aria-label="shortcutName(...localizeKeys(keys))">{{ shortcutLabel(...localizeKeys(keys)) }}</kbd>
-        <template v-if="alternative">
-          <span class="shortcut-or">{{ t('或') }}</span>
-          <kbd :title="shortcutName(...localizeKeys(alternative))" :aria-label="shortcutName(...localizeKeys(alternative))">{{ shortcutLabel(...localizeKeys(alternative)) }}</kbd>
-        </template>
-      </dd>
+  <div v-if="showSingleKeyToggle" class="settings-section-group shortcut-prefs">
+    <div class="settings-card">
+      <label class="settings-field settings-row">
+        <span class="settings-row-copy">
+          <span class="settings-row-title">{{ t('单键快捷键') }}</span>
+          <span class="settings-row-desc">{{ t('开启后可在导图与大纲中使用 D、I、E、F、M、0–4 等单键快速操作；关闭后仍保留组合键与 Esc。') }}</span>
+        </span>
+        <input type="checkbox" role="switch" :checked="singleKeyShortcuts"
+          @change="emit('toggleSingleKey', ($event.target as HTMLInputElement).checked)">
+      </label>
     </div>
-  </dl>
+  </div>
+
+  <div class="shortcut-section">
+    <h3 class="shortcut-group-title">{{ t('导航') }}</h3>
+    <div class="shortcut-map" role="group" :aria-label="t('导图方向键')">
+      <span class="shortcut-north"><kbd>↑</kbd>{{ t('上一个同级') }}</span>
+      <span class="shortcut-west"><kbd>←</kbd>{{ t('上一级') }}</span>
+      <strong>{{ t('当前任务') }}</strong>
+      <span class="shortcut-east"><kbd>→</kbd>{{ t('下一级') }}</span>
+      <span class="shortcut-south"><kbd>↓</kbd>{{ t('下一个同级') }}</span>
+    </div>
+  </div>
+
+  <div class="shortcut-groups">
+    <div class="shortcut-section shortcut-primary">
+      <h3 class="shortcut-group-title">{{ t(groups[0].title) }}</h3>
+      <dl class="shortcut-list">
+        <div v-for="{ label, keys, alternative, singleKey } in groups[0].rows" :key="label"
+          :class="{ 'is-disabled': singleKey && !singleKeyShortcuts }">
+          <dt>{{ t(label) }}<span v-if="singleKey && !singleKeyShortcuts" class="shortcut-off">{{ t('已关闭') }}</span></dt>
+          <dd>
+            <kbd :title="shortcutName(...localizeKeys(keys))" :aria-label="shortcutName(...localizeKeys(keys))">{{ shortcutLabel(...localizeKeys(keys)) }}</kbd>
+            <template v-if="alternative">
+              <span class="shortcut-or">{{ t('或') }}</span>
+              <kbd :title="shortcutName(...localizeKeys(alternative))" :aria-label="shortcutName(...localizeKeys(alternative))">{{ shortcutLabel(...localizeKeys(alternative)) }}</kbd>
+            </template>
+          </dd>
+        </div>
+      </dl>
+    </div>
+
+    <div class="shortcut-secondary">
+      <div v-for="group in groups.slice(1)" :key="group.title" class="shortcut-section">
+        <h3 class="shortcut-group-title">{{ t(group.title) }}</h3>
+        <dl class="shortcut-list">
+          <div v-for="{ label, keys, alternative, singleKey } in group.rows" :key="label"
+            :class="{ 'is-disabled': singleKey && !singleKeyShortcuts }">
+            <dt>{{ t(label) }}<span v-if="singleKey && !singleKeyShortcuts" class="shortcut-off">{{ t('已关闭') }}</span></dt>
+            <dd>
+              <kbd :title="shortcutName(...localizeKeys(keys))" :aria-label="shortcutName(...localizeKeys(keys))">{{ shortcutLabel(...localizeKeys(keys)) }}</kbd>
+              <template v-if="alternative">
+                <span class="shortcut-or">{{ t('或') }}</span>
+                <kbd :title="shortcutName(...localizeKeys(alternative))" :aria-label="shortcutName(...localizeKeys(alternative))">{{ shortcutLabel(...localizeKeys(alternative)) }}</kbd>
+              </template>
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style>
+.shortcut-prefs { margin-bottom: 16px; }
+.shortcut-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+.shortcut-secondary {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.shortcut-dialog .shortcut-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin-top: 10px;
+}
+.shortcut-dialog .shortcut-secondary { gap: 10px; }
+.shortcut-dialog .shortcut-group-title { margin-bottom: 5px; font-size: 11.5px; }
+.shortcut-dialog .shortcut-list > div { padding: 3.5px 10px; font-size: 11.5px; }
+.shortcut-dialog .shortcut-list kbd { padding: 1.5px 5px; font-size: 10.5px; min-width: 20px; }
+.shortcut-dialog .shortcut-map { padding: 6px 10px; gap: 4px 10px; }
+.shortcut-dialog .shortcut-map > * { min-height: 23px; padding: 2px 6px; font-size: 11px; }
+.shortcut-group-title {
+  margin: 0 0 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-muted);
+}
 .shortcut-map {
   --key-rail: var(--ui-line);
   display: grid;
   grid-template: auto auto auto / repeat(3, minmax(0, 1fr));
-  gap: 5px 12px;
-  margin: 0 0 6px;
-  padding: 6px 9px;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 10px 12px;
   border: 1px solid var(--ui-line-subtle);
-  border-radius: var(--ui-radius-card);
+  border-radius: 10px;
   background: var(--ui-surface-subtle);
   text-align: center;
 }
@@ -77,13 +192,13 @@ const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 24px;
-  padding: 2px 6px;
+  min-height: 26px;
+  padding: 3px 6px;
   border: 1px solid var(--ui-line-subtle);
   border-radius: var(--ui-radius-control);
   background: var(--ui-paper);
   color: var(--ui-muted);
-  font-size: 11px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 .shortcut-map strong {
@@ -98,37 +213,55 @@ const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[
 .shortcut-map .shortcut-east { grid-area: 2 / 3; }
 .shortcut-map .shortcut-south { grid-area: 3 / 2; }
 .shortcut-map span::after { position: absolute; content: ''; background: var(--key-rail); }
-.shortcut-north::after, .shortcut-south::after { width: 1px; height: 6px; left: 50%; }
+.shortcut-north::after, .shortcut-south::after { width: 1px; height: 7px; left: 50%; }
 .shortcut-north::after { top: 100%; }
 .shortcut-south::after { bottom: 100%; }
 .shortcut-west::after, .shortcut-east::after { width: 13px; height: 1px; top: 50%; }
 .shortcut-west::after { left: 100%; }
 .shortcut-east::after { right: 100%; }
-.shortcut-list { display: grid; margin: 0; }
+.shortcut-list {
+  display: grid;
+  margin: 0;
+  border: 1px solid var(--ui-line-subtle);
+  border-radius: 10px;
+  background: var(--ui-surface-subtle);
+  overflow: hidden;
+}
 .shortcut-list > div {
   display: flex;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
   border-bottom: 1px solid var(--ui-line-subtle);
-  padding: 2.5px 2px;
-  font-size: 12px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  transition: opacity .15s ease;
 }
+.shortcut-list > div.is-disabled { opacity: .48; }
 .shortcut-list > div:last-child { border-bottom: 0; }
-.shortcut-list dt { color: var(--ui-ink); min-width: 0; }
+.shortcut-list dt { color: var(--ui-ink); min-width: 0; display: inline-flex; align-items: center; gap: 6px; }
+.shortcut-off {
+  padding: 1px 5px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-control);
+  color: var(--ui-muted);
+  font-size: 10.5px;
+  font-weight: 560;
+  white-space: nowrap;
+}
 .shortcut-list dd { display: inline-flex; align-items: center; justify-content: flex-end; flex: none; margin: 0; white-space: nowrap; }
 .shortcut-list kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  padding: 1px 5px;
+  min-width: 22px;
+  padding: 2px 6px;
   border: 1px solid var(--ui-line);
-  border-radius: 4px;
-  background: var(--ui-control);
+  border-radius: 5px;
+  background: var(--ui-paper);
   color: var(--ui-ink);
-  font-size: 10.5px;
-  font-weight: 550;
+  font-size: 11px;
+  font-weight: 560;
   line-height: 1.25;
 }
 .shortcut-map kbd {
@@ -140,10 +273,13 @@ const rows = computed<{ label: string; keys: string[]; alternative?: string[] }[
   font-weight: 600;
 }
 .shortcut-or { margin: 0 5px; color: var(--ui-muted); font-size: 11px; }
+@media (max-width: 680px) {
+  .shortcut-dialog .shortcut-groups { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 540px) {
-  .shortcut-map { gap: 10px 10px; padding: 10px 8px; }
+  .shortcut-map { gap: 8px; padding: 10px 8px; }
   .shortcut-map > * { padding: 3px 5px; font-size: 11px; }
-  .shortcut-west::after, .shortcut-east::after { width: 11px; }
-  .shortcut-list > div { padding: 6px 2px; font-size: 12px; }
+  .shortcut-west::after, .shortcut-east::after { width: 9px; }
+  .shortcut-list > div { padding: 7px 10px; font-size: 12px; }
 }
 </style>

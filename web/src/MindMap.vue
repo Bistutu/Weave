@@ -6,7 +6,7 @@ import { workspaceResourceURL } from './api'
 import { priorityLabels, statusLabels } from './model'
 import type { Change, Project, Status, Task, TaskBatch, TaskIndex, TopicMoveGroup } from './model'
 import { draftKey, layoutOutline, outlineCompletion, outlineSpacing, topicKey, wouldNestInItself, workspaceKey } from './outline'
-import type { FlowLayout, MindNode, Outline, Topic } from './outline'
+import type { MindNode, Outline, Topic } from './outline'
 import { reuseCanvasCards } from './canvasCards'
 import type { CanvasCards, CardAppearance } from './canvasCards'
 import { firstAtOrAfter } from './layout'
@@ -14,14 +14,12 @@ import type { Point } from './layout'
 import type { BranchDrop } from './canvasLinks'
 import type { DragPromoteState } from './canvasDrop'
 import { useMindCamera } from './useMindCamera'
-import { findDependencyLinksBetween, hasDependencyLinks } from './edgeHitTest'
-import type { TerminalGrid } from './terminalGrid'
 import { shortcutLabel } from './shortcuts'
 import { inheritsCompletion, taskState, toggledCompletion } from './completion'
 import { completedCollectKey, groupCompletedNodes } from './completedGroups'
 import type { CardSize, MindAlign, MindLayout, MotionStyle } from './preferences'
 import { hasCardPreview } from './cardWidths'
-import type { CanvasPosition, CanvasPositions } from './canvasPositions'
+import type { CanvasPositions } from './canvasPositions'
 import type { CanvasFolds } from './useCanvasFolds'
 import type { TaskMarks, TaskWrite } from './taskUndo'
 import type { nextVisibleTask } from './taskResultNavigation'
@@ -29,19 +27,18 @@ import { diagramViewLabels } from './workspaceViews'
 import { t } from './locale'
 import type { InlineEdit } from './inlineDraft'
 import type { MindController, MindState } from './mindController'
-import type { EdgePopoverAnchor } from './EdgePopover.vue'
 
 const MindOverlays = defineAsyncComponent(() => import('./MindOverlays.vue'))
+const CanvasOverview = defineAsyncComponent(() => import('./CanvasOverview.vue'))
 const CanvasZoomControls = defineAsyncComponent(() => import('./CanvasZoomControls.vue'))
 
 const props = defineProps<{
-  projects: Project[]; tasks: Task[]; graph: Outline; layout: FlowLayout; results?: Task[]; projectId?: number; branch: number | null
-  terminals?: typeof import('./terminalTopics')
+  projects: Project[]; tasks: Task[]; graph: Outline; results?: Task[]; projectId?: number; branch: number | null
   outlineProjections?: typeof import('./outlineProjections')
-  dagreLayout?: typeof import('./dagreLayout')['dagreDependencyLayout']
   loadOutlineProjections: () => Promise<void>
   selected: number | null; index: TaskIndex; background: 'plain' | 'dots'; motion: MotionStyle; theme: 'light' | 'dark'; changing: boolean
   cardSize: CardSize; cardWidth: number | null; cardHeight: number | null; cardFontSize: number; showOwner: boolean; showLevels: boolean
+  singleKeyShortcuts?: boolean
   mindAlign?: MindAlign
   mindLayout?: MindLayout
   hideProjectHeading?: boolean
@@ -57,7 +54,7 @@ const emit = defineEmits<{
   select: [id: number | null]; branch: [id: number | null]; details: [id: number]; toggleDetails: [id: number]
   clearFilters: []; createTask: []; editProject: [id: number]; status: [task: Task, status: Status]; marks: [task: Task, marks: TaskMarks]
   returnToMap: []
-  toggleTerminals: []; toggleDependencyGraph: []; reviewBranch: [id: number]; locateInDiagram: [id: number]
+  locateInDiagram: [id: number]
   startFocus: [id: number]
   cardWidth: [width: number | null]; attachImages: [id: number, files: File[]]
 }>()
@@ -81,13 +78,11 @@ const overviewOpen = ref(false)
 const chooser = shallowRef<{ task: Task; roots: Task[] }>()
 const pendingDeletion = shallowRef<Task>()
 const menuContent = shallowRef<Component>()
-const menuAnchor = shallowRef<{ view: DOMRectReadOnly; bounds: DOMRectReadOnly; statusOnly: boolean }>()
+const menuAnchor = shallowRef<{ view: DOMRectReadOnly; bounds: DOMRectReadOnly; statusOnly: boolean; point?: { x: number; y: number } }>()
 const menuOpen = computed(() => !!menuAnchor.value || !!markAnchor.value)
 let menuRequest = 0
 const markContent = shallowRef<Component>()
 const markAnchor = shallowRef<{ view: DOMRectReadOnly; bounds: DOMRectReadOnly }>()
-const edgePopover = shallowRef<EdgePopoverAnchor>()
-const edgeHover = ref(false)
 const notice = ref('')
 const dragged = shallowRef<{ source: string; branches: Task[]; keys: Set<string> }>()
 const drop = shallowRef<BranchDrop>()
@@ -107,15 +102,13 @@ const display = computed(() => {
 })
 const viewWidth = ref(window.innerWidth)
 const spacing = computed(() => outlineSpacing(viewWidth.value))
-const grid = computed<TerminalGrid | undefined>(previous => props.terminals?.terminalGridForViewport(viewWidth.value, previous))
 let sizeObserver: ResizeObserver | undefined
 const inlineKey = computed(() => inline.value?.key)
-const reviewing = computed(() => props.layout === 'leaves')
-const solo = computed(() => props.layout === 'mind' && !!props.branch && !props.results)
+const solo = computed(() => !!props.branch && !props.results)
 const foldsInView = computed<ReadonlySet<string>>(previous =>
   props.folds.branches.value?.inView(display.value, active.value, inlineKey.value, openedForDrag.value, previous) ?? emptyFolds)
 const scopedCompletion = computed<ReadonlySet<number> | undefined>(previous =>
-  props.layout === 'mind' && base.value.root !== workspaceKey
+  base.value.root !== workspaceKey
     ? outlineCompletion(base.value, props.index.completed, previous) : undefined)
 const flextreeFn = shallowRef<typeof import('./flextree')['layoutFlexTree']>()
 watch(() => props.mindAlign, align => {
@@ -129,21 +122,18 @@ watch(() => props.mindLayout, mode => {
     void import('./extraLayouts').then(m => { extraLayoutFn.value = m.layoutExtraMindScene }, () => undefined)
   }
 }, { immediate: true })
-const ungrouped = computed(() => reviewing.value
-  ? props.terminals!.layoutTerminals(base.value, grid.value!, props.results && new Set(props.results.map(task => task.id)), props.index, props.cardFontSize)
-  : layoutOutline(display.value, foldsInView.value, {
-    spacing: spacing.value, layout: props.layout, cardSize: props.cardSize,
-    mindAlign: props.mindAlign, mindLayout: props.mindLayout, flextree: flextreeFn.value, extraLayout: extraLayoutFn.value,
-    index: scopedCompletion.value ? undefined : props.index, completed: scopedCompletion.value,
-    cardWidth: props.cardWidth, cardHeight: props.cardHeight, cardFontSize: props.cardFontSize,
-    hideProjectHeading: Boolean(props.hideProjectHeading && !props.results),
-    dependencies: props.dagreLayout ?? props.outlineProjections?.dependencyLayout,
-  }))
-const completionGroups = computed(() => reviewing.value || display.value.filtered || (props.mindLayout && props.mindLayout !== 'right') ? undefined : groupCompletedNodes(ungrouped.value))
+const ungrouped = computed(() => layoutOutline(display.value, foldsInView.value, {
+  spacing: spacing.value, layout: 'mind', cardSize: props.cardSize,
+  mindAlign: props.mindAlign, mindLayout: props.mindLayout, flextree: flextreeFn.value, extraLayout: extraLayoutFn.value,
+  index: scopedCompletion.value ? undefined : props.index, completed: scopedCompletion.value,
+  cardWidth: props.cardWidth, cardHeight: props.cardHeight, cardFontSize: props.cardFontSize,
+  hideProjectHeading: Boolean(props.hideProjectHeading && !props.results),
+}))
+const completionGroups = computed(() => display.value.filtered || (props.mindLayout && props.mindLayout !== 'right') ? undefined : groupCompletedNodes(ungrouped.value))
 const scene = computed(() => completionGroups.value
   ? props.folds.columns.value?.project(ungrouped.value, revealedColumns.value, completionGroups.value) ?? ungrouped.value
   : ungrouped.value)
-const diagramKey = computed(() => props.layout + ':' + base.value.root)
+const diagramKey = computed(() => 'mind:' + base.value.root)
 const positionScope = computed(() => props.results ? null : diagramKey.value)
 const zoomControlRequest = shallowRef<{ focus?: () => boolean }>()
 const camera = useMindCamera(scene, active, inlineKey, () => props.motion, () => props.theme, positionScope, props.positions, {
@@ -156,7 +146,6 @@ const camera = useMindCamera(scene, active, inlineKey, () => props.motion, () =>
   hover: () => dragged.value ? undefined : hoveredTopic.value,
   index: () => props.index,
   cardFontSize: () => props.cardFontSize,
-  selectedEdge: () => edgePopover.value && { fromKey: edgePopover.value.fromKey, toKey: edgePopover.value.toKey },
 })
 const { viewport, canvas, visible, viewportX, viewportWidth, bounds, dragging, zoom, origin, extent, frame, poses, ghosts, faded, pulseStart, flowing, tracedNodes } = camera
 const lodMode = computed(() => zoom.value < .55 && !inline.value)
@@ -181,12 +170,6 @@ function reusableCard(node: MindNode): CardAppearance | undefined {
   const state = stateFor(node)
   return state && tracedNodes.value.has(key) ? `${state}:traced` : state
 }
-let filteredDiagram: { key: string; position: CanvasPosition } | undefined
-watch(() => [props.layout, base.value.root, Boolean(props.results)] as const, ([layout], [previous, root, filtered]) => {
-  if (layout === previous) return
-  hoveredTopic.value = undefined
-  filteredDiagram = props.terminals?.syncLeavesPosition(layout, previous, root, filtered, Boolean(props.results), diagramKey.value, filteredDiagram, camera)
-})
 function firstResultNode() {
   for (const n of scene.value.nodes.values()) if (n.width && n.topic.task && !n.topic.context) return n
 }
@@ -197,7 +180,7 @@ watch([() => props.results, () => Boolean(props.outlineProjections)], ([results,
     requestAnimationFrame(() => { if (props.results === results && !props.selected && scene.value.nodes.has(n.topic.key)) void camera.reveal(n.topic.key) })
 }, { flush: 'post' })
 const ruler = computed(() => {
-  if (!props.showLevels || reviewing.value || (props.layout === 'mind' && (scene.value.columns.length < 2 || (props.mindLayout && props.mindLayout !== 'right')))) return
+  if (!props.showLevels || scene.value.columns.length < 2 || (props.mindLayout && props.mindLayout !== 'right')) return
   const contentTop = origin.value.y + 83 * zoom.value - frame.value.top
   if (contentTop <= 66) return
   const top = Math.max(58, Math.round(contentTop - 26))
@@ -210,8 +193,7 @@ const ruler = computed(() => {
 })
 const activeTopic = computed(() => scene.value.nodes.get(active.value)?.topic)
 const activeTask = computed(() => activeTopic.value?.task)
-const hasOverlays = computed(() => Boolean(overviewOpen.value || help.value || chooser.value || pendingDeletion.value ||
-  edgePopover.value || (menuAnchor.value && activeTopic.value) || (markAnchor.value && activeTask.value)))
+const hasOverlays = computed(() => Boolean(chooser.value || pendingDeletion.value || (markAnchor.value && activeTask.value)))
 const locked = computed(() => busy.value || props.changing)
 function groupForTask(key: string) {
   const group = completionGroups.value?.byTask.get(key)
@@ -221,7 +203,7 @@ function completedCount(key: string) {
   const group = groupForTask(key)
   return group && completedCollectKey(group, active.value, hoveredTopic.value, visibleKeys.value) === key ? group.members.length : 0
 }
-function closeMenu() { ++menuRequest; menuAnchor.value = undefined; markAnchor.value = undefined; edgePopover.value = undefined }
+function closeMenu() { ++menuRequest; menuAnchor.value = undefined; markAnchor.value = undefined }
 function revealCompleted(key: string) {
   const group = scene.value.foldedTasks?.get(key)
   if (group) revealedColumns.value = new Set([...revealedColumns.value, group])
@@ -261,10 +243,10 @@ function focusTopic(id: number, focus = true) {
   return true
 }
 const mindState: MindState = {
-  props, emit: emit as (event: string, ...args: unknown[]) => void, camera, base, display, scene, diagramKey, reviewing, solo,
+  props, emit: emit as (event: string, ...args: unknown[]) => void, camera, base, display, scene, diagramKey, solo,
   active, activeTopic, activeTask, selectedKeys, revealedColumns, resizing, inline, openingInline, InlineTopicForm, text,
   busy, error, conflict, help, overviewOpen, chooser, pendingDeletion, menuContent, menuAnchor, markContent, markAnchor,
-  edgePopover, edgeHover, notice, dragged, drop, dragPoint, promoteState, hoveredTopic, openedForDrag, marquee, groupForTask, choose, revealCompleted,
+  notice, dragged, drop, dragPoint, promoteState, hoveredTopic, openedForDrag, marquee, groupForTask, choose, revealCompleted,
   focusTopic, focusViewport, closeMenu, invalidateInlineOpening,
   setInlineRequest: req => { inlineRequest = req }, getInlineRequest: () => inlineRequest,
   nextMenuRequest: () => ++menuRequest, getMenuRequest: () => menuRequest,
@@ -274,16 +256,13 @@ const loadCtrl = () => ctrl.value ? Promise.resolve(ctrl.value)
 const act = <K extends keyof MindController>(fn: K, ...args: unknown[]) =>
   void (ctrl.value ? (ctrl.value[fn] as (...a: unknown[]) => unknown)(...args) : loadCtrl().then(c => (c?.[fn] as ((...a: unknown[]) => unknown) | undefined)?.(...args)))
 
-watch(() => [props.selected, props.branch, props.projectId, props.layout] as const, async (cur, prev) => {
-  const already = localReveal?.task === cur[0] && cur[1] === prev[1] && cur[2] === prev[2] && cur[3] === prev[3]
-  if (props.terminals && (cur[3] === 'leaves' || prev[3] === 'leaves')) {
-    await props.terminals.syncLeavesRoute(cur, prev, Boolean(props.positions.get(positionScope.value)), Boolean(props.results),
-      diagramKey.value, filteredDiagram, () => { filteredDiagram = undefined }, already, sweepRoute, camera, () => props.layout, () => active.value)
-  } else sweepRoute(!already)
+watch(() => [props.selected, props.branch, props.projectId] as const, (cur, prev) => {
+  const already = localReveal?.task === cur[0] && cur[1] === prev[1] && cur[2] === prev[2]
+  sweepRoute(!already)
 }, { flush: 'post' })
-watch(() => [props.layout, props.branch, props.projectId], () => { selectedKeys.value = undefined })
+watch(() => [props.branch, props.projectId], () => { selectedKeys.value = undefined })
 watch(scene, (next, previous) => {
-  if (!next.nodes.has(active.value) && (reviewing.value || previous.nodes.get(active.value)?.completed)) {
+  if (!next.nodes.has(active.value) && previous.nodes.get(active.value)?.completed) {
     const focused = document.activeElement?.getAttribute('data-mind-key') === active.value
     active.value = next.root.topic.key
     if (focused) void nextTick(focusViewport)
@@ -291,13 +270,11 @@ watch(scene, (next, previous) => {
   if (selectedKeys.value && [...selectedKeys.value].some(key => !next.nodes.has(key))) {
     selectedKeys.value = new Set([...selectedKeys.value].filter(key => next.nodes.has(key)))
   }
-  if (edgePopover.value && !findDependencyLinksBetween(next.links, edgePopover.value.fromKey, edgePopover.value.toKey).length) {
-    edgePopover.value = undefined
-  }
 })
 function dismissOutside(event: PointerEvent) {
-  if (event.target instanceof Element && !event.target.closest('.mind-menu-list, .mark-popover, .edge-popover, .topic-more, .mind-complete, .mind-react, .mind-priority, .marker-add')) closeMenu()
+  if (event.target instanceof Element && !event.target.closest('.mind-menu-list, .mark-popover, .topic-more, .mind-complete, .mind-priority, .marker-chip, .marker-add')) closeMenu()
 }
+watch(zoom, () => { if (menuOpen.value) closeMenu() })
 onMounted(() => {
   void loadCtrl().then(c => c?.resumeInline())
   sweepRoute(!props.resumePosition || !props.positions.get(positionScope.value))
@@ -305,13 +282,13 @@ onMounted(() => {
     sizeObserver = new ResizeObserver(([entry]) => { viewWidth.value = entry.contentRect.width })
     sizeObserver.observe(viewport.value)
   }
-  window.addEventListener('pointerdown', dismissOutside)
+  window.addEventListener('pointerdown', dismissOutside, true)
 })
 onBeforeUnmount(() => {
   invalidateInlineOpening()
   ctrl.value?.dispose()
   sizeObserver?.disconnect()
-  window.removeEventListener('pointerdown', dismissOutside)
+  window.removeEventListener('pointerdown', dismissOutside, true)
 })
 watch([diagramKey, () => !!props.results], ([scope, filtered], [previousScope, wasFiltered]) => {
   ctrl.value?.stopDrag()
@@ -350,23 +327,11 @@ function onExtentClick(event: MouseEvent) {
       return
     }
   }
-  if (!camera.wasDrag() && !inline.value && !(event.target as Element | null)?.closest('[data-mind-key],button,form,.edge-popover') &&
-    hasDependencyLinks(scene.value.links)) {
-    act('pickEdge', event)
-    return
-  }
   act('blank', event)
-}
-function onExtentPointerMove(event: PointerEvent) {
-  if (props.layout === 'map' || hasDependencyLinks(scene.value.links)) {
-    ctrl.value?.hoverEdge(event)
-  } else if (edgeHover.value) {
-    edgeHover.value = false
-  }
 }
 const connectCanvas = (el: Element | ComponentPublicInstance | null) => { canvas.value = el instanceof HTMLCanvasElement ? el : undefined }
 const stateFor = (node: MindNode) => node.topic.task ? taskState(node.topic.task, props.index) : undefined
-const isTerminal = (node: MindNode) => Boolean(node.topic.task && !base.value.topics.get(node.topic.key)?.children.length)
+const isLeafTopic = (node: MindNode) => Boolean(node.topic.task && !base.value.topics.get(node.topic.key)?.children.length)
 function boxStyle(node: MindNode): CSSProperties {
   const p = camera.coordinates(node), box = camera.cardBox(node)
   const x = node.progress ? Math.max(p.x, viewportX.value+scene.value.margin) : p.x + box.x - node.x
@@ -378,9 +343,7 @@ function boxStyle(node: MindNode): CSSProperties {
 }
 function description(node: MindNode) {
   if (!node.topic.task) return
-  const s = t(statusLabels[stateFor(node)!])
-  return reviewing.value && node.topic.origin ? s + ' · ' + node.topic.origin.path
-    : props.layout === 'mind' && isTerminal(node) ? s + ' · ' + t('末端任务') : s
+  return t(statusLabels[stateFor(node)!])
 }
 function finishedTopic(id: number) {
   const task = topicKey(id), key = scene.value.foldedTasks?.get(task) ?? task
@@ -395,6 +358,19 @@ const zoomTo = (value: number) => (showZoom(), camera.setZoom(value))
 const zoomBy = (step: number) => zoomTo(zoom.value + step)
 const fit = () => (showZoom(), camera.fit())
 const cardCoverURL = (task: Task) => task.coverImageId ? workspaceResourceURL(`/api/tasks/${task.id}/images/${task.coverImageId}?preview=1`) : ''
+function plainNotePreview(raw?: string): string {
+  if (!raw) return ''
+  const cleaned = raw
+    .replace(/(^|\s)#{1,6}\s+/g, '$1')
+    .replace(/(^|\s)[-*+]\s+\[[ xX]\]\s+/g, '$1')
+    .replace(/(^|\s)[-*+]\s+/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cleaned || raw
+}
 defineExpose({
   beforeLeave: () => ctrl.value ? ctrl.value.beforeLeave() : true,
   inlineOpening: openingInline,
@@ -411,20 +387,21 @@ defineExpose({
 </script>
 
 <template>
-  <section class="mind-shell" :aria-label="t(diagramViewLabels[layout].region)">
+  <section class="mind-shell" :aria-label="t(diagramViewLabels.mind.region)">
     <div class="mind-stage" :data-background="background">
       <div ref="viewport" class="mind-scroll" :class="{ dragging }" data-testid="mind-scroll"
-        :data-layout="layout" :data-mind-layout="mindLayout || 'right'" :data-moving="!!poses" :data-pulsing="pulseStart !== undefined"
-        :data-flowing="flowing || undefined" :data-lod="lodMode || undefined" :data-edge-hover="edgeHover || undefined"
+        data-layout="mind" :data-mind-layout="mindLayout || 'right'" :data-moving="!!poses" :data-pulsing="pulseStart !== undefined"
+        :data-flowing="flowing || undefined" :data-lod="lodMode || undefined"
+        :data-single-key-shortcuts="singleKeyShortcuts === false ? 'false' : undefined"
         :aria-busy="!!openingInline || undefined"
         :data-drag-preview="dragPoint ? (promoteState?.ready ? 'root' : drop ? 'target' : 'free') : undefined"
-        tabindex="0" role="tree" :aria-multiselectable="!reviewing" :aria-label="t(diagramViewLabels[layout].tree)"
+        tabindex="0" role="tree" aria-multiselectable="true" :aria-label="t(diagramViewLabels.mind.tree)"
         :aria-owns="cardSlots.treeOrder"
         @keydown="acceptKey" @beforepaste="ctrl?.pasteBranch($event)" @paste="ctrl ? ctrl.pasteBranch($event) : act('pasteBranch', $event)"
         @pointerdown="onViewportPointerDown"
         @click.self="onExtentClick"
         @dragover="act('handleBranchDrag', $event)" @dragleave="act('leaveCanvasDrag', $event)" @drop="act('handleBranchDrag', $event)">
-        <div class="mind-extent" role="presentation" :style="{ width: extent.width+'px', height: extent.height+'px' }" @click="onExtentClick" @pointermove="onExtentPointerMove" @pointerleave="edgeHover = false">
+        <div class="mind-extent" role="presentation" :style="{ width: extent.width+'px', height: extent.height+'px' }" @click="onExtentClick">
           <canvas :ref="connectCanvas" class="mind-ink" aria-hidden="true"></canvas>
           <div class="mind-plane" role="presentation" :style="{ width: scene.width+'px', height: scene.height+'px',
             transform: 'translate3d('+origin.x+'px,'+origin.y+'px,0) scale('+zoom+')' }">
@@ -449,15 +426,14 @@ defineExpose({
                   'being-dragged': dragged?.source === node.topic.key || dragged?.keys.has(node.topic.key) }"
                 :id="'canvas-' + node.topic.key" :data-state="stateFor(node)" :data-mind-key="node.topic.key" :data-task="node.topic.task?.id" data-testid="mind-node"
                 :data-in-flow="tracedNodes.has(node.topic.key) || undefined"
-                :data-terminal="isTerminal(node) || undefined"
                 :data-drop="drop?.key === node.topic.key ? drop.intent : undefined"
                 tabindex="-1" role="treeitem" :aria-level="node.layer" :aria-posinset="node.step" :aria-setsize="node.siblings"
                 :aria-label="node.topic.task ? node.topic.title : undefined"
                 :aria-description="description(node)"
-                :aria-expanded="!reviewing && canFold(node) ? Boolean(node.children.length) : undefined"
-                :aria-selected="isSelected(node.topic.key)" :draggable="!reviewing && !!node.topic.task && !busy && !changing && !inline"
+                :aria-expanded="canFold(node) ? Boolean(node.children.length) : undefined"
+                :aria-selected="isSelected(node.topic.key)" :draggable="!!node.topic.task && !busy && !changing && !inline"
                 @click="act('selectNode', $event, node)"
-                @dblclick.stop.prevent="node.topic.task && (reviewing ? emit('details', node.topic.task.id) : act('rename', node.topic.task))"
+                @dblclick.stop.prevent="node.topic.task && act('rename', node.topic.task)"
                 @contextmenu.prevent.stop="act('openActions', node.topic.key, $event)"
                 @dragstart="act('startDrag', $event, node)" @dragend="ctrl?.stopDrag()">
                 <template v-if="node.topic.task">
@@ -496,8 +472,8 @@ defineExpose({
                           <button type="button" class="mind-inspect" tabindex="-1" :aria-label="inspectLabel" :title="inspectLabel + ' · I'" :disabled="busy"
                             @click.stop="act('inspectCard', node.topic.task.id)"><Icon name="panel" :size="13" /></button>
                           <button type="button" class="mind-inspect topic-more" tabindex="-1" :aria-label="moreTopicLabel"
-                            :title="moreTopicLabel + ' · ' + shortcutLabel('Shift', 'F10')" :aria-expanded="menuOpen && !menuAnchor?.statusOnly" :disabled="busy"
-                            @click.stop="act('openActions', node.topic.key, $event)"><Icon name="menu" :size="13" /></button>
+                            :title="moreTopicLabel + ' · ' + shortcutLabel('Shift', 'F10')" :aria-expanded="active === node.topic.key && !!menuAnchor && !menuAnchor.statusOnly" :disabled="busy"
+                            @click.stop="act('openActions', node.topic.key, $event)"><Icon name="more" :size="14" /></button>
                         </template>
                       </span>
                     </span>
@@ -518,29 +494,28 @@ defineExpose({
                     :aria-label="t('添加表情标记')" :disabled="locked"
                     @click.stop="act('openMarks', node.topic.key, $event)">+</button>
                 </div>
-                <span v-if="!reviewing && hasCardPreview(node.topic.task)" class="mind-preview"
-                  :title="node.topic.task!.noteSnippet || t('查看备注与图片')" @click.stop="emit('details', node.topic.task!.id)">
+                <span v-if="hasCardPreview(node.topic.task)" class="mind-preview"
+                  :title="plainNotePreview(node.topic.task!.noteSnippet) || t('查看备注与图片')" @click.stop="emit('details', node.topic.task!.id)">
                   <img v-if="node.topic.task!.coverImageId" class="mind-preview-thumb" :src="cardCoverURL(node.topic.task!)" alt="" loading="lazy" decoding="async">
                   <span v-if="node.topic.task!.imageCount" class="mind-preview-count">{{ t('{count}图', { count: node.topic.task!.imageCount }) }}</span>
-                  <span v-if="node.topic.task!.noteSnippet" class="mind-preview-note">{{ node.topic.task!.noteSnippet }}</span>
+                  <span v-if="node.topic.task!.noteSnippet" class="mind-preview-note">{{ plainNotePreview(node.topic.task!.noteSnippet) }}</span>
                   <Icon v-if="node.topic.task!.hasLink" class="mind-preview-link" name="external" :size="11" />
                 </span>
-                <button v-if="layout === 'mind' && !inline && isTerminal(node)" type="button" class="mind-quick-add terminal-mark" tabindex="-1"
+                <button v-if="!inline && isLeafTopic(node)" type="button" class="mind-quick-add" tabindex="-1"
                   :aria-label="t('快捷添加子主题') + ' ' + node.topic.title" :title="t('添加子任务') + ' · Tab'"
                   @click.stop="act('start', 'child', node.topic.key)"><Icon name="plus" :size="11" /></button>
-                <span v-if="reviewing && node.topic.origin" class="terminal-origin" :title="node.topic.origin.path">{{ node.topic.origin.parent }}</span>
                 <span v-if="node.progress?.count" class="lane-progress" :class="{ complete: !results && node.progress.done === node.progress.count }">
                   {{ results ? t('{count} 项', { count: node.progress.count }) : t('{done} / {count} 完成', { done: node.progress.done, count: node.progress.count }) }}
                 </span>
               </div>
-              <button v-if="!reviewing && !inline && node.topic.task" class="mind-resize" type="button" tabindex="-1"
+              <button v-if="!inline && node.topic.task" class="mind-resize" type="button" tabindex="-1"
                 :aria-label="t('统一调整导图卡片{axis}', { axis: t('宽度') })" :title="t('拖动调整全部卡片{axis}，双击恢复默认', { axis: t('宽度') })"
                 @pointerdown.stop.prevent="act('beginResize', $event, node)"
                 @dblclick.stop="act('resizeCard', 'x', node.topic.key, null)" />
               <span v-if="resizing && resizing.id === node.topic.task?.id"
                 class="mind-width-preview" aria-hidden="true"
                 :style="{ left: resizing.size+'px' }"><span>{{ resizing.size }} px</span></span>
-              <button v-if="!reviewing && !inline && !display.filtered && canFold(node)"
+              <button v-if="!inline && !display.filtered && canFold(node)"
                 class="mind-fold" type="button" tabindex="-1" :class="{ closed: !node.children.length }"
                 :aria-expanded="!!node.children.length"
                 :aria-label="foldLabel(node)" :title="foldLabel(node)"
@@ -558,11 +533,11 @@ defineExpose({
                 <Icon name="panel" :size="13" />
               </button>
               <button v-if="!node.topic.task && !node.completed && !inline && active === node.topic.key" type="button" class="topic-more"
-                :aria-label="moreTopicLabel" :title="moreTopicLabel + ' · ' + shortcutLabel('Shift', 'F10')" :aria-expanded="menuOpen && !menuAnchor?.statusOnly"
+                :aria-label="moreTopicLabel" :title="moreTopicLabel + ' · ' + shortcutLabel('Shift', 'F10')" :aria-expanded="active === node.topic.key && !!menuAnchor && !menuAnchor.statusOnly"
                 @click.stop="act('openActions', node.topic.key, $event)">
-                <Icon name="menu" :size="15" />
+                <Icon name="more" :size="15" />
               </button>
-              <button v-if="!inline && !results && node.progress?.count === 0 && node.topic.projectId === projectId"
+              <button v-if="!inline && !results && node.progress?.count === 0"
                 type="button" class="text-button mind-first-task" :disabled="changing || busy || !!openingInline"
                 @click.stop="act('start', 'child', node.topic.key)">
                 <Icon name="plus" :size="14" />{{ t('添加首个任务') }}
@@ -578,17 +553,13 @@ defineExpose({
       <div v-if="ruler" class="flow-ruler" aria-hidden="true" :style="{ top: ruler.top+'px', opacity: ruler.opacity }">
         <div v-for="column in ruler.items" :key="column.rank" class="flow-column"
           :style="{ transform: 'translateX(' + Math.round(origin.x + column.left * zoom - frame.left) + 'px)' }">
-          <Icon v-if="column.rank === 0" :name="layout === 'map' ? 'arrow' : 'branch'" :size="14" />
-          {{ layout === 'map' ? (column.rank === 0 ? t('起点') : t('依赖层 {n}', { n: column.rank + 1 })) : (column.rank === 0 ? t('主主题') : t('子主题 {n}', { n: column.rank })) }}
+          <Icon v-if="column.rank === 0" name="branch" :size="14" />
+          {{ column.rank === 0 ? t('主主题') : t('子主题 {n}', { n: column.rank }) }}
         </div>
       </div>
 
       <CanvasZoomControls :zoom :request="zoomControlRequest" :overview-open="overviewOpen"
         @step="zoomBy" @set="zoomTo" @fit="fit" @overview="act('toggleOverview')" @dismiss="focusViewport" />
-      <div v-if="reviewing && !scene.columns.length" class="terminal-empty">
-        <span role="status">{{ t(results ? '没有匹配的末端任务' : '还没有末端任务') }}</span>
-        <button v-if="results" type="button" class="text-button" @click="emit('clearFilters')">{{ t('重置筛选') }}</button>
-      </div>
       <div v-if="error && !chooser && !pendingDeletion" class="mind-error" role="alert">
         {{ error }}
         <button v-if="conflict" class="text-button" :disabled="busy" @click="ctrl?.getInlineEditor()?.keepDraft()">{{ t('保留草稿并读取最新版本') }}</button>
@@ -597,6 +568,23 @@ defineExpose({
     </div>
     <span class="sr-only" role="status" aria-live="polite">{{ selectedKeys?.size ? t('已选 {count} 张卡片', { count: selectedKeys.size }) : notice }}</span>
 
+    <Transition name="overview-panel" @before-leave="el => el.setAttribute('inert', '')">
+      <CanvasOverview v-if="overviewOpen" :scene :frame :origin :zoom :extent :theme
+        @pan="camera.panTo" @close="act('closeOverview')" />
+    </Transition>
+    <Transition name="task-menu" @before-leave="el => el.setAttribute('aria-hidden', 'true')">
+      <component :is="menuContent" v-if="menuAnchor && activeTopic && ctrl" :key="String(menuAnchor.statusOnly)"
+        :anchor="menuAnchor" :topic="activeTopic" :graph="base" :focused-task="branch"
+        :branches="ctrl.moveRoots().length" :changing="changing"
+        :inherited="ctrl.inherited()" :can-fold-completed="ctrl.canFoldCompleted()"
+        @details="ctrl.showDetails" @locate="(id: number) => ctrl!.menuEmit('locateInDiagram', id)"
+        @move="ctrl.openMove" @status="ctrl.setStatus"
+        @marks="ctrl.menuMarks" @fold-completed="ctrl.foldCompleted()" @add="ctrl.start" @rename="ctrl.rename()"
+        @focus-branch="ctrl.focusBranch" @copy="ctrl.copyBranch" @copy-link="ctrl.copyDeepLink" @clone="ctrl.cloneBranch"
+        @start-focus="(id: number) => ctrl!.menuEmit('startFocus', id)"
+        @edit-project="(id: number) => ctrl!.menuEmit('editProject', id)" @close="ctrl.closeActions"
+        @delete="(task: Task) => { pendingDeletion = task; error = ''; closeMenu() }" />
+    </Transition>
     <MindOverlays v-if="hasOverlays && ctrl" :ctrl />
   </section>
 </template>

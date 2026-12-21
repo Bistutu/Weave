@@ -399,7 +399,7 @@ test('UI examples reuse the app colors, copy the card and play the shared transi
   const longTitle = (await cards.last().locator('.mind-label').boundingBox())!
   expect(longTitle.height).toBeGreaterThan(shortTitle.height)
   const completed = page.locator('#states [data-state="done"]')
-  await expect(completed).toHaveCSS('background-color', 'rgb(238, 248, 241)')
+  await expect(completed).toHaveCSS('background-color', 'rgb(233, 246, 238)')
   await expect(completed.locator('.mind-label')).toHaveCSS('text-decoration-line', 'none')
   await page.getByRole('button', { name: '复制卡片示例' }).click()
   await expect(page.getByRole('status')).toHaveText('已复制')

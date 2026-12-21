@@ -14,6 +14,10 @@ function cancel(event: Event) {
   if (!props.busy) emit('close')
 }
 
+function onBackdropPointerDown(event: PointerEvent) {
+  if (!props.busy && event.target === dialog.value) emit('close')
+}
+
 function save(event: KeyboardEvent) {
   if (!props.keyboardSave || props.busy || !isSaveShortcut(event)) return
   const form = event.currentTarget as HTMLFormElement
@@ -25,13 +29,13 @@ function save(event: KeyboardEvent) {
 </script>
 
 <template>
-  <dialog ref="dialog" class="editor-dialog" :aria-labelledby="titleId" @cancel="cancel">
+  <dialog ref="dialog" class="editor-dialog" :aria-labelledby="titleId" @cancel="cancel" @pointerdown="onBackdropPointerDown">
     <form class="editor-form" @keydown="save" @submit.prevent="emit('submit')">
       <header class="editor-header">
         <h2 :id="titleId">{{ title }}</h2>
         <button v-if="closeOnly && cancelLabel" type="button" class="button quiet"
           :disabled="busy" @click="emit('close')">{{ cancelLabel }}</button>
-        <button v-else type="button" class="icon-button" :aria-label="t('关闭')"
+        <button v-else type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'"
           :disabled="busy" @click="emit('close')"><Icon name="close" :size="17" /></button>
       </header>
       <div class="editor-body"><slot /></div>
@@ -72,10 +76,10 @@ function save(event: KeyboardEvent) {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 13px var(--editor-inset) 9px;
+  padding: 13px var(--editor-inset) 10px;
   border-bottom: 1px solid var(--ui-line-subtle);
 }
-.editor-header h2 { min-width: 0; overflow-wrap: anywhere; font-size: 17px; font-weight: 660; }
+.editor-header h2 { min-width: 0; overflow-wrap: anywhere; font-size: 15.5px; font-weight: 650; }
 .editor-header .button { flex: none; min-height: 30px; }
 .editor-body {
   padding: 10px var(--editor-inset) 12px;

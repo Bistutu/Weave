@@ -163,7 +163,7 @@ func run() error {
 		}
 		settingsBG, _ := windowBackground(*profile)
 		app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Name: "settings", Title: "设置", Width: 704, Height: 484, MinWidth: 410, MinHeight: 330,
+			Name: "settings", Title: "设置", Width: 820, Height: 580, MinWidth: 520, MinHeight: 380,
 			URL: active.Page(url.Values{"window": {"settings"}}), BackgroundColour: settingsBG,
 			DefaultContextMenuDisabled: true,
 		})

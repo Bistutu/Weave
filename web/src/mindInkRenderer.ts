@@ -12,7 +12,6 @@ import type { DragPromoteState } from './canvasDrop'
 import { appendInkArrow, clipInkArea, denseInkArea, linkInView, linkTipOffset, openInkSurface, releaseInkSurface, retainedInkArea, sparseInkArea } from './canvasInk'
 import type { InkInputs, InkRaster } from './canvasInk'
 import type { LodPalette } from './canvasLod'
-import { findDependencyLinksBetween } from './edgeHitTest'
 import type { Ghost, PaintedLink, RunningCanvasMotion } from './canvasMotion'
 import type { CameraFrame } from './useMindCamera'
 
@@ -457,8 +456,8 @@ export function createMindInkRenderer(host: InkRendererHost) {
     const traced = linkPaths(tracedLinks(traceState.links, host.traceKey.value, data), clip)
     paintLinkPaths(ctx, traced, true)
     if (selectedEdge) {
-      const picked = findDependencyLinksBetween(data.links, selectedEdge.fromKey, selectedEdge.toKey)
-      if (picked.length) paintLinkPaths(ctx, linkPaths(movingLinks(picked as FlowLink[], data), clip), true, 2.2)
+      const picked = data.links.filter(link => link.style !== 'hierarchy' && link.from.topic.key === selectedEdge.fromKey && link.to.topic.key === selectedEdge.toKey)
+      if (picked.length) paintLinkPaths(ctx, linkPaths(movingLinks(picked, data), clip), true, 2.2)
     }
     ctx.globalAlpha = 1
     animator?.paintMotionEffects(ctx, traced, start, streamActive ? host.flowStart.value : undefined, host.visible.value, traceState.nodes,

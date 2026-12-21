@@ -23,6 +23,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   switchView: [view: WorkspaceView]
+  toggleSidebar: []
   jumpToProject: [projectId: number]
   jumpToTask: [taskId: number]
   createTask: []
@@ -70,6 +71,7 @@ const staticItems = computed(() => buildStaticCommandItems({
   mindLayout: props.mindLayout,
   t,
   switchView: view => emit('switchView', view),
+  toggleSidebar: () => emit('toggleSidebar'),
   jumpToProject: id => emit('jumpToProject', id),
   jumpToTask: id => emit('jumpToTask', id),
   createTask: () => emit('createTask'),
@@ -106,6 +108,11 @@ watch(flatItems, items => {
 })
 
 watch(query, () => { activeIndex.value = 0 })
+
+function clearQuery() {
+  query.value = ''
+  void nextTick(() => input.value?.focus({ preventScroll: true }))
+}
 
 function execute(item: CommandItem) {
   recentIds.value = recordRecentCommand(localStorage, item.id)
@@ -176,7 +183,14 @@ onMounted(() => {
           aria-expanded="true" aria-controls="cmdp-listbox"
           :aria-activedescendant="activeItem ? 'cmdp-opt-' + activeIndex : undefined"
           :aria-label="t('搜索命令、视图、项目或任务')" :placeholder="t('输入命令、视图、项目或任务…')" maxlength="140">
-        <kbd aria-hidden="true">Esc</kbd>
+        <button v-if="query" type="button" class="icon-button cmdp-clear" :aria-label="t('清空搜索')" :title="t('清空搜索')"
+          @click="clearQuery">
+          <Icon name="close" :size="13" />
+        </button>
+        <button type="button" class="icon-button cmdp-close" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'"
+          @click="emit('close')">
+          <Icon name="close" :size="16" />
+        </button>
       </div>
       <div ref="list" id="cmdp-listbox" class="cmdp-list" role="listbox" :aria-label="t('命令列表')">
         <template v-if="sections.length">
@@ -196,6 +210,11 @@ onMounted(() => {
         </template>
         <p v-else class="cmdp-empty" role="status">{{ t('没有匹配的命令或任务') }}</p>
       </div>
+      <footer class="cmdp-footer" aria-hidden="true">
+        <span><kbd>↑</kbd><kbd>↓</kbd> {{ t('选择') }}</span>
+        <span><kbd>↵</kbd> {{ t('确认') }}</span>
+        <span><kbd>Esc</kbd> {{ t('关闭') }}</span>
+      </footer>
     </div>
   </div>
 </template>
@@ -210,6 +229,7 @@ onMounted(() => {
   align-items: flex-start;
   padding: min(14vh, 96px) 16px 24px;
   background: var(--ui-scrim);
+  animation: cmdp-scrim-in var(--panel-enter-time) ease both;
 }
 .cmdp-dialog {
   width: min(560px, 100%);
@@ -221,12 +241,20 @@ onMounted(() => {
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
+  animation: cmdp-dialog-in var(--panel-enter-time) var(--motion-ease) both;
+}
+[data-motion="reduced"] .cmdp-scrim,
+[data-motion="reduced"] .cmdp-dialog { animation: none; }
+@keyframes cmdp-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cmdp-dialog-in {
+  from { opacity: 0; transform: translateY(8px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .cmdp-input-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 10px 10px 10px 14px;
   border-bottom: 1px solid var(--ui-line-subtle);
   color: var(--ui-muted);
 }
@@ -239,7 +267,26 @@ onMounted(() => {
   color: var(--ui-ink);
   font-size: 14px;
 }
-.cmdp-input-row kbd, .cmdp-item kbd {
+.cmdp-input-row input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.cmdp-clear {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ui-control);
+  color: var(--ui-muted);
+}
+.cmdp-clear:hover { background: var(--ui-hover); color: var(--ui-ink); }
+.cmdp-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-muted);
+}
+.cmdp-close:hover { background: var(--ui-hover); color: var(--ui-ink); }
+.cmdp-item kbd,
+.cmdp-footer kbd {
   flex: none;
   padding: 2px 6px;
   border: 1px solid var(--ui-line);
@@ -311,5 +358,25 @@ onMounted(() => {
   text-align: center;
   color: var(--ui-muted);
   font-size: 13px;
+}
+.cmdp-footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--ui-line-subtle);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+.cmdp-footer span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cmdp-footer kbd {
+  padding: 0 4px;
+  font-size: 10.5px;
+  line-height: 1.5;
 }
 </style>

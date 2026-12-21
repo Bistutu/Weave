@@ -15,20 +15,24 @@ import type { TaskWrite } from './taskUndo'
 const rowStride = 38
 const rowOverscan = 10
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   graph: Outline
   index: TaskIndex
   projects: ReadonlyMap<number, Project>
   visibleTasks?: readonly Task[]
   selected: number | null
   busy: boolean
+  singleKeyShortcuts?: boolean
   create: (batch: TaskBatch, published?: () => void) => Promise<Change>
   writeTask: (task: Task, mutation: TaskWrite) => Promise<Change | undefined>
-}>()
+}>(), {
+  singleKeyShortcuts: true,
+})
 
 const emit = defineEmits<{
   select: [id: number | null]
   details: [id: number]
+  toggleDetails: [id: number]
   locate: [id: number]
   status: [task: Task, status: Status]
 }>()
@@ -58,6 +62,14 @@ const inlineError = ref('')
 
 const visibleSet = computed(() => props.visibleTasks ? new Set(props.visibleTasks.map(item => item.id)) : undefined)
 const rows = computed(() => flattenOutlineRows(props.graph, props.index, collapsed.value, visibleSet.value))
+const defaultCreateProject = computed(() => {
+  const rootTopic = props.graph.topics.get(props.graph.root)
+  if (rootTopic?.projectId) return props.projects.get(rootTopic.projectId)
+  for (const project of props.projects.values()) {
+    if (!project.archived) return project
+  }
+  return props.projects.values().next().value
+})
 const rowIndex = computed(() => buildOutlineRowIndex(rows.value))
 
 const draftAnchorIndex = computed(() => {
@@ -74,6 +86,7 @@ interface VisibleOutlineEntry {
   state?: State
   inherited: boolean
   isDraftAnchor: boolean
+  hasDivider: boolean
 }
 
 const scrollBand = computed(() => Math.floor(scrollTop.value / rowStride) * rowStride)
@@ -114,6 +127,7 @@ const visibleRows = computed<VisibleOutlineEntry[]>(() => {
       state: task ? taskState(task, props.index) : undefined,
       inherited: task ? inheritsCompletion(task, props.index) : false,
       isDraftAnchor: idx === draftIdx,
+      hasDivider: row.kind === 'project' && idx > 0,
     }
   }
   return out
@@ -156,6 +170,16 @@ watch(rows, list => {
   }
 }, { immediate: true })
 
+function isRowSelected(row: OutlineRow) {
+  return row.task ? props.selected === row.task.id : props.selected === null && activeKey.value === row.key
+}
+
+function selectRow(row: OutlineRow) {
+  activeKey.value = row.key
+  if (row.task) emit('select', row.task.id)
+  else if (props.selected !== null) emit('select', null)
+}
+
 function revealRowIndex(idx: number) {
   const el = scroller.value
   if (!el || idx < 0) return
@@ -172,6 +196,7 @@ function focusRow(key: string) {
   const idx = rowIndex.value.get(key)
   const row = idx !== undefined ? rows.value[idx] : undefined
   if (row?.task) emit('select', row.task.id)
+  else if (row && props.selected !== null) emit('select', null)
   if (idx !== undefined) revealRowIndex(idx)
   void nextTick(() => {
     const el = tree.value?.querySelector<HTMLElement>(`[data-outline-key="${key}"]`)
@@ -227,6 +252,22 @@ function openCreate(row: OutlineRow, relation: 'child' | 'sibling') {
   focusDraftInput()
 }
 
+function openEmptyCreate() {
+  if (props.busy || saving.value) return
+  const project = defaultCreateProject.value
+  if (!project) return
+  inlineError.value = ''
+  editing.value = {
+    mode: 'create',
+    anchorKey: '__empty__',
+    projectId: project.id,
+    parentId: 0,
+    depth: 0,
+  }
+  draftTitle.value = ''
+  focusDraftInput()
+}
+
 function openRename(row: OutlineRow) {
   if (!row.task || props.busy || saving.value) return
   inlineError.value = ''
@@ -240,7 +281,7 @@ function cancelEdit() {
   editing.value = undefined
   draftTitle.value = ''
   inlineError.value = ''
-  if (target) focusRow(target)
+  if (target && target !== '__empty__') focusRow(target)
 }
 
 async function commitEdit() {
@@ -273,7 +314,7 @@ async function commitEdit() {
       const created = change.tasks?.[0]
       editing.value = undefined
       if (created) focusTask(created.id)
-      else focusRow(current.anchorKey)
+      else if (current.anchorKey !== '__empty__') focusRow(current.anchorKey)
     }
   } catch (error) {
     inlineError.value = error instanceof Error ? error.message : t('保存失败，请重试。')
@@ -297,6 +338,11 @@ function onInputKeydown(event: KeyboardEvent) {
 
 function onRowKeydown(event: KeyboardEvent, row: OutlineRow) {
   if (event.defaultPrevented || isComposing(event) || editing.value) return
+  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && row.task) {
+    event.preventDefault()
+    openRename(row)
+    return
+  }
   if (event.metaKey || event.ctrlKey || event.altKey) return
   const k = event.key
   if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'Home' || k === 'End' || k === 'ArrowLeft' || k === 'ArrowRight') {
@@ -306,7 +352,7 @@ function onRowKeydown(event: KeyboardEvent, row: OutlineRow) {
     else if (step.focusKey) focusRow(step.focusKey)
     return
   }
-  if (k === ' ' && row.hasChildren) {
+  if (k === ' ' && row.hasChildren && !row.foldLocked) {
     event.preventDefault()
     toggleFold(row.key)
     return
@@ -326,13 +372,21 @@ function onRowKeydown(event: KeyboardEvent, row: OutlineRow) {
     openRename(row)
     return
   }
+  if (!props.singleKeyShortcuts || event.shiftKey) return
   const lower = k.toLowerCase()
   if (lower === 'd' && row.task && !props.busy && !inheritsCompletion(row.task, props.index)) {
     event.preventDefault()
     emit('status', row.task, toggledCompletion(row.task.status))
   } else if (lower === 'i' && row.task) {
     event.preventDefault()
-    emit('details', row.task.id)
+    emit('toggleDetails', row.task.id)
+  }
+}
+
+function rollupClass(rollup: NonNullable<OutlineRow['rollup']>) {
+  return {
+    complete: rollup.total > 0 && rollup.done === rollup.total,
+    blocked: rollup.blocked > 0 && rollup.done < rollup.total,
   }
 }
 
@@ -344,8 +398,8 @@ defineExpose({ focusTask })
     <div class="outline-sheet">
       <div v-if="inlineError" class="outline-error" role="alert">{{ inlineError }}</div>
       <div v-if="rows.length" ref="tree" class="outline-tree outline-tree-virtual" :style="{ height: totalHeight + 'px' }" role="tree" :aria-label="t('任务大纲')">
-        <div v-for="{ row, top, state, inherited } in visibleRows" :key="row.key"
-          class="outline-row outline-row-virtual" :class="[`is-${row.kind}`, { selected: row.task ? selected === row.task.id : activeKey === row.key }]"
+        <div v-for="{ row, top, state, inherited, hasDivider } in visibleRows" :key="row.key"
+          class="outline-row outline-row-virtual" :class="[`is-${row.kind}`, { selected: isRowSelected(row), 'has-divider': hasDivider }]"
           :style="{ '--outline-depth': row.depth, transform: 'translateY(' + top + 'px)' }"
           :data-outline-key="row.key"
           :data-task="row.task?.id"
@@ -353,22 +407,30 @@ defineExpose({ focusTask })
           role="treeitem"
           :aria-level="row.depth + 1"
           :aria-expanded="row.hasChildren ? !row.collapsed : undefined"
-          :aria-selected="row.task ? selected === row.task.id : activeKey === row.key"
+          :aria-selected="isRowSelected(row)"
           :tabindex="activeKey === row.key ? 0 : -1"
-          @click="row.task ? (activeKey = row.key, emit('select', row.task.id)) : (activeKey = row.key)"
+          @click="selectRow(row)"
           @dblclick="row.task && openRename(row)"
           @keydown="onRowKeydown($event, row)">
-          <button v-if="row.hasChildren" type="button" class="outline-fold" tabindex="-1"
+          <button v-if="row.hasChildren && !row.foldLocked" type="button" class="outline-fold" tabindex="-1"
             :aria-label="t(row.collapsed ? '展开' : '折叠') + ' ' + (row.task?.title ?? row.project?.name ?? '')"
             @click.stop="toggleFold(row.key)">
             <Icon name="chevron" :size="13" :class="{ open: !row.collapsed }" />
           </button>
+          <span v-else-if="row.hasChildren" class="outline-fold-locked" aria-hidden="true">
+            <Icon name="chevron" :size="13" class="open" />
+          </span>
           <span v-else class="outline-fold-spacer" aria-hidden="true"></span>
 
           <template v-if="row.kind === 'project' && row.project">
             <span class="project-glyph" :data-color="row.project.color"><Icon name="project" :size="13" /></span>
             <span class="outline-project-name">{{ row.project.name }}</span>
-            <span v-if="row.rollup" class="outline-rollup">{{ row.rollup.done }}/{{ row.rollup.total }}</span>
+            <span class="outline-meta">
+              <span v-if="row.rollup" class="outline-rollup" :class="rollupClass(row.rollup)"
+                :title="t('已完成 {done} / {total} 项子任务', { done: row.rollup.done, total: row.rollup.total })">
+                {{ row.rollup.done }}/{{ row.rollup.total }}
+              </span>
+            </span>
             <span class="outline-row-actions">
               <button type="button" class="icon-button" tabindex="-1" :aria-label="t('添加子任务')" :title="t('添加子任务') + ' · Tab'"
                 @click.stop="openCreate(row, 'child')"><Icon name="plus" :size="14" /></button>
@@ -402,7 +464,8 @@ defineExpose({ focusTask })
               <span v-if="row.task.priority" class="outline-priority" :data-priority="row.task.priority">
                 {{ t(priorityLabels[row.task.priority]) }}
               </span>
-              <span v-if="row.rollup" class="outline-rollup" :title="t('已完成 {done} / {total} 项子任务', { done: row.rollup.done, total: row.rollup.total })">
+              <span v-if="row.rollup" class="outline-rollup" :class="rollupClass(row.rollup)"
+                :title="t('已完成 {done} / {total} 项子任务', { done: row.rollup.done, total: row.rollup.total })">
                 {{ row.rollup.done }}/{{ row.rollup.total }}
               </span>
               <span v-if="row.task.owner" class="outline-owner">{{ row.task.owner }}</span>
@@ -422,7 +485,7 @@ defineExpose({ focusTask })
         <div v-if="editing?.mode === 'create' && draftTop >= 0" class="outline-row outline-row-virtual is-draft"
           :style="{ '--outline-depth': editing.depth, transform: 'translateY(' + draftTop + 'px)' }">
           <span class="outline-fold-spacer" aria-hidden="true"></span>
-          <span class="outline-draft-dot" aria-hidden="true"><Icon name="todo" :size="14" /></span>
+          <span class="outline-draft-dot" aria-hidden="true"><Icon name="todo" :size="15" /></span>
           <form class="outline-inline-form" @submit.prevent="commitEdit">
             <input ref="draftInput" v-model="draftTitle" type="text" maxlength="140"
               :aria-label="t('新任务标题')" :placeholder="t('输入任务标题后按回车创建…')" :disabled="saving"
@@ -431,7 +494,21 @@ defineExpose({ focusTask })
         </div>
       </div>
       <div v-else class="outline-empty">
-        <p>{{ t('当前范围暂无可显示的大纲条目。') }}</p>
+        <div v-if="editing?.mode === 'create' && editing.anchorKey === '__empty__'" class="outline-row is-draft outline-empty-draft">
+          <span class="outline-draft-dot" aria-hidden="true"><Icon name="todo" :size="15" /></span>
+          <form class="outline-inline-form" @submit.prevent="commitEdit">
+            <input ref="draftInput" v-model="draftTitle" type="text" maxlength="140"
+              :aria-label="t('新任务标题')" :placeholder="t('输入任务标题后按回车创建…')" :disabled="saving"
+              @keydown="onInputKeydown" @blur="commitEdit">
+          </form>
+        </div>
+        <template v-else>
+          <span class="outline-empty-icon" aria-hidden="true"><Icon name="outline" :size="24" /></span>
+          <p>{{ t('当前范围暂无可显示的大纲条目。') }}</p>
+          <button v-if="defaultCreateProject" type="button" class="button quiet" :disabled="busy" @click="openEmptyCreate">
+            <Icon name="plus" :size="15" />{{ t('新建任务') }}
+          </button>
+        </template>
       </div>
     </div>
   </section>
@@ -443,7 +520,7 @@ defineExpose({ focusTask })
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 58px 24px 48px;
+  padding: 8px 12px 48px;
   background: var(--ui-paper);
   scrollbar-width: thin;
 }
@@ -460,6 +537,7 @@ defineExpose({ focusTask })
   font-size: 12.5px;
 }
 .outline-tree {
+  --outline-indent: 24px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -469,17 +547,36 @@ defineExpose({ focusTask })
   display: block;
 }
 .outline-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
   height: 36px;
   min-height: 36px;
-  padding: 5px 10px 5px calc(10px + var(--outline-depth, 0) * 24px);
+  padding: 5px 10px 5px calc(10px + var(--outline-depth, 0) * var(--outline-indent, 24px));
   border-radius: var(--ui-radius-card);
   color: var(--ui-ink);
   cursor: default;
   contain: layout style;
   transition: background-color .12s ease;
+}
+.outline-row::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  left: 20px;
+  width: calc(var(--outline-depth, 0) * var(--outline-indent, 24px));
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--ui-line) 0 1px,
+    transparent 1px var(--outline-indent, 24px)
+  );
+  opacity: .72;
+}
+[data-theme="dark"] .outline-row::before {
+  opacity: .85;
 }
 .outline-row-virtual {
   position: absolute;
@@ -488,12 +585,26 @@ defineExpose({ focusTask })
   right: 0;
 }
 .outline-row.is-project {
-  font-weight: 600;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  font-weight: 650;
   color: var(--ui-ink);
 }
-.outline-row.is-project:first-child { margin-top: 0; }
+.outline-row.is-project.has-divider::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 10px;
+  right: 10px;
+  height: 1px;
+  background: var(--ui-line-subtle);
+  pointer-events: none;
+}
 .outline-row:hover { background: var(--ui-hover); }
 .outline-row.selected { background: var(--ui-selection); }
+.outline-row.selected:hover { background: color-mix(in srgb, var(--ui-selection) 92%, var(--ui-brand)); }
+.outline-row.selected[data-state="done"] { background: var(--ui-done-selected); }
+.outline-row.selected[data-state="done"]:hover { background: color-mix(in srgb, var(--ui-done-selected) 92%, var(--ui-done)); }
 .outline-row:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
 .outline-fold {
   flex: none;
@@ -509,9 +620,22 @@ defineExpose({ focusTask })
   color: var(--ui-muted);
   cursor: pointer;
 }
-.outline-fold:hover { background: var(--ui-control); color: var(--ui-ink); }
-.outline-fold svg { transition: transform .15s var(--motion-ease); }
-.outline-fold svg.open { transform: rotate(90deg); }
+.outline-fold:hover { background: color-mix(in srgb, var(--ui-ink) 9%, transparent); color: var(--ui-ink); }
+[data-theme="dark"] .outline-fold:hover { background: color-mix(in srgb, #ffffff 12%, transparent); }
+.outline-fold svg,
+.outline-fold-locked svg { transition: transform .15s var(--motion-ease); }
+.outline-fold svg.open,
+.outline-fold-locked svg.open { transform: rotate(90deg); }
+.outline-fold-locked {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--ui-muted);
+  opacity: .42;
+}
 .outline-fold-spacer { flex: none; width: 20px; height: 20px; }
 .outline-check {
   flex: none;
@@ -533,8 +657,18 @@ defineExpose({ focusTask })
 .outline-check[data-state="review"] { color: var(--ui-review); }
 .outline-check[data-state="done"] { color: var(--ui-done); }
 .outline-check[data-state="blocked"] { color: var(--ui-blocked); }
-.outline-check:disabled { opacity: .55; cursor: default; }
-.outline-project-name { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outline-check:hover:not(:disabled) { background: color-mix(in srgb, var(--state-color, var(--ui-ink)) 12%, transparent); }
+.outline-check:disabled { opacity: .74; cursor: default; }
+.outline-project-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: -.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .outline-title {
   flex: 1;
   min-width: 0;
@@ -544,7 +678,11 @@ defineExpose({ focusTask })
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.outline-title.done { color: var(--ui-done-title); text-decoration: line-through; text-decoration-color: var(--ui-line); }
+.outline-title.done {
+  color: var(--ui-done-title);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--ui-done-title) 45%, transparent);
+}
 .outline-meta {
   flex: none;
   display: inline-flex;
@@ -552,10 +690,18 @@ defineExpose({ focusTask })
   gap: 6px;
 }
 .outline-state-pill {
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
   border-radius: var(--ui-radius-xs);
-  font-size: 11px;
-  font-weight: 500;
+  border: 1px solid color-mix(in srgb, var(--state-color, currentColor) 28%, transparent);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+[data-theme="dark"] .outline-state-pill {
+  border-color: color-mix(in srgb, var(--state-color, currentColor) 32%, transparent);
 }
 .outline-state-pill[data-state="doing"] { background: var(--ui-tint-doing); color: var(--ui-doing); }
 .outline-state-pill[data-state="waiting"] { background: var(--ui-tint-waiting); color: var(--ui-waiting); }
@@ -563,19 +709,62 @@ defineExpose({ focusTask })
 .outline-state-pill[data-state="done"] { background: var(--ui-tint-done); color: var(--ui-done); }
 .outline-state-pill[data-state="blocked"] { background: var(--ui-tint-blocked); color: var(--ui-blocked); }
 .outline-priority {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--ui-radius-xs);
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.outline-priority[data-priority="urgent"] {
+  background: var(--ui-prio-urgent-bg);
+  color: var(--ui-prio-urgent);
+  border-color: color-mix(in srgb, var(--ui-prio-urgent) 22%, transparent);
+}
+.outline-priority[data-priority="high"] {
+  background: var(--ui-prio-high-bg);
+  color: var(--ui-prio-high);
+  border-color: color-mix(in srgb, var(--ui-prio-high) 22%, transparent);
+}
+.outline-priority[data-priority="medium"] {
+  background: var(--ui-prio-medium-bg);
+  color: var(--ui-prio-medium);
+  border-color: color-mix(in srgb, var(--ui-prio-medium) 22%, transparent);
+}
+.outline-priority[data-priority="low"] {
+  background: var(--ui-prio-low-bg);
+  color: var(--ui-prio-low);
+  border-color: color-mix(in srgb, var(--ui-prio-low) 20%, transparent);
+}
+.outline-rollup {
+  display: inline-flex;
+  align-items: center;
   padding: 1px 6px;
   border-radius: var(--ui-radius-xs);
-  font-size: 11px;
-  font-weight: 550;
-}
-.outline-priority[data-priority="urgent"] { background: var(--ui-prio-urgent-bg); color: var(--ui-prio-urgent); }
-.outline-priority[data-priority="high"] { background: var(--ui-prio-high-bg); color: var(--ui-prio-high); }
-.outline-priority[data-priority="medium"] { background: var(--ui-prio-medium-bg); color: var(--ui-prio-medium); }
-.outline-priority[data-priority="low"] { background: var(--ui-prio-low-bg); color: var(--ui-prio-low); }
-.outline-rollup {
-  font-size: 11px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--ui-ink) 5%, transparent);
   color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+[data-theme="dark"] .outline-rollup {
+  background: color-mix(in srgb, #ffffff 7%, transparent);
+}
+.outline-rollup.complete {
+  background: var(--ui-tint-done);
+  color: var(--ui-done);
+  border-color: color-mix(in srgb, var(--ui-done) 24%, transparent);
+}
+.outline-rollup.blocked {
+  background: var(--ui-tint-blocked);
+  color: var(--ui-blocked);
+  border-color: color-mix(in srgb, var(--ui-blocked) 24%, transparent);
 }
 .outline-owner {
   max-width: 88px;
@@ -589,6 +778,8 @@ defineExpose({ focusTask })
   flex: none;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
+  min-width: 76px;
   gap: 2px;
   opacity: 0;
   transition: opacity .12s ease;
@@ -597,6 +788,13 @@ defineExpose({ focusTask })
 .outline-row.selected .outline-row-actions,
 .outline-row:focus-within .outline-row-actions { opacity: 1; }
 .outline-row-actions .icon-button { width: 24px; height: 24px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
+.outline-row-actions .icon-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-ink) 9%, transparent);
+  color: var(--ui-ink);
+}
+[data-theme="dark"] .outline-row-actions .icon-button:hover:not(:disabled) {
+  background: color-mix(in srgb, #ffffff 12%, transparent);
+}
 .outline-inline-form { flex: 1; min-width: 0; }
 .outline-inline-form input {
   width: 100%;
@@ -607,6 +805,45 @@ defineExpose({ focusTask })
   color: var(--ui-ink);
   font-size: 14px;
 }
-.outline-draft-dot { color: var(--ui-todo); display: inline-flex; align-items: center; }
-.outline-empty { padding: 48px 16px; text-align: center; color: var(--ui-muted); font-size: 13.5px; }
+.outline-draft-dot {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-todo);
+}
+.outline-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--ui-muted);
+  font-size: 13.5px;
+}
+.outline-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--ui-radius-panel);
+  background: var(--ui-control);
+  color: var(--ui-brand);
+}
+.outline-empty-draft {
+  width: 100%;
+  max-width: 520px;
+}
+@media (hover: none) {
+  .outline-row-actions { opacity: 1; }
+}
+@media (max-width: 760px) {
+  .outline-view { padding: 4px 4px 36px; }
+  .outline-tree { --outline-indent: 16px; }
+  .outline-row { gap: 6px; padding-right: 6px; }
+  .outline-row-actions { min-width: 0; }
+}
 </style>

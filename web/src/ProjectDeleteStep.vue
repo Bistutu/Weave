@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import EditorDialog from './EditorDialog.vue'
 import { ApiError, message } from './api'
 import { projectWrites } from './projectWrites'
+import { shortcutLabel } from './shortcuts'
 import { t } from './locale'
 import type { Change, Project } from './model'
 import type { ProjectUndo } from './taskUndo'
@@ -13,6 +14,7 @@ const input = ref<HTMLInputElement>()
 const submitButton = ref<HTMLButtonElement>()
 const confirmText = ref('')
 const pending = ref(false)
+const undoKey = shortcutLabel('CmdOrCtrl', 'Z')
 const needsTypedConfirm = () => props.taskCount > 0
 const canDelete = () => !needsTypedConfirm() || /^(?:删除|delete)$/i.test(confirmText.value.trim())
 onMounted(() => (needsTypedConfirm() ? input.value : submitButton.value)?.focus({ preventScroll: true }))
@@ -39,7 +41,7 @@ async function confirmRemoval() {
 <template>
   <EditorDialog :title="t('删除项目')" :busy="pending" keyboard-save @submit="confirmRemoval" @close="emit('close')">
     <div class="delete-project-step">
-      <p class="delete-summary">{{ taskCount ? t('「{name}」及其 {count} 项任务将移到回收站，可按 ⌘Z 撤销或在回收站恢复。', { name: project.name, count: taskCount }) : t('「{name}」将移到回收站，可按 ⌘Z 撤销或在回收站恢复。', { name: project.name }) }}</p>
+      <p class="delete-summary">{{ taskCount ? t('「{name}」及其 {count} 项任务将移到回收站，可按 {undo} 撤销或在回收站恢复。', { name: project.name, count: taskCount, undo: undoKey }) : t('「{name}」将移到回收站，可按 {undo} 撤销或在回收站恢复。', { name: project.name, undo: undoKey }) }}</p>
       <label v-if="needsTypedConfirm()" class="field">
         <span>{{ t('输入「删除」以确认') }}</span>
         <input ref="input" :value="confirmText" maxlength="20" autocomplete="off" :placeholder="t('删除')"

@@ -1,0 +1,156 @@
+/* Unified Menu & Submenu Primitive */
+.ui-menu {
+  position: fixed;
+  z-index: 40;
+  padding: 5px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow-menu);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-scrollbar) transparent;
+}
+.ui-menu--anchored {
+  position: absolute;
+}
+.ui-submenu {
+  position: fixed;
+  z-index: 41;
+  min-width: 156px;
+}
+.ui-menu-host {
+  display: contents;
+}
+.ui-menu-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color .1s ease, color .1s ease;
+}
+.ui-menu-icon {
+  grid-column: 1;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--ui-icon-muted);
+  transition: color .1s ease;
+}
+.ui-menu-label {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-menu-trailing {
+  grid-column: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ui-muted);
+}
+.ui-menu-item:hover:not(:disabled),
+.ui-menu-item[data-submenu-open="true"] {
+  background: var(--ui-hover);
+}
+.ui-menu-item:hover:not(:disabled) .ui-menu-icon,
+.ui-menu-item[data-submenu-open="true"] .ui-menu-icon {
+  color: var(--ui-ink);
+}
+.ui-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+.ui-menu-item[aria-checked="true"],
+.ui-menu-item[aria-pressed="true"] {
+  background: var(--ui-selection);
+  color: var(--ui-brand);
+  font-weight: 600;
+}
+.ui-menu-item[aria-checked="true"] .ui-menu-icon,
+.ui-menu-item[aria-pressed="true"] .ui-menu-icon,
+.ui-menu-item[aria-checked="true"] .ui-menu-trailing,
+.ui-menu-item[aria-pressed="true"] .ui-menu-trailing {
+  color: var(--ui-brand);
+}
+.ui-menu-item[data-state] .ui-menu-icon {
+  color: var(--state-color);
+}
+.ui-menu-item[data-state]:hover:not(:disabled),
+.ui-menu-item[data-state][data-submenu-open="true"] {
+  background: var(--state-tint);
+}
+.ui-menu-item[data-state]:hover:not(:disabled) .ui-menu-icon,
+.ui-menu-item[data-state][data-submenu-open="true"] .ui-menu-icon {
+  color: var(--state-color);
+}
+.ui-menu-item[data-state][aria-checked="true"],
+.ui-menu-item[data-state][aria-pressed="true"] {
+  color: var(--state-color);
+  background: var(--state-tint);
+  font-weight: 600;
+}
+.ui-menu-item[data-state][aria-checked="true"] .ui-menu-icon,
+.ui-menu-item[data-state][aria-pressed="true"] .ui-menu-icon,
+.ui-menu-item[data-state][aria-checked="true"] .ui-menu-trailing,
+.ui-menu-item[data-state][aria-pressed="true"] .ui-menu-trailing {
+  color: var(--state-color);
+}
+.ui-menu-item.danger,
+.ui-menu-item.danger-text {
+  color: var(--ui-danger);
+}
+.ui-menu-item.danger .ui-menu-icon,
+.ui-menu-item.danger-text .ui-menu-icon {
+  color: var(--ui-danger);
+}
+.ui-menu-item.danger:hover:not(:disabled),
+.ui-menu-item.danger-text:hover:not(:disabled) {
+  background: var(--ui-danger-tint);
+  color: var(--ui-danger-hover);
+}
+.ui-menu-item.danger:hover:not(:disabled) .ui-menu-icon,
+.ui-menu-item.danger-text:hover:not(:disabled) .ui-menu-icon {
+  color: var(--ui-danger-hover);
+}
+.ui-menu-rule {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--ui-line-subtle);
+}
+.ui-menu-heading {
+  padding: 4px 8px 3px;
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+.ui-menu-back {
+  color: var(--ui-muted);
+  font-weight: 560;
+}
+.ui-menu-status-hint {
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--state-color, var(--ui-muted));
+}
+[data-motion="reduced"] .ui-menu,
+[data-motion="reduced"] .ui-menu-item {
+  animation: none;
+  transition: none;
+}

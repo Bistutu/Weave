@@ -2,11 +2,11 @@ import { nextTick } from 'vue'
 import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { ApiError, message } from './api.ts'
 import { inheritsCompletion } from './completion.ts'
-import { tText as t } from './localeText.ts'
 import { parseView } from './model.ts'
 import type { Change, Filter, Project, Status, Task, TaskIndex, TopicMoveGroup, ViewState } from './model.ts'
 import { projectKey, topicKey } from './outline.ts'
 import type { Outline } from './outline.ts'
+import { isDailyWorkspaceView } from './workspaceViews.ts'
 import type { MainWorkspaceView, WorkspaceView } from './workspaceViews.ts'
 import type { HistoryCommand, HistoryStep, TaskMarks, TaskUndo, TaskWrite } from './taskUndo.ts'
 import type { CommitTask, createTaskHistoryReplay, TaskWriteModule } from './taskHistoryReplay.ts'
@@ -58,6 +58,7 @@ export interface AppActionHost {
   inspector: Ref<{ taskId: number; destinationInDiagram: (branch?: number | null) => Partial<ViewState> | undefined } | undefined>
   selected?: ComputedRef<Task | undefined>
   settingsOpen?: Ref<boolean>
+  shortcutsOpen?: Ref<boolean>
   editor?: ShallowRef<EditorState | undefined>
   openingEditor?: { value: boolean }
   rememberDialogFocus?: () => void
@@ -69,12 +70,10 @@ export interface AppActionHost {
   captureViewFocus: () => () => boolean
   canRestoreFocus: (focused: Element | null) => boolean
   loadOutlineProjections: () => Promise<void>
-  hasTerminals: () => boolean
-  loadTerminals: () => Promise<void>
-  reviewOrigin: () => ViewState | undefined
+  lastFilterableView?: () => WorkspaceView
   rememberLeavingView: (next: ViewState['view']) => void
   previousView: (view: MainWorkspaceView) => ViewState | undefined
-  switchView: (view: WorkspaceView, terminalBranch?: number) => Promise<void>
+  switchView: (view: WorkspaceView) => Promise<void>
   reviewingRelatedTask: (id: number) => boolean
   navigate: (fields: Partial<ViewState>, replace?: boolean) => void
   navigateScope: (filter: Filter, projectId: number | null, follow?: () => boolean) => Promise<void>
@@ -144,7 +143,8 @@ export async function runFocusTaskResult(ctx: AppActionHost, id: number, replace
 export async function runNavigateScope(ctx: AppActionHost, filter: Filter, projectId: number | null, follow?: () => boolean) {
   if (!await ctx.leaveCanvas() || follow && !follow()) return
   ctx.detailsOpen.value = false
-  ctx.navigate({ filter, priority: '', project: projectId, branch: null, owner: '', query: '', task: null })
+  const nextView = projectId === null && isDailyWorkspaceView(ctx.state.view) ? (ctx.lastFilterableView?.() ?? 'mind') : undefined
+  ctx.navigate({ ...(nextView ? { view: nextView } : {}), filter, priority: '', project: projectId, branch: null, owner: '', query: '', task: null })
   ctx.closePopups()
   if (follow) {
     const ready = ctx.captureViewFocus()
@@ -231,12 +231,9 @@ export async function runLocateInDiagram(ctx: AppActionHost, id: number) {
       ctx.searchOpen.value = false
       ctx.navigate({ view: 'mind', project: task?.projectId ?? ctx.state.project, branch: null, task: id })
     }
-  } else if (ctx.state.view === 'leaves') await ctx.switchView('mind')
-  else if (!await ctx.leaveCanvas()) return
-  if (ctx.state.view !== 'leaves') {
-    ctx.detailsOpen.value = false
-    await runFocusTaskResult(ctx, id)
-  }
+  } else if (!await ctx.leaveCanvas()) return
+  ctx.detailsOpen.value = false
+  await runFocusTaskResult(ctx, id)
 }
 
 export async function runAttachDroppedImages(ctx: AppActionHost, id: number, files: File[]) {
@@ -298,23 +295,12 @@ export async function runReplayTaskChange(
   await cached.fn(history, command)
 }
 
-export async function runSwitchView(ctx: AppActionHost, view: WorkspaceView, terminalBranch?: number) {
+export async function runSwitchView(ctx: AppActionHost, view: WorkspaceView) {
   if (ctx.state.view === view) { ctx.closePopups(); return }
   if (!await ctx.leaveCanvas()) return
-  if (view === 'leaves' && !ctx.hasTerminals()) {
-    const canEnter = ctx.captureViewFocus()
-    try { await ctx.loadTerminals() }
-    catch { ctx.notice(t('暂时无法打开末端任务，请重试。')); return }
-    if (!canEnter()) return
-  }
   const from = ctx.state.view
   ctx.detailsOpen.value = false
-  const review = (from === 'leaves' || view === 'leaves') && from !== 'board' && view !== 'board'
-  if (view === 'leaves') {
-    const branch = terminalBranch ?? ctx.state.branch
-    const project = terminalBranch ? ctx.index.value.tasks.get(terminalBranch)?.projectId ?? ctx.state.project : ctx.state.project
-    ctx.navigate({ view, branch, project })
-  } else if (view === 'today' || view === 'review' || view === 'timeline') {
+  if (view === 'today' || view === 'review' || view === 'timeline') {
     ctx.searchOpen.value = false
     ctx.navigate({ view, branch: null, task: null })
   } else if (view === 'outline') {
@@ -325,12 +311,10 @@ export async function runSwitchView(ctx: AppActionHost, view: WorkspaceView, ter
     ctx.navigate({ ...(destination ?? parseView('')), view })
     ctx.resumed.value = view !== 'board' && Boolean(destination)
   } else {
-    if (from === 'leaves') ctx.searchOpen.value = false
-    ctx.navigate({ ...(ctx.reviewOrigin() ?? {}), view })
+    ctx.navigate({ view })
   }
   ctx.checkRoute()
   ctx.closePopups()
-  if (review) await nextTick(() => ctx.mind.value?.focusCanvas())
 }
 
 export async function runChangeMarks(ctx: AppActionHost, task: Task, marks: TaskMarks) {
@@ -358,7 +342,7 @@ export async function runAcceptImages(
 }
 
 export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
-  if (ctx.state.view === 'board' || ctx.state.view === 'today' || ctx.state.view === 'review') {
+  if (ctx.state.view === 'board' || ctx.state.view === 'today' || ctx.state.view === 'review' || ctx.state.view === 'timeline') {
     const task = ctx.state.task
     ctx.selectTask(null)
     const canRestore = ctx.captureViewFocus()
@@ -388,7 +372,7 @@ export async function runSearchConfirm(ctx: AppActionHost, id?: number) {
   } else ctx.selectTask(id)
 }
 
-export function runRestore(ctx: AppActionHost, savedReview: string | undefined) {
+export function runRestore(ctx: AppActionHost) {
   ctx.closeOptions()
   ctx.resumed.value = false
   const target = parseView(location.search)
@@ -396,7 +380,6 @@ export function runRestore(ctx: AppActionHost, savedReview: string | undefined) 
   if (target.view !== ctx.state.view) ctx.detailsOpen.value = false
   Object.assign(ctx.state, target)
   ctx.checkRoute()
-  return savedReview
 }
 
 export async function runToggleOptions(ctx: AppActionHost, optionsOpen: Ref<boolean>, focusButton: () => void) {
@@ -408,6 +391,15 @@ export async function runToggleOptions(ctx: AppActionHost, optionsOpen: Ref<bool
 }
 
 export async function runOpenHelp(ctx: AppActionHost) {
+  if (ctx.openingEditor?.value || ctx.settingsOpen?.value) return
+  if (ctx.shortcutsOpen) {
+    if (ctx.shortcutsOpen.value) { ctx.shortcutsOpen.value = false; return }
+    if (!await ctx.leaveCanvas()) return
+    ctx.rememberDialogFocus?.()
+    ctx.closePopups()
+    ctx.shortcutsOpen.value = true
+    return
+  }
   const diagram = ctx.mind.value
   if (!diagram || !await diagram.beforeLeave()) return
   ctx.closePopups()
@@ -480,29 +472,29 @@ export async function runLazyImageDrop(
 }
 
 export async function runOpenSettings(ctx: AppActionHost) {
-  if (ctx.openingEditor?.value || ctx.settingsOpen?.value || !await ctx.leaveCanvas()) return
+  if (ctx.openingEditor?.value || ctx.settingsOpen?.value || ctx.shortcutsOpen?.value || !await ctx.leaveCanvas()) return
   const follow = ctx.captureViewFocus()
   const host = typeof window !== 'undefined' && ('webkit' in window || '_wails' in window)
     ? await import('./desktopHost.ts').catch(() => undefined) : undefined
-  if (!follow() || ctx.openingEditor?.value || ctx.editor?.value || ctx.settingsOpen?.value) return
+  if (!follow() || ctx.openingEditor?.value || ctx.editor?.value || ctx.settingsOpen?.value || ctx.shortcutsOpen?.value) return
   ctx.rememberDialogFocus?.(); ctx.closePopups()
   if (!host?.openNativeSettings() && ctx.settingsOpen) ctx.settingsOpen.value = true
 }
 
 export async function runOpenEditor(ctx: AppActionHost, request: ProjectEditorRequest | TaskEditorRequest) {
-  if (ctx.openingEditor?.value || ctx.editor?.value || ctx.settingsOpen?.value) return
+  if (ctx.openingEditor?.value || ctx.editor?.value || ctx.settingsOpen?.value || ctx.shortcutsOpen?.value) return
   if (ctx.openingEditor) ctx.openingEditor.value = true
   try {
-    if (!await ctx.leaveCanvas() || ctx.isDisposed() || ctx.settingsOpen?.value) return
+    if (!await ctx.leaveCanvas() || ctx.isDisposed() || ctx.settingsOpen?.value || ctx.shortcutsOpen?.value) return
     let value: EditorState
     if (request.type === 'task') {
       const { openTaskForm } = await ctx.loadTaskEditor!()
-      if (ctx.isDisposed() || ctx.settingsOpen?.value) return
+      if (ctx.isDisposed() || ctx.settingsOpen?.value || ctx.shortcutsOpen?.value) return
       const pid = request.projectId
       const form = await openTaskForm(pid ?? ctx.state.project ?? ctx.mind.value?.activeProjectId?.() ?? null,
         pid ? undefined : ctx.index.value.tasks.get(ctx.state.branch ?? 0),
         pid ? undefined : ctx.selected?.value, request.task?.id)
-      if (ctx.isDisposed() || ctx.settingsOpen?.value) { form.draft.release(); return }
+      if (ctx.isDisposed() || ctx.settingsOpen?.value || ctx.shortcutsOpen?.value) { form.draft.release(); return }
       value = { ...request, ...form }
     } else value = request
     ctx.rememberDialogFocus?.(); ctx.closePopups(); if (ctx.editor) ctx.editor.value = value

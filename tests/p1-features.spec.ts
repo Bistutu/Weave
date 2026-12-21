@@ -39,7 +39,7 @@ test('Today Focus, Weekly Review, and custom Saved Views CRUD work end-to-end', 
   await nav.getByRole('button', { name: '今日焦点' }).click()
   const daily = page.getByTestId('daily-focus-view')
   await expect(daily).toBeVisible()
-  await expect(daily.getByText('可执行末端')).toBeVisible()
+  await expect(daily.getByText('就绪任务')).toBeVisible()
 
   // Switch to Weekly Review
   await daily.getByRole('tab', { name: '本周回顾' }).click()
@@ -69,7 +69,7 @@ test('Flextree compact alignment centers parent and anchors smoothly on fold/unf
   const settings = page.getByRole('dialog', { name: '设置' })
   await settings.getByRole('tab', { name: '画布' }).click()
   await settings.getByLabel('导图对齐').selectOption('compact')
-  await settings.getByRole('button', { name: '完成', exact: true }).click()
+  await settings.getByRole('button', { name: '关闭', exact: true }).click()
 
   // In compact Flextree mode, parent task 2 centers vertically on children 3 & 4 (lower than child 3 top)
   await expect.poll(async () => (await page.locator('[data-task="2"]').boundingBox())!.y).toBeGreaterThan(
@@ -208,13 +208,16 @@ test('Project archive/unarchive and Settings local safe snapshot history work cl
   await expect(settings.locator('.settings-snapshots')).toContainText('.parallel')
 })
 
-test('Dependency Graph (view=map) renders cleanly with async Sugiyama/Dagre layout', async ({ app, page }) => {
-  await openMap(page, app, '?project=1')
-  const cards = page.locator('.mind-node[data-task]')
-  expect(await cards.count()).toBeGreaterThanOrEqual(3)
-  const b1 = (await page.locator('[data-task="1"]').boundingBox())!
-  const b2 = (await page.locator('[data-task="2"]').boundingBox())!
-  const b3 = (await page.locator('[data-task="3"]').boundingBox())!
-  expect(b2.x).toBeGreaterThan(b1.x + b1.width)
-  expect(b3.x).toBeGreaterThan(b2.x + b2.width)
+test('legacy view=map falls back cleanly to Task Map while preserving task dependency blockers', async ({ app, page }) => {
+  await gotoPage(page, app + '/?view=map&project=1')
+  const diagram = page.getByTestId('mind-scroll')
+  await expect(diagram).toHaveAttribute('data-ready', 'true')
+  await expect(diagram).toHaveAttribute('data-layout', 'mind')
+  const blocked = page.locator('[data-task="3"]')
+  await expect(blocked).toHaveAttribute('data-state', 'blocked')
+  await blocked.click()
+  await page.keyboard.press('i')
+  const inspector = page.getByRole('complementary', { name: '任务详情' })
+  await expect(inspector).toContainText('前置任务')
+  await expect(inspector).toContainText('实现浏览器翻译入口')
 })

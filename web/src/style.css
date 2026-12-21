@@ -112,39 +112,7 @@
 .sidebar-help:hover { background: var(--ui-hover); color: var(--ui-brand); }
 .project-item[data-project-drop="before"] { box-shadow: 0 -2px var(--ui-focus); }
 .project-item[data-project-drop="after"] { box-shadow: 0 2px var(--ui-focus); }
-.project-menu {
-  position: fixed;
-  z-index: 30;
-  width: min(184px, calc(100vw - 16px));
-  max-height: calc(100dvh - 16px);
-  overflow: auto;
-  padding: 6px;
-  border: 1px solid var(--ui-line);
-  border-radius: 11px;
-  background: var(--ui-paper);
-  box-shadow: var(--ui-shadow-menu);
-  transform-origin: top left;
-}
-.project-menu button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 31px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  text-align: left;
-  font-size: 12px;
-}
-.project-menu button svg { color: var(--ui-icon-muted); }
-.project-menu button span { flex: 1; }
-.project-menu button:hover:not(:disabled) { background: var(--ui-hover); }
-.project-menu button:focus-visible { outline-offset: -2px; }
-.project-menu button.danger-text, .project-menu button.danger-text svg { color: var(--ui-danger); }
-.project-menu .menu-rule { height: 1px; margin: 4px; background: var(--ui-line-subtle); }
-.sidebar :focus-visible, .workspace-options .nav-item:focus-visible { outline-offset: -2px; }
+.sidebar :focus-visible { outline-offset: -2px; }
 .project-glyph {
   display: inline-grid;
   place-items: center;
@@ -207,13 +175,14 @@
 .node-owner { max-width: 73px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-muted); font-size: 11px; font-weight: 560; }
 .inline-project { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .inline-project i, .board-project i { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--project-dot, var(--ui-muted)); }
-.toast { position: fixed; bottom: 20px; inset-inline: 12px; z-index: 14; display: grid; justify-items: center; pointer-events: none; }
+.toast { position: fixed; bottom: 20px; inset-inline: 12px; z-index: 14; display: grid; justify-items: center; pointer-events: none; transition: bottom .2s var(--motion-ease); }
+.toast.has-focus-timer { bottom: 108px; }
 .toast-body {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   max-width: 100%;
-  padding: 5px 7px 5px 12px;
+  padding: 5px 6px 5px 12px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
   background: var(--ui-paper);
@@ -224,8 +193,8 @@
 }
 .toast-undo {
   flex: none;
-  min-height: 29px;
-  padding: 4px 7px;
+  min-height: 26px;
+  padding: 2px 7px;
   border: 0;
   border-radius: var(--ui-radius-sm);
   background: transparent;
@@ -233,6 +202,8 @@
   font-weight: 650;
 }
 .toast-undo:hover:not(:disabled) { background: var(--ui-hover); }
+.toast-dismiss { flex: none; width: 24px; height: 24px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
+.toast-dismiss:hover { color: var(--ui-ink); }
 .toast-motion-enter-active { transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease); }
 .toast-motion-leave-active { transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease; pointer-events: none; }
 .toast-motion-enter-from, .toast-motion-leave-to { opacity: 0; transform: translateY(7px); }

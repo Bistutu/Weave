@@ -13,7 +13,7 @@ watchEffect(() => { document.title = t('Weave · 设置') })
 </script>
 
 <template>
-  <main class="preferences-window" :aria-label="t('Weave 设置')">
+  <main class="preferences-window" :aria-label="t('Weave 设置')" :data-motion="motion">
     <WorkspaceSettings :preferences :motion :system-reduced="systemReduced" @change="updatePreferences" />
   </main>
 </template>

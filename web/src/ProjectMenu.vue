@@ -41,9 +41,11 @@ function run(action: ProjectMenuAction) {
   else emit('edit', p, action === 'remove')
 }
 
-const index = computed(() => props.projects.findIndex(item => item.id === props.menu.project.id))
-const canUp = computed(() => index.value > 0)
-const canDown = computed(() => index.value >= 0 && index.value < props.projects.length - 1)
+const archived = computed(() => Boolean(props.menu.project.archived))
+const activeProjects = computed(() => props.projects.filter(item => !item.archived))
+const index = computed(() => archived.value ? -1 : activeProjects.value.findIndex(item => item.id === props.menu.project.id))
+const canUp = computed(() => !archived.value && index.value > 0)
+const canDown = computed(() => !archived.value && index.value >= 0 && index.value < activeProjects.value.length - 1)
 const panel = ref<HTMLElement>()
 const events = new AbortController()
 
@@ -70,6 +72,7 @@ function placeMenu() {
 }
 
 function chooseWithKey(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape' || event.key === 'Tab') {
     event.preventDefault()
     event.stopPropagation()
@@ -93,6 +96,10 @@ onMounted(() => {
   window.addEventListener('pointerdown', (event: PointerEvent) => {
     if (event.target instanceof Node && !panel.value?.contains(event.target)) dismiss()
   }, { ...opt, capture: true })
+  window.addEventListener('wheel', (event: WheelEvent) => {
+    if (event.target instanceof Node && panel.value?.contains(event.target)) return
+    dismiss()
+  }, { ...opt, passive: true })
   window.addEventListener('resize', () => dismiss(), opt)
   window.addEventListener('blur', () => dismiss(), opt)
 })
@@ -101,35 +108,54 @@ watch(() => props.menu, placeMenu, { flush: 'post' })
 </script>
 
 <template>
-  <div ref="panel" class="project-menu" role="menu" :aria-label="t('项目操作') + ' ' + menu.project.name"
+  <div ref="panel" class="ui-menu project-menu-panel" role="menu" :aria-label="t('项目操作') + ' ' + menu.project.name"
     @keydown="chooseWithKey" @contextmenu.prevent>
-    <button type="button" role="menuitem" @click="run('edit')">
-      <Icon name="edit" :size="15" /><span>{{ t('编辑项目') }}</span><kbd>F2</kbd>
+    <button type="button" role="menuitem" class="ui-menu-item" @click="run('edit')">
+      <span class="ui-menu-icon"><Icon name="edit" :size="15" /></span>
+      <span class="ui-menu-label">{{ t('编辑项目') }}</span>
+      <span class="ui-menu-trailing"><kbd aria-hidden="true">F2</kbd></span>
     </button>
-    <button type="button" role="menuitem" @click="run('add')">
-      <Icon name="plus" :size="15" /><span>{{ t('新建任务') }}</span>
+    <button v-if="!archived" type="button" role="menuitem" class="ui-menu-item" @click="run('add')">
+      <span class="ui-menu-icon"><Icon name="plus" :size="15" /></span>
+      <span class="ui-menu-label">{{ t('新建任务') }}</span>
     </button>
     <template v-if="canUp || canDown">
-      <div class="menu-rule" role="separator"></div>
-      <button v-if="canUp" type="button" role="menuitem" @click="run('up')">
-        <span>{{ t('上移') }}</span><kbd :title="shortcutName('Alt', '↑')">{{ shortcutLabel('Alt', '↑') }}</kbd>
+      <div class="ui-menu-rule" role="separator"></div>
+      <button v-if="canUp" type="button" role="menuitem" class="ui-menu-item" @click="run('up')">
+        <span class="ui-menu-icon"><Icon name="arrow-up" :size="15" /></span>
+        <span class="ui-menu-label">{{ t('上移') }}</span>
+        <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('Alt', '↑')">{{ shortcutLabel('Alt', '↑') }}</kbd></span>
       </button>
-      <button v-if="canDown" type="button" role="menuitem" @click="run('down')">
-        <span>{{ t('下移') }}</span><kbd :title="shortcutName('Alt', '↓')">{{ shortcutLabel('Alt', '↓') }}</kbd>
+      <button v-if="canDown" type="button" role="menuitem" class="ui-menu-item" @click="run('down')">
+        <span class="ui-menu-icon"><Icon name="arrow-down" :size="15" /></span>
+        <span class="ui-menu-label">{{ t('下移') }}</span>
+        <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('Alt', '↓')">{{ shortcutLabel('Alt', '↓') }}</kbd></span>
       </button>
     </template>
-    <div class="menu-rule" role="separator"></div>
-    <button type="button" role="menuitem" @click="run('interop')">
-      <Icon name="export" :size="15" /><span>{{ t('导入 / 导出…') }}</span>
+    <div class="ui-menu-rule" role="separator"></div>
+    <button type="button" role="menuitem" class="ui-menu-item" @click="run('interop')">
+      <span class="ui-menu-icon"><Icon name="export" :size="15" /></span>
+      <span class="ui-menu-label">{{ t('导入 / 导出…') }}</span>
     </button>
-    <button type="button" role="menuitem" @click="run('roadmap')">
-      <Icon name="external" :size="15" /><span>{{ t('导出只读路线图 (.html)') }}</span>
+    <button type="button" role="menuitem" class="ui-menu-item" @click="run('roadmap')">
+      <span class="ui-menu-icon"><Icon name="external" :size="15" /></span>
+      <span class="ui-menu-label">{{ t('导出只读路线图 (.html)') }}</span>
     </button>
-    <button type="button" role="menuitem" @click="run('archive')">
-      <Icon name="export" :size="15" /><span>{{ t(menu.project.archived ? '取消归档' : '归档项目') }}</span>
+    <button type="button" role="menuitem" class="ui-menu-item" @click="run('archive')">
+      <span class="ui-menu-icon"><Icon name="archive" :size="15" /></span>
+      <span class="ui-menu-label">{{ t(archived ? '取消归档' : '归档项目') }}</span>
     </button>
-    <button type="button" role="menuitem" class="danger-text" @click="run('remove')">
-      <Icon name="trash" :size="15" /><span>{{ t('删除项目…') }}</span>
+    <div class="ui-menu-rule" role="separator"></div>
+    <button type="button" role="menuitem" class="ui-menu-item danger" @click="run('remove')">
+      <span class="ui-menu-icon"><Icon name="trash" :size="15" /></span>
+      <span class="ui-menu-label">{{ t('删除项目…') }}</span>
     </button>
   </div>
 </template>
+
+<style>
+.project-menu-panel {
+  width: min(220px, calc(100vw - 16px));
+  transform-origin: top left;
+}
+</style>

@@ -9,7 +9,6 @@ import { completedCollectKey, groupCompletedNodes } from '../web/src/completedGr
 import { createFoldViewport } from '../web/src/foldViewport.ts'
 import type { Project, Task } from '../web/src/model.ts'
 import { layoutOutline, outline } from '../web/src/outline.ts'
-import { dependencyLayout } from '../web/src/outlineProjections.ts'
 
 const projects: Project[] = [{ id: 1, name: '旅行', color: 'blue', version: 1 }]
 const tasks: Task[] = [
@@ -59,7 +58,7 @@ test('createFoldViewport resets retained room and syncs when commit has no ancho
 test('paints leaving links, trace pulses, completion sparks, and aligns distant arrivals', context => {
   const graph = outline(projects, tasks)
   const before = layoutOutline(graph, new Set())
-  const after = layoutOutline(graph, new Set(['t2']), { layout: 'map', dependencies: dependencyLayout })
+  const after = { ...layoutOutline(graph, new Set(['t2'])), layout: 'other' as never }
   const view = { x: 0, y: 0, width: 1200, height: 900 }
   const plan = planCanvasMotion(before, after, view, { x: 12, y: 8 }, { ghosts: [] }, 240, () => true)!
   const running = beginCanvasMotion(plan, 320, 0)

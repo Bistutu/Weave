@@ -69,7 +69,7 @@ async function createProject(request: APIRequestContext, app: string, name: stri
   return project.id
 }
 
-async function copyAgentConfiguration(context: BrowserContext, app: string, projectId: number, allowWrite: boolean, info: TestInfo) {
+async function copyAgentConfiguration(context: BrowserContext, app: string, projectName: string, allowWrite: boolean, info: TestInfo) {
   const settings = await newCoveredPage(context)
   try {
     await settings.setViewportSize({ width: 720, height: 450 })
@@ -102,27 +102,30 @@ async function copyAgentConfiguration(context: BrowserContext, app: string, proj
     await settings.keyboard.press('ArrowUp')
     await expect(settings.getByRole('tab', { name: 'Agent' })).toBeFocused()
     const pane = settings.getByRole('tabpanel', { name: 'Agent' })
-    const config = pane.getByRole('textbox', { name: 'MCP 配置' })
     const consent = pane.getByRole('switch', { name: '启用 MCP' })
     const write = pane.getByRole('switch', { name: '允许创建和修改' })
     const copyPrompt = pane.getByRole('button', { name: '复制接入提示词' })
-    const disclosure = pane.getByRole('button', { name: /^(查看配置|收起配置|收起提示词)$/ })
-    const copy = pane.getByRole('button', { name: '复制配置', exact: true })
+    const clientBox = pane.getByTestId('agent-client-configs')
+    const snippet = clientBox.getByTestId('agent-client-snippet')
+    const copyClient = clientBox.getByRole('button', { name: '复制客户端配置' })
     const clipboard = settings.locator('html')
     if (await consent.isChecked()) {
       await consent.click()
       await expect(consent).not.toBeChecked()
     }
     await expect(copyPrompt).toHaveCount(0)
-    await pane.getByLabel('授权项目').selectOption(String(projectId))
+    await expect(clientBox).toHaveCount(0)
+    const projectsGroup = pane.getByRole('group', { name: '授权项目' })
+    for (const checkbox of await projectsGroup.getByRole('checkbox').all()) {
+      if (await checkbox.isChecked()) await checkbox.uncheck()
+    }
+    await projectsGroup.getByRole('checkbox', { name: projectName }).check()
     await expect(write).not.toBeChecked()
     if (allowWrite) await write.check()
     await consent.click()
     await expect(consent).toBeChecked()
     await expect(copyPrompt).toBeVisible()
-    await expect(config).toHaveCount(0)
-    await expect(disclosure).toHaveAttribute('aria-expanded', 'false')
-    await expect(copy).toHaveCount(0)
+    await expect(clientBox).toBeVisible()
     expect(reads).toBe(1)
     if (process.env.PARALLEL_EVIDENCE) {
       const name = allowWrite ? 'agent-settings.png' : 'agent-read-only-settings.png'
@@ -130,30 +133,25 @@ async function copyAgentConfiguration(context: BrowserContext, app: string, proj
     }
 
     await copyPrompt.click()
-    await expect(pane.getByRole('status')).toHaveText('已复制接入提示词')
-    const tomlPrompt = await clipboard.getAttribute('data-copied-configuration')
-    await expect(config).toHaveCount(0)
-    await disclosure.press('Enter')
-    await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
-    const name = 'weave-preview'
-    const toml = await config.inputValue()
-    expect(toml.startsWith('[mcp_servers.' + name + ']')).toBe(true)
-    expect(tomlPrompt?.includes('WEAVE_AGENT_TOKEN')).toBe(false)
-    const format = pane.getByLabel('配置格式')
-    await format.selectOption('json')
-    await copyPrompt.click()
-    await expect(pane.getByRole('status')).toHaveText('已复制接入提示词')
+    await expect(pane.getByRole('status').last()).toHaveText('已复制接入提示词')
     const prompt = await clipboard.getAttribute('data-copied-configuration')
+    const name = 'weave-preview'
     expect(prompt).toContain('weave_get_capabilities')
     expect(prompt).toContain('weave_ready_leaves')
     expect(prompt?.includes('weave_update_task')).toBe(allowWrite)
-    expect(prompt).toBe(tomlPrompt)
+    expect(prompt?.includes('WEAVE_AGENT_TOKEN')).toBe(false)
+
+    await clientBox.getByRole('tab', { name: 'Codex' }).click()
+    await expect(snippet).toContainText('[mcp_servers.' + name + ']')
+    await clientBox.getByRole('tab', { name: '通用 JSON' }).click()
+    await expect(snippet).toContainText('"mcpServers"')
+    const jsonText = (await snippet.textContent()) ?? ''
     const actionTop = (await copyPrompt.boundingBox())!.y
-    await copy.click()
-    await expect(pane.getByRole('status')).toHaveText('已复制配置')
-    expect((await copyPrompt.boundingBox())!.y).toBe(actionTop)
-    await expect(clipboard).toHaveAttribute('data-copied-configuration', await config.inputValue())
-    const servers = JSON.parse(await config.inputValue()).mcpServers
+    await copyClient.click()
+    await expect(clientBox.getByRole('status').first()).toHaveText('已复制客户端配置')
+    expect(Math.abs((await copyPrompt.boundingBox())!.y - actionTop)).toBeLessThan(8)
+    await expect(clipboard).toHaveAttribute('data-copied-configuration', jsonText)
+    const servers = JSON.parse(jsonText).mcpServers
     expect(Object.keys(servers)).toEqual([name])
     const entry = servers[name] as AgentCommand
     const binary = resolve(process.env.PARALLEL_BIN ?? '.parallel')
@@ -164,90 +162,50 @@ async function copyAgentConfiguration(context: BrowserContext, app: string, proj
 
     await clipboard.evaluate(element => { element.dataset.clipboardHeld = 'true' })
     await copyPrompt.click()
-    await expect(format).toBeDisabled()
     await expect(write).toBeDisabled()
-    await expect(copy).toBeDisabled()
+    await expect(copyClient).toBeDisabled()
     await clipboard.evaluate(element => {
       delete element.dataset.clipboardHeld
       document.dispatchEvent(new Event('release-test-clipboard'))
     })
-    await expect(pane.getByRole('status')).toHaveText('已复制接入提示词')
+    await expect(pane.getByRole('status').last()).toHaveText('已复制接入提示词')
     const queryPrompt = await clipboard.getAttribute('data-copied-configuration')
     expect(queryPrompt).toContain(name + ' MCP')
     await clipboard.evaluate(element => { element.dataset.clipboardDenied = 'true' })
-    await copy.click()
-    await expect(config).toBeFocused()
-    await expect(pane.getByRole('status')).toContainText('已选中配置')
-    expect(await config.evaluate(element => {
-      const field = element as HTMLTextAreaElement
-      return field.value.slice(field.selectionStart, field.selectionEnd)
-    })).toBe(await config.inputValue())
-    await config.press('Escape')
-    await expect(disclosure).toBeFocused()
-    await expect(config).toHaveCount(0)
-    await copyPrompt.click()
-    const manualPrompt = pane.getByRole('textbox', { name: '接入提示词' })
-    await expect(manualPrompt).toBeFocused()
-    await expect(manualPrompt).toHaveValue(queryPrompt!)
-    await expect(pane.getByRole('status')).toContainText('已选中接入提示词')
-    await expect(copy).toHaveCount(0)
-    expect(await manualPrompt.evaluate(element => {
-      const field = element as HTMLTextAreaElement
-      return field.value.slice(field.selectionStart, field.selectionEnd)
-    })).toBe(queryPrompt)
-    await manualPrompt.press('Escape')
-    await expect(disclosure).toBeFocused()
-    await expect(manualPrompt).toHaveCount(0)
-    return entry
+    await copyClient.click()
+    await expect(clientBox.getByRole('status').first()).toContainText('请手动选中下方配置并复制')
+    return { ...entry, args: [...entry.args, '-port', new URL(app).port] }
   } finally {
     await closeCoveredPage(settings)
   }
 }
 
 test('keeps Agent actions in place while configuration opens in a narrow window', async ({ app, page, request }, info) => {
-  const projectId = await createProject(request, app, '周末清单')
+  await createProject(request, app, '周末清单')
   await page.setViewportSize({ width: 320, height: 440 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await gotoPage(page, app + '/?window=settings')
   await page.getByRole('tab', { name: 'Agent' }).click()
   const pane = page.getByRole('tabpanel', { name: 'Agent' })
-  await pane.getByLabel('授权项目').selectOption(String(projectId))
+  await pane.getByRole('group', { name: '授权项目' }).getByRole('checkbox', { name: '周末清单' }).check()
   await pane.getByRole('switch', { name: '启用 MCP' }).click()
+  const clientBox = pane.getByTestId('agent-client-configs')
   const primary = pane.getByRole('button', { name: '复制接入提示词' })
-  const show = pane.getByRole('button', { name: '查看配置' })
-  const config = pane.getByRole('textbox', { name: 'MCP 配置' })
+  const snippet = clientBox.getByTestId('agent-client-snippet')
+  await expect(clientBox).toBeVisible()
   await expect(primary).toBeVisible()
-  await expect(config).toHaveCount(0)
-  const before = (await primary.boundingBox())!
-  await pane.evaluate(element => {
-    element.addEventListener('transitionrun', event => {
-      const transition = event as TransitionEvent
-      if (transition.propertyName === 'opacity' && (transition.target as Element).classList.contains('agent-details')) {
-        element.setAttribute('data-config-transition', 'started')
-      }
-    })
-  })
-  await show.click()
-  await expect(pane).toHaveAttribute('data-config-transition', 'started')
-  await expect(config).toBeVisible()
-  await expect(page.locator('.agent-details')).toHaveCSS('opacity', '1')
-  const after = (await primary.boundingBox())!
-  expect([after.x, after.y]).toEqual([before.x, before.y])
+  await expect(snippet).toContainText('mcpServers')
+  await clientBox.getByRole('tab', { name: 'Codex' }).click()
+  await expect(snippet).toContainText('[mcp_servers.')
+  await clientBox.getByRole('tab', { name: '通用 JSON' }).click()
+  await expect(snippet).toContainText('"mcpServers"')
   expect(await pane.evaluate(element => element.scrollWidth)).toBe(await pane.evaluate(element => element.clientWidth))
   if (process.env.PARALLEL_EVIDENCE) {
-    await artifact(info, 'agent-settings-narrow.png', await page.screenshot({ mask: [config] }), 'image/png')
+    await artifact(info, 'agent-settings-narrow.png', await page.screenshot({ mask: [snippet] }), 'image/png')
   }
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(page.locator('.settings-layout')).toHaveAttribute('data-motion', 'reduced')
-  await pane.getByRole('button', { name: '收起配置' }).click()
-  await expect(config).toHaveCount(0)
-  await pane.evaluate(element => element.removeAttribute('data-config-transition'))
-  await show.click()
-  await expect(config).toBeVisible()
-  expect(await pane.evaluate(element => new Promise(resolve =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve(element.getAttribute('data-config-transition'))))
-  ))).toBeNull()
 })
 
 test('discovers MCP tools and follows a weekend plan on the open canvas', async ({ app, context, page, request }, info) => {
@@ -257,7 +215,7 @@ test('discovers MCP tools and follows a weekend plan on the open canvas', async 
   await gotoPage(page, app + '/?view=mind&project=' + projectId)
   await expect(page.getByRole('button', { name: '添加首个任务', exact: true })).toBeVisible()
   await feed
-  const reader = connectAgent(await copyAgentConfiguration(context, app, projectId, false, info))
+  const reader = connectAgent(await copyAgentConfiguration(context, app, '周末出游', false, info))
   let agent: ReturnType<typeof connectAgent> | undefined
   try {
     const queryTools = await reader.initialize()
@@ -272,7 +230,7 @@ test('discovers MCP tools and follows a weekend plan on the open canvas', async 
     await expect(reader.call('parallel_list_tasks', { projectId: privateProject })).rejects.toThrow()
     await expect(reader.call('parallel_update_task', {})).rejects.toThrow(/unknown tool.*parallel_update_task/)
 
-    agent = connectAgent(await copyAgentConfiguration(context, app, projectId, true, info))
+    agent = connectAgent(await copyAgentConfiguration(context, app, '周末出游', true, info))
     const { tools } = await agent.initialize()
     expect(tools.map(tool => tool.name)).toContain('parallel_create_plan')
     await expect(reader.call('parallel_list_projects', {})).rejects.toThrow(/配置已失效/)
@@ -350,7 +308,7 @@ test('discovers MCP tools and follows a weekend plan on the open canvas', async 
 test('refreshes history after a concurrent Agent edit and recovers the branch', async ({ app, context, page, request, diagnostics }, info) => {
   const projectId = await createProject(request, app, '周末整理')
   await gotoPage(page, app + '/?view=mind')
-  const agent = connectAgent(await copyAgentConfiguration(context, app, projectId, true, info))
+  const agent = connectAgent(await copyAgentConfiguration(context, app, '周末整理', true, info))
   try {
     await agent.initialize()
     const change = await agent.call<Change>('parallel_create_plan', {

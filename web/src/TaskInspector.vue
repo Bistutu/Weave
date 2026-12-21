@@ -16,7 +16,7 @@ import { diagramDestination, taskLocation } from './taskLocation'
 import type { AcceptanceCriterion, Priority, Project, RecurrenceRule, Status, Task, TaskImage, TaskIndex, TaskLink, TaskRun } from './model'
 import type { TaskDetails, TaskMarks } from './taskUndo'
 import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
-import { isSaveShortcut } from './shortcuts'
+import { isSaveShortcut, shortcutLabel } from './shortcuts'
 import { recurrenceLabels, recurrenceRules, toDateInputValue } from './dailyViews'
 import type { MarkdownBlock } from './markdownNotes'
 import { t } from './locale'
@@ -81,6 +81,7 @@ const deletingTask = shallowRef<Task>()
 const deletingBusy = ref(false)
 const moreOpen = ref(false)
 const moreButton = ref<HTMLButtonElement>()
+const moreMenu = ref<HTMLElement>()
 const editingTitle = ref(false)
 const titleDraft = ref('')
 const titleInput = ref<HTMLInputElement>()
@@ -410,20 +411,65 @@ function closeMoreMenu(focus = false) {
 }
 
 function moreMenuKeydown(event: KeyboardEvent) {
-  if (!moreOpen.value || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+  if (!moreOpen.value || event.isComposing || event.keyCode === 229) return
+  const k = event.key
+  if (k === 'Escape' || k === 'Tab') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeMoreMenu(true)
+    return
+  }
+  if (k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'Home' && k !== 'End') return
+  const items = Array.from(moreMenu.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
+  if (!items.length) return
   event.preventDefault()
   event.stopPropagation()
-  closeMoreMenu(true)
+  const at = items.indexOf(event.target as HTMLButtonElement)
+  const next = k === 'Home' ? 0
+    : k === 'End' ? items.length - 1
+    : at < 0 ? 0 : (at + items.length + (k === 'ArrowDown' ? 1 : -1)) % items.length
+  items[next].focus({ preventScroll: true })
 }
 
 watch(moreOpen, (open, _, onCleanup) => {
   if (!open) return
+  void nextTick(() => {
+    moreMenu.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  })
   const dismiss = (event: PointerEvent) => {
     if (event.target instanceof Node && !panel.value?.querySelector('.inspector-more-wrap')?.contains(event.target)) moreOpen.value = false
   }
   window.addEventListener('pointerdown', dismiss, true)
   onCleanup(() => window.removeEventListener('pointerdown', dismiss, true))
 })
+
+watch(markerPickerOpen, (open, _, onCleanup) => {
+  if (!open) return
+  const dismiss = (event: PointerEvent) => {
+    if (event.target instanceof Node && !panel.value?.querySelector('.inspector-marks')?.contains(event.target)) {
+      markerPickerOpen.value = false
+      markerCatalogOpen.value = false
+    }
+  }
+  window.addEventListener('pointerdown', dismiss, true)
+  onCleanup(() => window.removeEventListener('pointerdown', dismiss, true))
+})
+
+function cancelTagInput(event: KeyboardEvent) {
+  newTag.value = ''
+  ;(event.target as HTMLInputElement | null)?.blur()
+}
+
+function cancelLinkForm() {
+  addingLink.value = false
+  newLinkUrl.value = ''
+  newLinkLabel.value = ''
+}
+
+function cancelCriterionInput(event: KeyboardEvent) {
+  newCriterion.value = ''
+  ;(event.target as HTMLInputElement | null)?.blur()
+}
 
 function resetTrail() {
   if (!trail.value.length && !direction.value) return
@@ -593,16 +639,27 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           @click="emit('locate', taskId)"><Icon name="focus" :size="15" /></button>
         <div class="inspector-more-wrap" @keydown="moreMenuKeydown">
           <button ref="moreButton" type="button" class="icon-button" :aria-label="t('更多任务操作')" :title="t('更多任务操作')"
-            :aria-expanded="moreOpen" :disabled="busy" @click="moreOpen = !moreOpen"><Icon name="menu" :size="16" /></button>
+            aria-haspopup="menu" :aria-expanded="moreOpen" :disabled="busy" @click="moreOpen = !moreOpen"><Icon name="more" :size="16" /></button>
           <Transition name="task-menu" @before-leave="el => el.setAttribute('inert', '')">
-            <div v-if="moreOpen" class="inspector-more-menu" role="menu" :aria-label="t('更多任务操作')">
-              <button type="button" role="menuitem" data-testid="copy-deeplink-btn" @click="copyTaskDeepLink">{{ t(copiedDeepLink ? '已复制 weave:// 链接' : '复制 weave:// 链接') }}</button>
-              <button type="button" role="menuitem" :disabled="busy" @click="openHistory">{{ t('版本历史') }}</button>
-              <button type="button" role="menuitem" class="danger-text" :disabled="busy" @click="requestDelete">{{ t('删除任务…') }}</button>
+            <div v-if="moreOpen" ref="moreMenu" class="ui-menu ui-menu--anchored inspector-more-menu" role="menu"
+              :aria-label="t('更多任务操作')" @contextmenu.prevent>
+              <button type="button" role="menuitem" class="ui-menu-item" data-testid="copy-deeplink-btn" @click="copyTaskDeepLink">
+                <span class="ui-menu-icon"><Icon :name="copiedDeepLink ? 'check' : 'link'" :size="15" /></span>
+                <span class="ui-menu-label">{{ t(copiedDeepLink ? '已复制 weave:// 链接' : '复制 weave:// 链接') }}</span>
+              </button>
+              <button type="button" role="menuitem" class="ui-menu-item" :disabled="busy" @click="openHistory">
+                <span class="ui-menu-icon"><Icon name="history" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('版本历史') }}</span>
+              </button>
+              <div class="ui-menu-rule" role="separator"></div>
+              <button type="button" role="menuitem" class="ui-menu-item danger" :disabled="busy" @click="requestDelete">
+                <span class="ui-menu-icon"><Icon name="trash" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('删除任务…') }}</span>
+              </button>
             </div>
           </Transition>
         </div>
-        <button ref="closeButton" type="button" class="icon-button" :aria-label="t('关闭任务详情')" :title="t('关闭任务详情')" @click="emit('close')"><Icon name="close" :size="17" /></button>
+        <button ref="closeButton" type="button" class="icon-button" :aria-label="t('关闭任务详情')" :title="t('关闭任务详情') + ' (Esc)'" @click="emit('close')"><Icon name="close" :size="17" /></button>
       </div>
     </div>
     <div ref="scroll" class="inspector-scroll">
@@ -634,7 +691,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           </div>
           <div class="inspector-control-right">
             <button type="button" class="text-button inspector-focus-btn" data-testid="inspector-focus-btn"
-              :title="t('开始专注计时') + ' · ⇧F'" :disabled="busy" @click="emit('startFocus', taskId)">
+              :title="t('开始专注计时') + ' · ' + shortcutLabel('Shift', 'F')" :disabled="busy" @click="emit('startFocus', taskId)">
               <Icon name="timer" :size="14" />
               <span>{{ taskFocusSeconds > 0 ? formatFocusDuration(taskFocusSeconds, t) : t('专注') }}</span>
             </button>
@@ -751,7 +808,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
             <input type="date" :value="toDateInputValue(info.deferUntil)" :disabled="!canEdit || savingField"
               :aria-label="t('延后至')" @change="updateSchedule('deferUntil', ($event.target as HTMLInputElement).value)">
           </label>
-          <label class="inspector-field">
+          <label class="inspector-field inspector-field-full">
             <span>{{ t('重复') }}</span>
             <select :value="info.recurrenceRule ?? ''" :disabled="!canEdit || savingField"
               :aria-label="t('重复周期')" @change="updateRecurrence">
@@ -767,7 +824,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           </span>
           <form v-if="taskTags.length < 16" class="inspector-tag-form" @submit.prevent="addTag">
             <input v-model="newTag" type="text" maxlength="32" :aria-label="t('添加标签')"
-              :placeholder="t('+ 标签')" :disabled="!canEdit || savingField">
+              :placeholder="t('+ 标签')" :disabled="!canEdit || savingField" @keydown.esc.stop.prevent="cancelTagInput">
           </form>
         </div>
         <div v-if="info || failed" class="inspector-notes">
@@ -781,8 +838,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               <button type="button" class="button ghost" :disabled="savingNotes" @click="cancelNotesEdit">{{ t('取消') }}</button>
             </div>
           </div>
-          <template v-else>
-            <div v-if="info?.notes" ref="notesTrigger" tabindex="-1" class="task-notes task-notes-md"
+          <template v-else-if="info?.notes">
+            <div ref="notesTrigger" tabindex="-1" class="task-notes task-notes-md"
               :class="{ editable: canEdit && !!saveDetails }"
               :title="canEdit && saveDetails ? t('点击编辑备注') : undefined"
               @click="($event.target as Element)?.closest('a,button,input,label') ? undefined : startNotesEdit()">
@@ -840,10 +897,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               </template>
               <template v-else>{{ info.notes }}</template>
             </div>
-            <button v-else-if="info && canEdit && saveDetails" ref="notesTrigger" type="button" class="text-button inspector-add-note"
-              @click="startNotesEdit"><Icon name="plus" :size="14" />{{ t('添加备注') }}</button>
           </template>
-          <div v-if="taskLinks.length || (info && saveDetails)" class="inspector-links">
+          <div v-if="taskLinks.length || addingLink" class="inspector-links">
             <div v-for="(item, idx) in taskLinks" :key="item.url + ':' + idx" class="inspector-link-row">
               <a class="task-link" :href="item.url" target="_blank" rel="noopener noreferrer" :title="item.url">
                 <Icon name="external" :size="14" /><span>{{ item.label || formatLinkDisplay(item.url) }}</span>
@@ -851,19 +906,24 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               <button v-if="saveDetails" type="button" class="icon-button inspector-link-remove" :disabled="!canEdit || savingField"
                 :aria-label="t('移除链接')" @click="removeLink(idx)"><Icon name="close" :size="12" /></button>
             </div>
-            <form v-if="addingLink" class="inspector-link-form" @submit.prevent="submitLink">
+            <form v-if="addingLink" class="inspector-link-form" @submit.prevent="submitLink" @keydown.esc.stop.prevent="cancelLinkForm">
               <input v-model="newLinkUrl" type="url" maxlength="500" :aria-label="t('链接地址')" placeholder="https://…" required>
               <input v-model="newLinkLabel" type="text" maxlength="80" :aria-label="t('链接名称')" :placeholder="t('名称（可选）')">
               <div class="inspector-note-actions">
                 <button type="submit" class="button primary" :disabled="!canEdit || savingField">{{ t('添加') }}</button>
-                <button type="button" class="button ghost" @click="addingLink = false">{{ t('取消') }}</button>
+                <button type="button" class="button ghost" @click="cancelLinkForm">{{ t('取消') }}</button>
               </div>
             </form>
-            <button v-else-if="info && canEdit && saveDetails && taskLinks.length < 16" type="button" class="text-button inspector-add-note"
+          </div>
+          <div v-if="info && canEdit && saveDetails && ((!info.notes && !editingNotes) || (!addingLink && taskLinks.length < 16))" class="inspector-quick-adds">
+            <button v-if="!info.notes && !editingNotes" ref="notesTrigger" type="button" class="text-button inspector-add-note"
+              @click="startNotesEdit"><Icon name="plus" :size="14" />{{ t('添加备注') }}</button>
+            <button v-if="!addingLink && taskLinks.length < 16" type="button" class="text-button inspector-add-note"
               @click="addingLink = true"><Icon name="plus" :size="13" />{{ t('添加链接') }}</button>
           </div>
         </div>
-        <section v-if="info && (taskCriteria.length || saveDetails)" class="inspector-section inspector-criteria" data-testid="acceptance-criteria">
+        <section v-if="info && (taskCriteria.length || saveDetails)" class="inspector-section inspector-criteria"
+          :class="{ empty: !taskCriteria.length }" data-testid="acceptance-criteria">
           <h3>
             <span>{{ t('验收标准') }}</span>
             <small v-if="taskCriteria.length" class="inspector-criteria-progress">{{ criteriaDoneCount }}/{{ taskCriteria.length }}</small>
@@ -882,7 +942,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           </div>
           <form v-if="saveDetails && taskCriteria.length < 32" class="inspector-criteria-form" @submit.prevent="addCriterion">
             <input v-model="newCriterion" type="text" maxlength="240" :aria-label="t('添加验收标准')"
-              :placeholder="t('添加验收标准…')" :disabled="!canEdit || savingField">
+              :placeholder="t('添加验收标准…')" :disabled="!canEdit || savingField" @keydown.esc.stop.prevent="cancelCriterionInput">
             <button type="submit" class="button quiet" :disabled="!canEdit || savingField || !newCriterion.trim()">{{ t('添加') }}</button>
           </form>
         </section>
@@ -935,7 +995,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-panel);
   background: var(--ui-paper);
-  box-shadow: -8px 0 28px color-mix(in srgb, var(--ui-ink) 4%, transparent);
+  box-shadow: var(--ui-shadow-inspector);
 }
 .inspector-bar {
   display: flex;
@@ -952,12 +1012,12 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   -webkit-line-clamp: 3;
   overflow: hidden;
   margin: 2px 0 0;
-  font-size: 17px;
+  font-size: 16.5px;
   line-height: 1.38;
   font-weight: 660;
   overflow-wrap: anywhere;
 }
-.inspector-bar .icon-button { flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--ui-muted); }
+.inspector-bar .icon-button { flex: none; width: 28px; height: 28px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
 .inspector-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding: 12px 18px 20px; }
 .inspector-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ui-muted); }
 .inspector-meta > span { min-width: 0; overflow-wrap: anywhere; }
@@ -978,32 +1038,12 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 }
 .inspector-more-wrap { position: relative; }
 .inspector-more-menu {
-  position: absolute;
-  z-index: 6;
+  z-index: 12;
   top: calc(100% + 4px);
   right: 0;
-  min-width: 132px;
-  padding: 5px;
-  border: 1px solid var(--ui-line);
-  border-radius: 10px;
-  background: var(--ui-paper);
-  box-shadow: var(--ui-shadow-menu);
-  display: grid;
-  gap: 2px;
+  min-width: 188px;
+  transform-origin: top right;
 }
-.inspector-more-menu button {
-  width: 100%;
-  min-height: 30px;
-  padding: 4px 9px;
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-ink);
-  font-size: 12px;
-  text-align: left;
-}
-.inspector-more-menu button:hover:not(:disabled) { background: var(--ui-hover); }
-.inspector-more-menu button.danger-text { color: var(--ui-danger); }
 .inspector-primary-props { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .inspector-quick-bar { display: flex; align-items: center; gap: 3px; }
 .inspector-quick-emojis { flex: 1; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; }
@@ -1022,8 +1062,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-emoji-more:hover { background: var(--ui-hover); color: var(--ui-ink); }
 .inspector-emoji-more svg { transition: transform var(--status-time) var(--motion-ease); }
 .inspector-emoji-more svg.rotated { transform: rotate(180deg); }
-.inspector-controls { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 12px 0 12px; }
-.inspector-control-right { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.inspector-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; margin: 12px 0 12px; }
+.inspector-control-right { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; }
 .inspector-focus-btn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .inspector-edit { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .status-select {
@@ -1034,8 +1074,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   background: var(--state-tint);
   border: 1px solid color-mix(in srgb, var(--state-color) 18%, transparent);
   padding: 0 8px;
-  border-radius: var(--ui-radius-control);
-  height: 30px;
+  border-radius: var(--ui-radius-sm);
+  height: 28px;
   color: var(--state-color);
 }
 .status-select select {
@@ -1052,26 +1092,27 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   font-weight: 620;
 }
 .status-select:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
-.status-select option { color: var(--ui-ink); }
+.status-select option { background: var(--ui-paper); color: var(--ui-ink); }
 .inspector-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--ui-line-subtle); }
 .inspector-section h3 { display: flex; align-items: baseline; gap: 8px; color: var(--ui-muted); font-size: 11.5px; font-weight: 620; letter-spacing: .02em; margin-bottom: 8px; }
 .inspector-blocker { margin: -4px 0 14px; color: var(--ui-blocked); font-size: 12px; }
 .inspector-marks { display: grid; gap: 8px; margin: -4px 0 12px; }
 .inspector-marks-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .priority-select {
-  display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 7px;
+  display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px;
+  border: 1px solid var(--ui-line-subtle);
   border-radius: var(--ui-radius-sm); background: var(--ui-control); color: var(--ui-muted); flex: none;
 }
-.priority-select[data-priority="urgent"] { color: var(--ui-prio-urgent); background: var(--ui-prio-urgent-bg); }
-.priority-select[data-priority="high"] { color: var(--ui-prio-high); background: var(--ui-prio-high-bg); }
-.priority-select[data-priority="medium"] { color: var(--ui-prio-medium); background: var(--ui-prio-medium-bg); }
-.priority-select[data-priority="low"] { color: var(--ui-prio-low); background: var(--ui-prio-low-bg); }
+.priority-select[data-priority="urgent"] { color: var(--ui-prio-urgent); background: var(--ui-prio-urgent-bg); border-color: color-mix(in srgb, var(--ui-prio-urgent) 20%, transparent); }
+.priority-select[data-priority="high"] { color: var(--ui-prio-high); background: var(--ui-prio-high-bg); border-color: color-mix(in srgb, var(--ui-prio-high) 20%, transparent); }
+.priority-select[data-priority="medium"] { color: var(--ui-prio-medium); background: var(--ui-prio-medium-bg); border-color: color-mix(in srgb, var(--ui-prio-medium) 20%, transparent); }
+.priority-select[data-priority="low"] { color: var(--ui-prio-low); background: var(--ui-prio-low-bg); border-color: color-mix(in srgb, var(--ui-prio-low) 18%, transparent); }
 .priority-select select {
   appearance: none; border: 0; outline: 0; background: none; color: inherit;
-  font-size: 11.5px; font-weight: 620; cursor: pointer;
+  font-size: 12px; font-weight: 620; cursor: pointer;
 }
 .priority-select:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
-.priority-select option { color: var(--ui-ink); }
+.priority-select option { background: var(--ui-paper); color: var(--ui-ink); }
 .inspector-markers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1; min-width: 0; }
 .inspector-marker-chip, .inspector-marker-add {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 26px;
@@ -1118,7 +1159,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   width: 100%;
   text-align: left;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-ink);
   font-size: 12px;
@@ -1138,6 +1179,13 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   transition: background-color .15s ease, border-color .15s ease;
 }
 .task-notes.editable:hover { background: var(--ui-control); border-color: var(--ui-line); }
+.inspector-quick-adds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 4px;
+}
 .inspector-add-note { display: inline-flex; align-items: center; gap: 4px; color: var(--ui-muted); }
 .inspector-add-note:hover { color: var(--ui-brand); text-decoration: none; }
 .inspector-note-editor { display: grid; gap: 7px; }
@@ -1146,26 +1194,39 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-note-actions .button { min-height: 29px; padding: 0 10px; font-size: 12px; }
 .inspector-schedule {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   margin-bottom: 10px;
 }
 .inspector-field {
   display: grid;
   gap: 3px;
   font-size: 11px;
+  font-weight: 560;
   color: var(--ui-muted);
 }
+.inspector-field-full { grid-column: 1 / -1; }
 .inspector-field input, .inspector-field select {
   width: 100%;
   min-width: 0;
-  height: 28px;
-  padding: 0 6px;
+  height: 30px;
+  padding: 0 8px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-surface-subtle);
   color: var(--ui-ink);
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 400;
+  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
+}
+.inspector-field :is(input, select):focus,
+.inspector-criteria-form input:focus,
+.inspector-link-form input:focus,
+.inspector-review-input:focus {
+  outline: 0;
+  border-color: var(--ui-focus);
+  background: var(--ui-paper);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
 }
 .inspector-tags {
   display: flex;
@@ -1209,8 +1270,9 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   background: transparent;
   color: var(--ui-ink);
   font-size: 11.5px;
+  transition: width .15s ease, border-color .14s ease, background-color .14s ease;
 }
-.inspector-tag-form input:focus { width: 110px; border-style: solid; border-color: var(--ui-focus); }
+.inspector-tag-form input:focus { width: 116px; outline: 0; border-style: solid; border-color: var(--ui-focus); background: var(--ui-paper); }
 .task-notes-md { display: grid; gap: 5px; white-space: normal; }
 .md-heading { font-weight: 660; color: var(--ui-ink); line-height: 1.4; }
 .md-heading[data-level="1"] { font-size: 15px; }
@@ -1249,6 +1311,9 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   cursor: pointer;
 }
 .md-task-ref:hover { background: var(--ui-brand-wash-hover); text-decoration: underline; }
+.inspector-criteria.empty { margin-top: 12px; padding-top: 12px; }
+.inspector-criteria.empty .inspector-criteria-form input { background: transparent; border-style: dashed; }
+.inspector-criteria.empty .inspector-criteria-form input:focus { background: var(--ui-paper); border-style: solid; }
 .inspector-criteria-progress { font-variant-numeric: tabular-nums; color: var(--ui-done); }
 .inspector-criteria-list { display: grid; gap: 5px; margin-bottom: 8px; }
 .inspector-criterion-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; font-size: 12.5px; color: var(--ui-ink); }
@@ -1266,6 +1331,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   background: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 12px;
+  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
 }
 .inspector-criteria-form .button { min-height: 28px; padding: 0 9px; font-size: 11.5px; flex: none; }
 .inspector-links { display: grid; gap: 4px; margin-top: 8px; }
@@ -1283,6 +1349,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   background: var(--ui-paper);
   color: var(--ui-ink);
   font-size: 12px;
+  transition: border-color .14s ease, box-shadow .14s ease;
 }
 .inspector-review {
   display: flex;
@@ -1351,6 +1418,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   font-size: 12px;
   font-family: inherit;
   resize: vertical;
+  transition: border-color .14s ease, box-shadow .14s ease;
 }
 .inspector-review-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .inspector-reject-btn { color: var(--ui-danger); }

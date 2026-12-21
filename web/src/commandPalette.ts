@@ -1,5 +1,6 @@
 import type { Project, Task } from './model.ts'
 import type { MindAlign, MindLayout, Theme } from './preferences.ts'
+import { modShiftKeys, shortcutLabel } from './shortcuts.ts'
 import type { WorkspaceView } from './workspaceViews.ts'
 
 export type CommandGroup = 'recent' | 'views' | 'actions' | 'projects' | 'tasks'
@@ -25,6 +26,7 @@ export interface CommandPaletteContext {
   mindLayout?: MindLayout
   t: (text: string, vars?: Record<string, string | number>) => string
   switchView: (view: WorkspaceView) => void
+  toggleSidebar?: () => void
   jumpToProject: (projectId: number) => void
   jumpToTask: (taskId: number) => void
   createTask: () => void
@@ -159,24 +161,22 @@ export const groupLabels: Record<CommandGroup, string> = {
 export function buildStaticCommandItems(ctx: Omit<CommandPaletteContext, 'tasks'>): CommandItem[] {
   const { t } = ctx
   const items: CommandItem[] = [
-    { id: 'view:mind', group: 'views', label: t('任务导图'), icon: 'mind', keywords: 'mind map 导图', run: () => ctx.switchView('mind') },
-    { id: 'view:outline', group: 'views', label: t('大纲'), icon: 'outline', keywords: 'outline tree list 大纲 树形', run: () => ctx.switchView('outline') },
-    { id: 'view:map', group: 'views', label: t('依赖图'), shortcut: 'G', icon: 'map', keywords: 'dependency dagre graph 依赖', run: () => ctx.switchView('map') },
-    { id: 'view:leaves', group: 'views', label: t('末端任务'), shortcut: 'L', icon: 'branch', keywords: 'leaves terminal 末端', run: () => ctx.switchView('leaves') },
-    { id: 'view:board', group: 'views', label: t('看板'), icon: 'board', keywords: 'kanban board 看板', run: () => ctx.switchView('board') },
-    { id: 'view:timeline', group: 'views', label: t('时间轴'), icon: 'timeline', keywords: 'timeline schedule calendar gantt 时间轴 排期 日程', run: () => ctx.switchView('timeline') },
-    { id: 'view:today', group: 'views', label: t('今日焦点'), icon: 'ready', keywords: 'today focus daily 今日 焦点', run: () => ctx.switchView('today') },
+    { id: 'view:mind', group: 'views', label: t('任务导图'), shortcut: shortcutLabel('Alt', '1'), icon: 'mind', keywords: 'mind map 导图', run: () => ctx.switchView('mind') },
+    { id: 'view:outline', group: 'views', label: t('大纲'), shortcut: shortcutLabel('Alt', '2'), icon: 'outline', keywords: 'outline tree list 大纲 树形', run: () => ctx.switchView('outline') },
+    { id: 'view:board', group: 'views', label: t('看板'), shortcut: shortcutLabel('Alt', '3'), icon: 'board', keywords: 'kanban board 看板', run: () => ctx.switchView('board') },
+    { id: 'view:timeline', group: 'views', label: t('时间轴'), shortcut: shortcutLabel('Alt', '4'), icon: 'timeline', keywords: 'timeline schedule calendar gantt 时间轴 排期 日程', run: () => ctx.switchView('timeline') },
+    { id: 'view:today', group: 'views', label: t('今日焦点'), shortcut: shortcutLabel('Alt', '5'), icon: 'ready', keywords: 'today focus daily 今日 焦点', run: () => ctx.switchView('today') },
     { id: 'view:review', group: 'views', label: t('本周回顾'), icon: 'overview', keywords: 'weekly review summary 回顾 周报', run: () => ctx.switchView('review') },
 
-    { id: 'action:new-task', group: 'actions', label: t('新建任务'), shortcut: '⌘N', icon: 'plus', keywords: 'create add task 新建 任务', run: ctx.createTask },
+    { id: 'action:new-task', group: 'actions', label: t('新建任务'), shortcut: shortcutLabel('CmdOrCtrl', 'N'), icon: 'plus', keywords: 'create add task 新建 任务', run: ctx.createTask },
     { id: 'action:new-project', group: 'actions', label: t('新建项目'), icon: 'project', keywords: 'create add project 新建 项目', run: ctx.createProject },
     {
       id: 'action:toggle-theme',
       group: 'actions',
       label: t('切换外观主题'),
-      hint: t(ctx.theme === 'dark' ? '暗色' : ctx.theme === 'light' ? '亮色' : '跟随系统'),
+      hint: t(ctx.theme === 'dark' ? '深色' : ctx.theme === 'light' ? '浅色' : '跟随系统'),
       icon: 'controls',
-      keywords: 'theme light dark appearance 主题 暗色 亮色',
+      keywords: 'theme light dark appearance 主题 深色 浅色 暗色 亮色',
       run: ctx.cycleTheme,
     },
     {
@@ -188,9 +188,20 @@ export function buildStaticCommandItems(ctx: Omit<CommandPaletteContext, 'tasks'
       keywords: 'flextree compact align top layout 紧凑 居中 顶对齐 布局',
       run: ctx.toggleMindAlign,
     },
-    { id: 'action:settings', group: 'actions', label: t('打开设置'), shortcut: '⌘,', icon: 'settings', keywords: 'settings preferences 设置', run: ctx.openSettings },
+    { id: 'action:settings', group: 'actions', label: t('打开设置'), shortcut: shortcutLabel('CmdOrCtrl', ','), icon: 'settings', keywords: 'settings preferences 设置', run: ctx.openSettings },
     { id: 'action:snapshot', group: 'actions', label: t('创建本地安全快照'), icon: 'export', keywords: 'backup snapshot local 备份 快照', run: ctx.createSnapshot },
   ]
+  if (ctx.toggleSidebar) {
+    items.push({
+      id: 'action:toggle-sidebar',
+      group: 'actions',
+      label: t('切换侧栏'),
+      shortcut: shortcutLabel('CmdOrCtrl', '\\'),
+      icon: 'panel',
+      keywords: 'sidebar navigation pin collapse toggle 侧栏 导航 收起 展开',
+      run: ctx.toggleSidebar,
+    })
+  }
   if (ctx.openCockpit) {
     items.push({
       id: 'action:agent-cockpit',
@@ -206,7 +217,7 @@ export function buildStaticCommandItems(ctx: Omit<CommandPaletteContext, 'tasks'
       id: 'action:focus-timer',
       group: 'actions',
       label: t('开始专注计时'),
-      shortcut: '⇧F',
+      shortcut: shortcutLabel('Shift', 'F'),
       icon: 'timer',
       keywords: 'focus timer pomodoro stopwatch 专注 番茄 计时',
       run: ctx.startFocus,
@@ -217,7 +228,7 @@ export function buildStaticCommandItems(ctx: Omit<CommandPaletteContext, 'tasks'
       id: 'action:quick-capture',
       group: 'actions',
       label: t('快速速记…'),
-      shortcut: '⇧⌘N',
+      shortcut: shortcutLabel(...modShiftKeys('N')),
       icon: 'plus',
       keywords: 'quick capture inbox add 速记 收集箱 快速',
       run: ctx.openQuickCapture,
@@ -271,7 +282,7 @@ export function buildStaticCommandItems(ctx: Omit<CommandPaletteContext, 'tasks'
       id: 'action:clone-branch',
       group: 'actions',
       label: t('克隆所选分支'),
-      shortcut: '⌘D',
+      shortcut: shortcutLabel('CmdOrCtrl', 'D'),
       icon: 'copy',
       keywords: 'clone duplicate branch copy 克隆 复制 分支',
       run: ctx.cloneBranch,

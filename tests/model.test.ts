@@ -6,7 +6,7 @@ import { applyChange } from '../web/src/workspaceChanges.ts'
 import { denseLinkInk } from '../web/src/canvasDenseInk.ts'
 import { intersects } from '../web/src/layout.ts'
 import { layoutOutline, outline, visibleTopics } from '../web/src/outline.ts'
-import { dependencyLayout, dependencyRanks, filterOutline, moveInMap } from '../web/src/outlineProjections.ts'
+import { filterOutline } from '../web/src/outlineProjections.ts'
 
 const projects: Project[] = [
   { id: 1, name: '浏览器', color: 'violet', version: 1 },
@@ -16,7 +16,7 @@ function task(id: number, dependsOn: number[] = [], fields: Partial<Task> = {}):
   return { id, projectId: 1, title: '任务 ' + id, status: 'todo', owner: 'Codex', version: 1, parentId: 0, position: id * 1024, dependsOn, ...fields }
 }
 
-test('derives blockers, outgoing relationships and stable ranks across projects', () => {
+test('derives blockers and outgoing relationships across projects', () => {
   const a = task(1, [], { status: 'done' })
   const b = task(2, [1], { status: 'review' })
   const c = task(3, [1, 2], { projectId: 2, status: 'doing' })
@@ -25,7 +25,6 @@ test('derives blockers, outgoing relationships and stable ranks across projects'
   assert.deepEqual(index.pending.get(3)?.map(t => t.id), [2])
   assert.equal(index.pending.has(4), false)
   assert.deepEqual(index.dependents.get(2)?.map(t => t.id), [3, 4])
-  assert.deepEqual([1, 2, 3, 4].map(id => dependencyRanks(index).get(id)), [0, 1, 2, 2])
   assert.deepEqual(workspaceCounts([a, b, c, d], index), {
     all: 4, ready: 0, blocked: 1,
     projects: new Map([[1, 2], [2, 2]]),
@@ -36,8 +35,8 @@ test('derives blockers, outgoing relationships and stable ranks across projects'
 test('keeps full dependency semantics when filters hide predecessors', () => {
   const items = [task(1), task(2, [1], { projectId: 2 }), task(3, [2], { projectId: 2 })]
   const index = indexTasks(items)
-  const layout = layoutOutline(filterOutline(outline(projects, items), new Set([3])), new Set(), { layout: 'map', dependencies: dependencyLayout, index })
-  assert.equal(layout.columns[0].rank, 2)
+  const layout = layoutOutline(filterOutline(outline(projects, items), new Set([3])), new Set(), { layout: 'mind', index })
+  assert.equal(layout.columns[0].nodes[0].topic.key, 't3')
   assert.equal(layout.links.length, 0)
   assert.equal(index.pending.get(3)?.[0].id, 2)
 })
@@ -60,30 +59,29 @@ test('filters by effective state when an in-progress task still has a prerequisi
   })
 })
 
-test('places every node with positive gaps and routes hidden-rank spans around cards', () => {
-  const items = [task(1), task(2, [1]), task(3, [1, 2], { projectId: 2, status: 'done' }), task(4)]
+test('places every mind node with positive gaps and deterministic links', () => {
+  const items = [task(1), task(2, [], { parentId: 1 }), task(3, [], { parentId: 2, status: 'done' }), task(4)]
   const graph = outline(projects, items)
-  const options = { layout: 'map' as const, dependencies: dependencyLayout, index: indexTasks(items) }
+  const options = { layout: 'mind' as const, index: indexTasks(items) }
   const layout = layoutOutline(graph, new Set(), options)
   const cards = [...layout.nodes.values()].filter(node => node.topic.task)
   for (const node of cards) {
     for (const other of cards) if (node !== other) assert.equal(intersects(node, other), false)
   }
-  const edge = layout.links.find(link => link.to.topic.key === 't3' && link.from.topic.key === 't1')
+  const edge = layout.links.find(link => link.to.topic.key === 't3' && link.from.topic.key === 't2')
   assert.ok(edge)
-  assert.equal(edge.style, 'pending')
-  const inner = layout.nodes.get('t2')!
-  assert.ok(edge.points[2].y > inner.y+inner.height)
-  assert.equal(edge.points.at(-1)?.x, layout.nodes.get('t3')!.x-2)
-  assert.equal(moveInMap(layout, 't2', 'ArrowLeft'), 't1')
-  assert.equal(moveInMap(layout, 't2', 'ArrowRight'), 't3')
+  assert.equal(edge.style, 'hierarchy')
+  assert.equal(edge.points.at(-1)?.x, layout.nodes.get('t3')!.x - 2)
   assert.deepEqual(layoutOutline(graph, new Set(), options), layout)
 })
 
-test('viewport window matches a naive scan on a 5,000-node dependency map', () => {
-  const items = Array.from({ length: 5000 }, (_, i) =>
-    task(i + 1, i >= 1000 ? [i - 999] : [], { projectId: i % 2 + 1 }))
-  const layout = layoutOutline(outline(projects, items), new Set(), { layout: 'map', dependencies: dependencyLayout, index: indexTasks(items) })
+test('viewport window matches a naive scan on a 5,000-node outline', () => {
+  const items = Array.from({ length: 5000 }, (_, i) => {
+    const projectId = i % 2 + 1
+    const parentId = i >= 1000 ? i - 999 : 0
+    return task(i + 1, [], { projectId, parentId })
+  })
+  const layout = layoutOutline(outline(projects, items), new Set(), { layout: 'mind', index: indexTasks(items) })
   const bounds = { x: 268, y: 4436, width: 790, height: 622 }
   const visible = visibleTopics(layout, bounds).filter(node => node.topic.task)
   const naive = [...layout.nodes.values()].filter(node => node.topic.task && intersects(node, bounds))
@@ -93,20 +91,16 @@ test('viewport window matches a naive scan on a 5,000-node dependency map', () =
   assert.deepEqual(visible.map(n => n.topic.key).sort(), naive.map(n => n.topic.key).sort())
 })
 
-test('deep chains rank iteratively without growing the call stack', () => {
-  const items = Array.from({ length: 12000 }, (_, i) => task(i + 1, i ? [i] : []))
-  const index = indexTasks(items)
-  assert.equal(dependencyRanks(index).get(12000), 11999)
-})
-
-test('deep links preserve project, selection, mode and search; malformed IDs fall back', () => {
+test('deep links preserve project, selection, mode and search; legacy or malformed IDs fall back', () => {
   const view = parseView('?view=board&project=1&task=2&filter=ready&owner=Claude&q=%E5%8F%91%E5%B8%83')
   assert.equal(view.query, '发布')
   assert.deepEqual(parseView(viewQuery(view)), view)
   assert.equal(parseView('').view, 'mind')
   assert.equal(viewQuery(parseView('')), '?view=mind')
-  assert.equal(parseView('?view=map').view, 'map')
-  assert.equal(viewQuery(parseView('?view=map')), '?view=map')
+  assert.equal(parseView('?view=map').view, 'mind')
+  assert.equal(parseView('?view=leaves').view, 'mind')
+  assert.equal(parseView('?view=outline').view, 'outline')
+  assert.equal(viewQuery(parseView('?view=outline')), '?view=outline')
   assert.deepEqual(parseView(viewQuery(parseView('?view=mind&branch=3'))), parseView('?view=mind&branch=3'))
   assert.equal(parseView('?branch=2').branch, 2)
   assert.equal(parseView('?project=-1&task=2.5&view=other&filter=no').task, null)
@@ -170,25 +164,22 @@ test('normalizes unordered records with the last row winning and removals taking
   assert.deepEqual(original.tasks, [older, removed, first, newer])
 })
 
-test('builds reusable dependency ranks from the latest tasks and ignores unavailable prerequisites', () => {
+test('ignores unavailable prerequisites while preserving cross-project blocker tracking', () => {
   const start = task(1, [42])
   const middle = task(3, [1], { projectId: 2 })
   const outcome = task(2, [1, 3])
   const first = indexTasks([outcome, start, middle])
   assert.equal(first.pending.get(2)?.length, 2)
   assert.equal(first.pending.has(1), false)
-  const ranks = dependencyRanks(first)
-  assert.equal(dependencyRanks(first), ranks)
-  assert.deepEqual([1, 3, 2].map(id => ranks.get(id)), [0, 1, 2])
-  const second = indexTasks([outcome, start, { ...middle, dependsOn: [] }])
-  assert.equal(dependencyRanks(second).get(2), 1)
-  assert.equal(ranks.get(2), 2)
+  assert.deepEqual(first.dependents.get(1)?.map(t => t.id).sort(), [2, 3])
+  const second = indexTasks([outcome, start, { ...middle, status: 'done' }])
+  assert.deepEqual(second.pending.get(2)?.map(t => t.id), [1])
 })
 
 test('consolidates shared edge segments in dense fan-out while retaining every arrowhead', () => {
-  const items = [task(1), ...Array.from({ length: 100 }, (_, i) => task(i + 2, [1]))]
-  const layout = layoutOutline(outline(projects, items), new Set(), { layout: 'map', dependencies: dependencyLayout, index: indexTasks(items) })
-  const ink = denseLinkInk(layout.links).get('pending')!
+  const items = [task(1), ...Array.from({ length: 100 }, (_, i) => task(i + 2, [], { parentId: 1 }))]
+  const layout = layoutOutline(outline(projects, items), new Set(), { layout: 'mind', index: indexTasks(items) })
+  const ink = denseLinkInk(layout.links).get('hierarchy')!
   assert.equal(ink.tips.length, 100)
   assert.equal(ink.vertical.length, 1)
   assert.ok(ink.horizontal.length < 120, 'the shared start of many links is drawn once')

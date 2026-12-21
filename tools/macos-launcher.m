@@ -115,6 +115,7 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
             @"file": @"文件",
             @"newTask": @"新建任务…",
             @"quickCapture": @"快速速记…",
+            @"palette": @"命令面板…",
             @"edit": @"编辑",
             @"undo": @"撤销",
             @"redo": @"重做",
@@ -128,6 +129,7 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
             @"zoomOut": @"缩小画布",
             @"fit": @"适应画布",
             @"zoomActual": @"实际大小",
+            @"toggleSidebar": @"切换侧栏",
             @"window": @"窗口",
             @"closeWindow": @"关闭窗口",
             @"minimize": @"最小化",
@@ -144,6 +146,7 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
         @"file": @"File",
         @"newTask": @"New Task…",
         @"quickCapture": @"Quick Capture…",
+        @"palette": @"Command Palette…",
         @"edit": @"Edit",
         @"undo": @"Undo",
         @"redo": @"Redo",
@@ -157,6 +160,7 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
         @"zoomOut": @"Zoom Out",
         @"fit": @"Fit to Canvas",
         @"zoomActual": @"Actual Size",
+        @"toggleSidebar": @"Toggle Sidebar",
         @"window": @"Window",
         @"closeWindow": @"Close Window",
         @"minimize": @"Minimize",
@@ -274,6 +278,8 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
     captureItem.target = self;
     captureItem.representedObject = @"quickCapture";
     captureItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    [file addItem:NSMenuItem.separatorItem];
+    [self addCommand:@"palette" title:strings[@"palette"] key:@"k" toMenu:file];
     fileItem.submenu = file;
     [menuBar addItem:fileItem];
 
@@ -299,6 +305,8 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
     [self addCommand:@"zoomOut" title:strings[@"zoomOut"] key:@"-" toMenu:view];
     [self addCommand:@"fit" title:strings[@"fit"] key:@"0" toMenu:view];
     [self addCommand:@"zoomActual" title:strings[@"zoomActual"] key:@"1" toMenu:view];
+    [view addItem:NSMenuItem.separatorItem];
+    [self addCommand:@"toggleSidebar" title:strings[@"toggleSidebar"] key:@"\\" toMenu:view];
     viewItem.submenu = view;
     [menuBar addItem:viewItem];
 
@@ -477,11 +485,11 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
 - (void)showSettingsWindow {
     if (!self.settingsWindow) {
         NSRect screen = (self.window.screen ?: NSScreen.mainScreen).visibleFrame;
-        CGSize size = CGSizeMake(MIN(704, screen.size.width * .94), MIN(484, screen.size.height * .91));
+        CGSize size = CGSizeMake(MIN(820, screen.size.width * .94), MIN(580, screen.size.height * .91));
         self.settingsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
             backing:NSBackingStoreBuffered defer:NO];
-        self.settingsWindow.contentMinSize = CGSizeMake(410, 330);
+        self.settingsWindow.contentMinSize = CGSizeMake(520, 380);
         self.settingsWindow.releasedWhenClosed = NO;
         self.settingsWindow.title = [self currentMenuStrings][@"settingsTitle"];
         self.settingsWindow.backgroundColor = workspaceWindowBackgroundColor();

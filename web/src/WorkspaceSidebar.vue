@@ -3,21 +3,12 @@ import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import { filterLabels } from './model'
 import type { Project, ViewState } from './model'
-import { workspaceViews } from './workspaceViews'
+import { isDailyWorkspaceView, sidebarViewEntries, workspaceViews } from './workspaceViews'
 import type { WorkspaceView } from './workspaceViews'
 import type { WorkspaceController } from './workspaceController'
+import { shortcutLabel } from './shortcuts'
 import { t } from './locale'
 
-const viewEntries = [
-  { view: 'mind' as const, icon: 'mind' as const, key: '' },
-  { view: 'outline' as const, icon: 'outline' as const, key: '' },
-  { view: 'map' as const, icon: 'map' as const, key: 'G' },
-  { view: 'leaves' as const, icon: 'branch' as const, key: 'L' },
-  { view: 'board' as const, icon: 'board' as const, key: '' },
-  { view: 'timeline' as const, icon: 'timeline' as const, key: '' },
-  { view: 'today' as const, icon: 'ready' as const, key: '' },
-  { view: 'review' as const, icon: 'overview' as const, key: '' },
-] as const
 const quickLinks = [{ filter: 'all', icon: 'overview' }, { filter: 'ready', icon: 'ready' }, { filter: 'blocked', icon: 'blocked' }] as const
 
 const props = defineProps<{
@@ -57,22 +48,23 @@ const sidebarToggleLabel = computed(() => t(props.sidebarDocked ? '取消固定�
       <img src="/brand.svg" alt="" width="39" height="39">
       <strong>Weave</strong>
       <button :ref="el => setNavButton(el as HTMLButtonElement | null)" class="icon-button sidebar-toggle" type="button" data-sidebar-toggle
-        :aria-label="sidebarToggleLabel" :title="sidebarToggleLabel"
+        :aria-label="sidebarToggleLabel" :title="sidebarToggleLabel + ' · ' + shortcutLabel('CmdOrCtrl', '\\')"
         aria-expanded="true" aria-controls="workspace-navigation" @click="emit('toggleNavigation')">
         <Icon :name="sidebarDocked ? 'pin' : 'close'" :size="16" />
       </button>
     </div>
     <nav class="sidebar-scroll">
       <div class="menu-section view-switch" :aria-label="t('视图')">
-        <button v-for="item in viewEntries" :key="item.view" type="button" class="nav-item"
-          :aria-pressed="state.view === item.view" :aria-keyshortcuts="item.key || undefined" @click="emit('switchView', item.view)">
-          <Icon :name="item.icon" :size="17" /><span>{{ t(workspaceViews[item.view]) }}</span><kbd v-if="item.key" aria-hidden="true">{{ item.key }}</kbd>
+        <button v-for="item in sidebarViewEntries" :key="item.view" type="button" class="nav-item"
+          :aria-pressed="item.view === 'today' ? isDailyWorkspaceView(state.view) : state.view === item.view"
+          @click="emit('switchView', item.view)">
+          <Icon :name="item.icon" :size="17" /><span>{{ t(workspaceViews[item.view]) }}</span>
         </button>
       </div>
       <div class="nav-group">
         <h2>{{ t('工作区') }}</h2>
         <button v-for="item in quickLinks" :key="item.filter" class="nav-item" type="button"
-          :aria-current="!project && !state.branch && state.filter === item.filter && !state.priority && !state.query && !state.owner ? 'page' : undefined"
+          :aria-current="!isDailyWorkspaceView(state.view) && !project && !state.branch && state.filter === item.filter && !state.priority && !state.query && !state.owner ? 'page' : undefined"
           @click="emit('navigateScope', item.filter, null)">
           <Icon :name="item.icon" :size="17" />
           <span>{{ t(filterLabels[item.filter]) }}</span>
@@ -102,7 +94,7 @@ const sidebarToggleLabel = computed(() => t(props.sidebarDocked ? '取消固定�
             <small>{{ counts.projects.get(p.id) ?? 0 }}</small>
           </button>
           <button type="button" class="icon-button project-row-more" :aria-label="t('项目操作')"
-            :title="t('项目操作')" @click.stop="emit('projectMenu', { project: p, e: $event })"><Icon name="menu" :size="14" /></button>
+            :title="t('项目操作')" @click.stop="emit('projectMenu', { project: p, e: $event })"><Icon name="more" :size="14" /></button>
         </div>
         <div v-if="archivedProjects.length" class="archived-projects">
           <button type="button" class="archived-projects-toggle" :aria-expanded="archivedExpanded"
@@ -121,17 +113,17 @@ const sidebarToggleLabel = computed(() => t(props.sidebarDocked ? '取消固定�
                 <small>{{ counts.projects.get(p.id) ?? 0 }}</small>
               </button>
               <button type="button" class="icon-button project-row-more" :aria-label="t('项目操作')"
-                :title="t('项目操作')" @click.stop="emit('projectMenu', { project: p, e: $event })"><Icon name="menu" :size="14" /></button>
+                :title="t('项目操作')" @click.stop="emit('projectMenu', { project: p, e: $event })"><Icon name="more" :size="14" /></button>
             </div>
           </div>
         </div>
       </div>
     </nav>
     <div class="sidebar-footer">
-      <button type="button" class="nav-item" @click="emit('openSettings')">
+      <button type="button" class="nav-item" :title="t('设置') + ' · ' + shortcutLabel('CmdOrCtrl', ',')" @click="emit('openSettings')">
         <Icon name="settings" :size="16" /><span>{{ t('设置') }}</span>
       </button>
-      <button v-if="hasMind" type="button" class="icon-button sidebar-help" :aria-label="t('导图快捷键')" :title="t('导图快捷键') + ' · ?'"
+      <button type="button" class="icon-button sidebar-help" :aria-label="t('导图快捷键')" :title="t('导图快捷键') + ' · ?'"
         @click="emit('openHelp')"><Icon name="keys" :size="16" /></button>
     </div>
   </aside>

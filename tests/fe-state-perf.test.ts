@@ -11,7 +11,7 @@ import {
 import { indexTasksIncremental } from '../web/src/modelIncremental.ts'
 import type { Project, Snapshot, Task } from '../web/src/model.ts'
 import { outline, scopedOutline } from '../web/src/outline.ts'
-import { dependencyRanks, withOutlineDraft } from '../web/src/outlineProjections.ts'
+import { withOutlineDraft } from '../web/src/outlineProjections.ts'
 import { buildOutlineRowIndex, flattenOutlineRows, getOutlineRollups, nextOutlineKey } from '../web/src/outlineView.ts'
 import { deletionDescendants } from '../web/src/taskDeletion.ts'
 import { applyChange, applyChangesBatchDetailed } from '../web/src/workspaceChanges.ts'
@@ -100,11 +100,10 @@ test('indexTasksIncremental preserves refs on title edits and matches full rebui
   ]
   const idx1 = indexTasks(tasks)
   const counts1 = workspaceCounts(tasks, idx1)
-  const ranks1 = dependencyRanks(idx1)
   const graph1 = scopedOutline(projects, tasks, {}, undefined, idx1)
   assert.equal(activeAgentCountFromIndex(idx1, pMap, tasks), 1)
 
-  // Title-only edit preserves completed, dependents, pending, ranks, counts, and outline structureRev.
+  // Title-only edit preserves completed, dependents, pending, counts, and outline structureRev.
   const t1Title = { ...tasks[0], title: 'Renamed 1', version: 2 }
   const tasks2 = [t1Title, ...tasks.slice(1)]
   const idx2 = indexTasksIncremental(idx1, tasks2, [t1Title])
@@ -117,7 +116,6 @@ test('indexTasksIncremental preserves refs on title edits and matches full rebui
   assert.equal(idx2.metaRev, idx1.metaRev)
   assert.equal(idx2.contentRev, (idx1.contentRev ?? 1) + 1)
   assert.equal(workspaceCounts(tasks2, idx2), counts1)
-  assert.equal(dependencyRanks(idx2), ranks1)
   const graph2 = scopedOutline(projects, tasks2, {}, graph1, idx2)
   assert.notEqual(graph2, graph1)
   assert.equal(graph2.topics, graph1.topics)

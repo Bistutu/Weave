@@ -79,13 +79,13 @@ defineExpose({ add })
   min-width: 0;
   overflow: hidden;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--ui-line-subtle);
   border-radius: var(--ui-radius-card);
   background: var(--ui-control);
   text-align: left;
-  transition: background-color var(--status-time) ease, transform var(--status-time) var(--motion-ease);
+  transition: background-color var(--status-time) ease, border-color var(--status-time) ease, transform var(--status-time) var(--motion-ease);
 }
-.image-tile:hover { transform: translateY(-2px); background: var(--ui-hover); }
+.image-tile:hover { transform: translateY(-2px); background: var(--ui-hover); border-color: var(--ui-line); }
 .image-tile img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--ui-control); }
 .image-tile span { padding: 5px 7px; overflow: hidden; color: var(--ui-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .image-tile-enter-active, .image-tile-leave-active { transition: opacity var(--status-time) ease, transform var(--status-time) var(--motion-ease); }

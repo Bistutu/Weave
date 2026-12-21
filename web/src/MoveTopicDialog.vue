@@ -122,7 +122,7 @@ function confirm() {
     </div>
     <div v-if="pages > 1" class="move-pages" :aria-label="t('移动目标分页')">
       <button type="button" class="icon-button" :aria-label="t('上一页目标')" :disabled="busy || page === 0" @click="changePage(-1)">
-        <Icon name="back" :size="15" />
+        <Icon name="chevron" :size="15" class="move-prev-icon" />
       </button>
       <span aria-live="polite">{{ offset + 1 }}–{{ offset + rows.length }} / {{ results.length }}</span>
       <button type="button" class="icon-button" :aria-label="t('下一页目标')" :disabled="busy || page >= pages - 1" @click="changePage(1)">
@@ -178,6 +178,7 @@ function confirm() {
   font-variant-numeric: tabular-nums;
 }
 .move-pages .icon-button { width: 28px; height: 28px; }
+.move-prev-icon { transform: rotate(180deg); }
 .move-empty { margin: 12px 0 0; }
 .move-error { margin-top: 8px; }
 </style>

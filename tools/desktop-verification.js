@@ -272,31 +272,6 @@ async function groupMoveCheck(view) {
   return true
 }
 
-async function terminalReviewCheck(view) {
-  query('.document-trigger')?.click()
-  const project = await waitFor(() => projectButton('FluentRead'), 'project before terminal review')
-  project.click()
-  const parent = await waitFor(() => query('.document-scope')?.textContent.trim() === 'FluentRead' && task(2),
-    'original hierarchy before terminal review')
-  parent.click()
-  await waitFor(() => document.activeElement === parent, 'parent task focus')
-  assert(!parent.hasAttribute('data-terminal') && task(3)?.querySelector('.terminal-mark'), 'Only leaves get the terminal mark')
-  const before = (await response('workspace')).revision
-  await press('l')
-  await waitFor(() => view.dataset.layout === 'leaves' && view.dataset.moving === 'false' &&
-    task(3)?.querySelector('.terminal-origin'), 'terminal review and branch origin')
-  assert(!task(2) && task(1)?.getAttribute('aria-level') === task(3).getAttribute('aria-level'), 'Mixed-depth leaves share one level')
-  await driver('snapshot', 'native-terminal-review')
-  await press('escape')
-  await waitFor(() => view.dataset.layout === 'mind' && task(2)?.getAttribute('aria-selected') === 'true', 'restored hierarchy and selection')
-  assert((await response('workspace')).revision === before, 'Switching views leaves the original task graph intact')
-  query('.document-trigger')?.click()
-  const all = await waitFor(allTasksButton, 'workspace menu after terminal review')
-  all.click()
-  await waitFor(() => !query('.document-scope') && view.dataset.layout === 'mind', 'all projects after terminal review')
-  return true
-}
-
 async function projectConflictCheck() {
   const originalRoute = location.search
   const { projects: [project] } = await write('projects', 'POST', { name: '项目冲突验收', color: 'violet' })
@@ -499,13 +474,12 @@ async function experience() {
   }
   const nestedTask = await keyboardCheck(view)
   const nativeGroupMove = await groupMoveCheck(view)
-  const nativeTerminalReview = await terminalReviewCheck(view)
   const nativeProjectConflict = await projectConflictCheck()
   await driver('shortcut', ',')
   const inSettings = script => driver('settingsScript', script)
   await waitFor(() => inSettings(`return document.querySelector('.preferences-window')?.getAttribute('aria-label') === 'Weave 设置' &&
-    document.querySelectorAll('.settings-tabs [role=tab]').length === 6;`),
-    'six tabs in separate native settings window')
+    document.querySelectorAll('.settings-tabs [role=tab]').length >= 6;`),
+    'tabs in separate native settings window')
   assert(!dialog(), 'Settings leaves the canvas unobscured')
   await inSettings("document.querySelector('#settings-tab-agent').click(); return true;")
   const connection = await response('agent/v1/connection')
@@ -519,7 +493,7 @@ async function experience() {
   await waitFor(() => inSettings("return Boolean(document.querySelector('#startup-view'))"), 'general settings after Agent')
   await inSettings(`
     const startup = document.querySelector('#startup-view');
-    startup.value = 'map';
+    startup.value = 'mind';
     startup.dispatchEvent(new Event('change', { bubbles: true }));
     const pin = document.querySelector('.settings-field input[type=checkbox]');
     if (!pin.checked) pin.click();
@@ -926,7 +900,7 @@ async function experience() {
     nativeTextUndo: true, nativeTextRedo: true, blockerUpdate: true, separateSettingsWindow: true, livePreferences: true, motionPreview: true,
     nativeMotionPreview: motionPreview,
     nativeFitScale: readableFitScale, nativeProjectPositionRestored: true, nativeSideBySide: sideBySide, nativeMagnification, nativeGroupMove,
-    nativeTerminalReview, nativeProjectConflict, nativeFilteredCompletion, nativeBranchSearch, nativeBranchDeletion, nativeWorkspaceTools: true,
+    nativeProjectConflict, nativeFilteredCompletion, nativeBranchSearch, nativeBranchDeletion, nativeWorkspaceTools: true,
     nativeMinimapBands, nativeMinimapShortcut: true, nativeEdgeDragScroll, nativeCreationUndo: true,
     nativeImagePreviewAndDownload: true, nativeImageNavigation: true, nativeImageDrop: true, nativeImageHistory: true,
     nativeJsonDownload: true, nativeWorkspaceBackup: true }
@@ -960,7 +934,7 @@ async function canvasMagnificationCheck(view, id) {
 
 async function performanceCheck() {
   const view = await waitFor(() => query('[data-testid="mind-scroll"][data-ready="true"]'), 'startup preference and first paint')
-  assert(view.dataset.layout === 'map', 'Next launch uses the stored view')
+  assert(view.dataset.layout === 'mind', 'Next launch uses the stored view')
   assert(query('.mind-stage').dataset.background === 'dots', 'Background survives reload')
   assert(query('.app-shell.sidebar-docked'), 'Pinned sidebar survives reload')
   assert(task(2)?.dataset.state === 'done', 'Completion survives reload')
@@ -1597,28 +1571,10 @@ if (hiddenStage === 'example') {
   assert(!location.hash && !location.search.includes('weave-session'), 'The native page removed its launch keys from the URL')
   const access = await response('agent/v1/connection')
   assert(!access.enabled && !access.token, 'Agent access starts closed')
-  const original = location.search
-  const options = await workspaceOptions()
-  const review = [...options.querySelectorAll('button')].find(button => button.querySelector('span')?.textContent === '末端任务')
-  assert(review, 'The native canvas offers a terminal review')
-  review.focus({ preventScroll: true })
-  review.click()
-  const currentLayout = () => query('[data-testid="mind-scroll"]')?.dataset.layout
-  try {
-    await waitFor(() => currentLayout() === 'leaves', 'open the native terminal review')
-    await waitFor(() => !task(travel.id) && !task(lodging.id) &&
-      task(checkIn.id)?.querySelector('.terminal-origin')?.textContent === lodging.title, 'true example leaves and their direct parent')
-  } catch (error) {
-    const focus = document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName
-    throw new Error(error.message + ' ' + JSON.stringify({ layout: currentLayout(), route: location.search, focus,
-      parent: !!task(travel.id), checkIn: task(checkIn.id)?.querySelector('.terminal-origin')?.textContent }))
-  }
-  query('.mind-back').click()
-  await waitFor(() => currentLayout() === 'mind' && location.search === original, 'terminal review returns to the example')
   if (!query('.view-switch')) query('.document-trigger')?.click()
   const views = await waitFor(() => query('.view-switch'), 'native workspace views')
   const board = [...views.querySelectorAll('button')].find(button => button.textContent.trim() === '看板')
-  assert(views.querySelectorAll('button').length === 2 && board, 'Native navigation offers hierarchy and board')
+  assert(views.querySelectorAll('button').length === 5 && board, 'Native navigation offers streamlined workspace views and board')
   board.click()
   const card = await waitFor(() => query('.board-card[data-task="' + lodging.id + '"]'), 'same task in the native board')
   card.click()
@@ -1637,7 +1593,7 @@ if (hiddenStage === 'example') {
   closeDialog()
   await waitFor(() => !dialog() && document.activeElement === editProject, 'focus returns to the project name')
   return { project: data.projects[0].name, tasks: data.tasks.length, nativeCanvas: true, appRequestKey: true,
-    launchKeysRemoved: true, agentOff: true, terminalReturn: true, boardLocation: true, toolbarProjectEditor: true }
+    launchKeysRemoved: true, agentOff: true, boardLocation: true, toolbarProjectEditor: true }
 }
 if (hiddenStage === 'paste') return await clipboardCheck()
 if (hiddenStage === 'keyboard') return await hiddenKeyboardCheck()

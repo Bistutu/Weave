@@ -9,9 +9,13 @@ import { taskLocation } from './taskLocation'
 import { t } from './locale'
 import type { Project, Status, Task, TaskIndex } from './model'
 
+const now = new Date()
+const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+const dueDay = (iso?: string) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : '')
+
 const props = defineProps<{
   status: Status; tasks: Task[]; index: TaskIndex; projects: Map<number, Project>; projectId?: number; selected: number | null
-  dragging: number | null; busy: boolean; cardFontSize: number
+  dragging: number | null; busy: boolean; cardFontSize: number; singleKeyShortcuts?: boolean
 }>()
 const emit = defineEmits<{
   select: [number]; start: [number | null]; move: [Task, Status]; reorder: [Task, Task, 'before' | 'after']; add: [Status]; remove: [Task]; navigate: [Status, -1 | 1, number]
@@ -102,10 +106,16 @@ function over(event: DragEvent) {
   canDrop.value = true
 }
 function leave(event: DragEvent) {
-  if (!(event.currentTarget as Element).contains(event.relatedTarget as Node | null)) {
-    canDrop.value = false
-    dropTarget.value = null
+  const host = event.currentTarget as Element
+  const related = event.relatedTarget as Node | null
+  if (related && host.contains(related)) return
+  if (!related) {
+    const rect = host.getBoundingClientRect()
+    if (event.clientX >= rect.left && event.clientX <= rect.right &&
+        event.clientY >= rect.top && event.clientY <= rect.bottom) return
   }
+  canDrop.value = false
+  dropTarget.value = null
 }
 function drop(event: DragEvent) {
   if (props.dragging === null) return
@@ -177,7 +187,7 @@ function navigateByKey(event: KeyboardEvent) {
   if (event.target !== el && row < 0) return
   const { cards } = layout.value
   const currentTask = row >= 0 ? cards[row]?.task : undefined
-  if (currentTask && !props.busy && event.key.toLowerCase() === 'd') {
+  if (currentTask && !props.busy && props.singleKeyShortcuts !== false && event.key.toLowerCase() === 'd') {
     if (!inheritsCompletion(currentTask, props.index)) {
       event.preventDefault()
       emit('move', currentTask, toggledCompletion(currentTask.status))
@@ -233,7 +243,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
 
 <template>
   <section class="board-column" :class="{ 'drop-target': canDrop }" :data-column="status"
-    :aria-label="t(statusLabels[status])" @dragover="over" @dragleave="leave" @drop="drop">
+    :aria-label="t(statusLabels[status])" @dragenter="over" @dragover="over" @dragleave="leave" @drop="drop">
     <header class="board-col-header">
       <div class="task-state" :data-state="status"><Icon :name="status" :size="16" /></div>
       <h2>{{ t(statusLabels[status]) }}</h2>
@@ -268,13 +278,17 @@ onBeforeUnmount(() => { cancelAnimationFrame(scrollFrame); resize?.disconnect() 
                 :title="t('Agent 运行中：{name}', { name: task.activeRun.agentName })">
                 <i aria-hidden="true"></i><span>{{ task.activeRun.agentName }}</span>
               </span>
+              <span v-if="dueDay(task.dueAt)" class="board-due" :class="{ overdue: dueDay(task.dueAt) < todayIso && taskState(task, index) !== 'done' }"
+                :title="task.dueAt">{{ dueDay(task.dueAt).slice(5) }}</span>
               <span v-if="task.priority" class="board-priority" :data-priority="task.priority">{{ t(priorityLabels[task.priority]) }}</span>
               <span v-if="task.owner" class="node-owner">{{ task.owner }}</span>
             </span>
           </span>
         </button>
       </div>
-      <p v-else class="board-empty">{{ t('暂无任务') }}</p>
+      <button v-else type="button" class="board-empty" :disabled="busy" @click="emit('add', status)">
+        <Icon name="plus" :size="13" /><span>{{ t('添加任务') }}</span>
+      </button>
     </div>
   </section>
 </template>

@@ -11,7 +11,7 @@
     "test:unit": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test-concurrency=1 --test tests/*.test.ts",
     "test:coverage": "node --disable-warning=ExperimentalWarning --experimental-strip-types --experimental-test-coverage --test-coverage-include='web/src/*.ts' --test-concurrency=1 --test tests/*.test.ts",
     "test:e2e": "playwright test",
-    "test:experience": "playwright test experience.spec.ts canvas.spec.ts settings-motion.spec.ts task-actions.spec.ts task-images.spec.ts mind.spec.ts terminal-tasks.spec.ts creation-undo.spec.ts workspace-authoring.spec.ts",
+    "test:experience": "playwright test experience.spec.ts canvas.spec.ts settings-motion.spec.ts task-actions.spec.ts task-images.spec.ts mind.spec.ts creation-undo.spec.ts workspace-authoring.spec.ts",
     "test:visual": "playwright test visual.spec.ts mind-visual.spec.ts",
     "test:perf": "playwright test performance.spec.ts mind-performance.spec.ts",
     "site:check": "node tools/check-site.mjs",

@@ -243,16 +243,17 @@ onBeforeUnmount(() => cancelAnimationFrame(scheduled))
   position: absolute;
   top: 8px;
   right: 8px;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--ui-radius-xs);
-  background: color-mix(in srgb, var(--ui-paper) 88%, transparent);
+  background: color-mix(in srgb, var(--ui-paper) 90%, transparent);
   color: var(--ui-muted);
-  opacity: 0;
-  transition: opacity .14s ease, background-color .14s ease;
+  opacity: .68;
+  transition: opacity .14s ease, background-color .14s ease, color .14s ease;
 }
 .canvas-overview:hover .overview-close, .overview-close:focus-visible { opacity: 1; }
 .overview-close:hover { background: var(--ui-hover); color: var(--ui-ink); }
+@media (hover: none) { .overview-close { opacity: 1; } }
 .canvas-overview:has(.overview-surface:focus-visible) { border-color: var(--ui-focus); }
 .overview-surface:focus-visible { outline: none; }
 .overview-surface canvas { width: 100%; height: 100%; display: block; }

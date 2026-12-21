@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { message } from './api'
 import { exportScenePngBlob, exportSceneSvgBlob, readExportPalette, triggerBlobDownload } from './canvasExport'
@@ -173,19 +173,31 @@ async function submitImport() {
     importing.value = false
   }
 }
+const dialogEl = ref<HTMLElement>()
+const busy = computed(() => importing.value || Boolean(exportingVisual.value))
+
+function requestClose() {
+  if (!busy.value) emit('close')
+}
+
+onMounted(() => {
+  void nextTick(() => dialogEl.value?.focus({ preventScroll: true }))
+})
 </script>
 
 <template>
-  <div class="interop-scrim" role="presentation" @pointerdown.self="emit('close')">
-    <div class="interop-dialog" role="dialog" aria-modal="true" :aria-label="t('开放格式导入与导出')"
-      data-testid="interop-dialog" @keydown.esc.stop.prevent="emit('close')">
+  <div class="interop-scrim" role="presentation" @pointerdown.self="requestClose">
+    <div ref="dialogEl" class="interop-dialog" role="dialog" aria-modal="true" tabindex="-1"
+      :aria-label="t('开放格式导入与导出')"
+      data-testid="interop-dialog" @keydown.esc.stop.prevent="requestClose">
       <header class="interop-header">
         <h2>{{ t('导入与导出') }}</h2>
         <div class="interop-tabs" role="tablist" :aria-label="t('操作类型')">
           <button type="button" role="tab" :aria-selected="tab === 'export'" @click="tab = 'export'">{{ t('导出') }}</button>
           <button type="button" role="tab" :aria-selected="tab === 'import'" @click="tab = 'import'">{{ t('导入') }}</button>
         </div>
-        <button type="button" class="icon-button" :aria-label="t('关闭')" @click="emit('close')">
+        <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'"
+          :disabled="busy" @click="requestClose">
           <Icon name="close" :size="16" />
         </button>
       </header>
@@ -199,7 +211,7 @@ async function submitImport() {
         </label>
 
         <div class="interop-section">
-          <h3>{{ t('开放文档格式') }}</h3>
+          <h3>{{ t('文档格式') }}</h3>
           <div class="interop-grid">
             <a v-if="selectedProjectId" :href="exportFormatURL('markdown', selectedProjectId)" class="interop-card" download>
               <strong>Markdown</strong>
@@ -217,8 +229,8 @@ async function submitImport() {
               <div class="interop-mermaid-head">
                 <strong>Mermaid</strong>
                 <select v-model="mermaidStyle" :aria-label="t('Mermaid 图表类型')">
-                  <option value="mindmap">{{ t('导图') }} (mindmap)</option>
-                  <option value="flowchart">{{ t('流程图') }} (flowchart)</option>
+                  <option value="mindmap">{{ t('思维导图') }}</option>
+                  <option value="flowchart">{{ t('流程图') }}</option>
                 </select>
               </div>
               <a :href="exportFormatURL('mermaid', selectedProjectId, mermaidStyle)" class="button quiet" download>
@@ -250,55 +262,57 @@ async function submitImport() {
         <p v-if="exportError" class="interop-error" role="alert">{{ exportError }}</p>
       </div>
 
-      <form v-else class="interop-body" role="tabpanel" :aria-label="t('导入')" @submit.prevent="submitImport">
-        <div class="interop-row-2">
-          <label class="interop-field">
-            <span>{{ t('源文件格式') }}</span>
-            <select v-model="importFormat" :aria-label="t('导入格式')" :disabled="importing">
-              <option v-for="fmt in interopFormats" :key="fmt.id" :value="fmt.id">{{ fmt.label }} ({{ fmt.ext }})</option>
+      <form v-else class="interop-import-form" role="tabpanel" :aria-label="t('导入')" @submit.prevent="submitImport">
+        <div class="interop-body">
+          <div class="interop-row-2">
+            <label class="interop-field">
+              <span>{{ t('文件格式') }}</span>
+              <select v-model="importFormat" :aria-label="t('导入格式')" :disabled="importing">
+                <option v-for="fmt in interopFormats" :key="fmt.id" :value="fmt.id">{{ fmt.label }} ({{ fmt.ext }})</option>
+              </select>
+            </label>
+            <label class="interop-field">
+              <span>{{ t('导入位置') }}</span>
+              <select v-model="importTarget" :aria-label="t('导入位置')" :disabled="importing">
+                <option value="new">{{ t('创建为新项目') }}</option>
+                <option v-if="projects.length" value="existing">{{ t('导入到已有项目') }}</option>
+              </select>
+            </label>
+          </div>
+
+          <label v-if="importTarget === 'new'" class="interop-field">
+            <span>{{ t('新项目名称（可选）') }}</span>
+            <input v-model="importProjectName" type="text" maxlength="60" :disabled="importing"
+              :placeholder="t('留空则自动使用文档标题')">
+          </label>
+          <label v-else class="interop-field">
+            <span>{{ t('目标项目') }}</span>
+            <select v-model.number="importProjectId" :aria-label="t('导入目标项目')" :disabled="importing">
+              <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>
           </label>
-          <label class="interop-field">
-            <span>{{ t('导入位置') }}</span>
-            <select v-model="importTarget" :aria-label="t('导入位置')" :disabled="importing">
-              <option value="new">{{ t('创建为新项目') }}</option>
-              <option v-if="projects.length" value="existing">{{ t('导入到已有项目') }}</option>
-            </select>
+
+          <div class="interop-file-row">
+            <button type="button" class="button quiet" :disabled="importing" @click="fileInput?.click()">
+              {{ t('选择文件…') }}
+            </button>
+            <span class="interop-file-name">{{ importFile ? importFile.name : t('支持 .md / .xmind / .opml / .mmd') }}</span>
+            <input ref="fileInput" type="file" hidden accept=".md,.markdown,.xmind,.opml,.xml,.mmd,.mermaid"
+              :aria-label="t('导入文件')" @change="onPickFile">
+          </div>
+
+          <label v-if="importFormat !== 'xmind'" class="interop-field">
+            <span>{{ t('或直接粘贴文本内容') }}</span>
+            <textarea v-model="importText" rows="5" :disabled="importing"
+              :aria-label="t('导入文本内容')" :placeholder="t('在此粘贴 Markdown / OPML / Mermaid 内容…')"></textarea>
           </label>
+
+          <p v-if="importNotice" class="interop-status" role="status">{{ importNotice }}</p>
+          <p v-if="importError" class="interop-error" role="alert">{{ importError }}</p>
         </div>
-
-        <label v-if="importTarget === 'new'" class="interop-field">
-          <span>{{ t('新项目名称（可选）') }}</span>
-          <input v-model="importProjectName" type="text" maxlength="60" :disabled="importing"
-            :placeholder="t('留空则自动使用文档标题')">
-        </label>
-        <label v-else class="interop-field">
-          <span>{{ t('目标项目') }}</span>
-          <select v-model.number="importProjectId" :aria-label="t('导入目标项目')" :disabled="importing">
-            <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
-          </select>
-        </label>
-
-        <div class="interop-file-row">
-          <button type="button" class="button quiet" :disabled="importing" @click="fileInput?.click()">
-            {{ t('选择文件…') }}
-          </button>
-          <span class="interop-file-name">{{ importFile ? importFile.name : t('支持 .md / .xmind / .opml / .mmd') }}</span>
-          <input ref="fileInput" type="file" hidden accept=".md,.markdown,.xmind,.opml,.xml,.mmd,.mermaid"
-            :aria-label="t('导入文件')" @change="onPickFile">
-        </div>
-
-        <label v-if="importFormat !== 'xmind'" class="interop-field">
-          <span>{{ t('或直接粘贴文本内容') }}</span>
-          <textarea v-model="importText" rows="5" :disabled="importing"
-            :aria-label="t('导入文本内容')" :placeholder="t('在此粘贴 Markdown / OPML / Mermaid 内容…')"></textarea>
-        </label>
-
-        <p v-if="importNotice" class="interop-status" role="status">{{ importNotice }}</p>
-        <p v-if="importError" class="interop-error" role="alert">{{ importError }}</p>
 
         <footer class="interop-footer">
-          <button type="button" class="button ghost" :disabled="importing" @click="emit('close')">{{ t('关闭') }}</button>
+          <button type="button" class="button ghost" :disabled="busy" @click="requestClose">{{ t('关闭') }}</button>
           <button type="submit" class="button primary" :disabled="!canSubmitImport">
             {{ t(importing ? '正在导入…' : '开始导入') }}
           </button>
@@ -318,6 +332,7 @@ async function submitImport() {
   justify-content: center;
   padding: 20px;
   background: var(--ui-scrim);
+  animation: interop-scrim-in var(--panel-enter-time) ease both;
 }
 .interop-dialog {
   width: min(540px, 100%);
@@ -329,15 +344,24 @@ async function submitImport() {
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
+  outline: none;
+  animation: interop-dialog-appear var(--panel-enter-time) var(--motion-ease) both;
+}
+[data-motion="reduced"] .interop-scrim,
+[data-motion="reduced"] .interop-dialog { animation: none; }
+@keyframes interop-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes interop-dialog-appear {
+  from { opacity: 0; transform: translateY(9px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .interop-header {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 13px 18px 10px;
   border-bottom: 1px solid var(--ui-line-subtle);
 }
-.interop-header h2 { margin: 0; font-size: 15px; font-weight: 650; flex: 1; }
+.interop-header h2 { margin: 0; font-size: 15.5px; font-weight: 650; flex: 1; }
 .interop-tabs {
   display: inline-flex;
   padding: 2px;
@@ -359,12 +383,21 @@ async function submitImport() {
   color: var(--ui-ink);
   font-weight: 600;
 }
+.interop-import-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
 .interop-body {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px;
+  padding: 16px 18px;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 .interop-row-2 {
   display: grid;
@@ -375,7 +408,8 @@ async function submitImport() {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--ui-muted);
 }
 .interop-field select,
@@ -387,7 +421,16 @@ async function submitImport() {
   background: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 13px;
+  font-weight: 400;
   font-family: inherit;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.interop-field :is(select, input, textarea):focus,
+.interop-mermaid-head select:focus {
+  outline: 0;
+  border-color: var(--ui-focus);
+  background: var(--ui-paper);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
 }
 .interop-field textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; resize: vertical; }
 .interop-section { display: flex; flex-direction: column; gap: 8px; }
@@ -433,5 +476,12 @@ async function submitImport() {
 .interop-file-name { font-size: 12px; color: var(--ui-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .interop-status { margin: 0; font-size: 12.5px; color: var(--ui-done); }
 .interop-error { margin: 0; font-size: 12.5px; color: var(--ui-danger); }
-.interop-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.interop-footer {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 11px 18px 14px;
+  border-top: 1px solid var(--ui-line-subtle);
+}
 </style>

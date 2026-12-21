@@ -180,7 +180,8 @@ async function reload(keepChanges: boolean) {
   margin-top: 12px;
 }
 .template-field > span {
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--ui-muted);
 }
 .template-grid {
