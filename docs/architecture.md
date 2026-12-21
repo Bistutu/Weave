@@ -8,7 +8,7 @@ flowchart LR
   B["Vue 3 + 混合 DOM / Canvas 2D LOD<br/>八大视图 · 异步按需拆包 (<65 KiB 启动)"]
   C["回环 HTTP + 256 步 SSE 环形缓冲<br/>(127.0.0.1)"]
   D["Go 核心引擎<br/>事务 · FTS5 CJK 检索 · 开放格式 · Op-Log 同步 · MCP (v1.0.0)"]
-  E[("SQLite WAL 双连接池<br/>workspace.db (schema v13)")]
+  E[("SQLite WAL 双连接池<br/>workspace.db (schema v14)")]
   F["独立 0600 运行时目录 (禁入 DB)<br/>runtime.json · agent-grant.json · sync-config.json"]
   A <--> B
   B <--> C
@@ -36,7 +36,7 @@ flowchart LR
 | Weave Agent Standard v1.0.0 与 HITL 审批流 | `internal/agentcontract/`、`internal/agent/server.go`、`internal/agent/install.go`、`internal/httpapi/agent.go`、`internal/runtimeinfo/runtime.go`、`internal/workspace/task_runs.go` | 单一事实源导出 `contracts/agent-contract.json`（`weave mcp schema`）；本机 `0600` 持久化授权（`runtime/agent-grant.json`，**绝不写入 `workspace.db`**）与跨平台 `runtime.json` 端口发现；提供 **15 个 `core` `weave_*` 工具** + 2 个可选 `media` 工具 + 5 个旧版 `parallel_*` 兼容别名（共 22 个，含显式 `ToolAnnotations` 与统一 `APIError`）、**6 个 Resources**、**4 个 Prompts** 及 **6 类客户端 CLI**；`task_runs` 与 `dependencies.kind`（`blocks` / `waits_for` / `discovered_from`）支撑原子 TTL 租约、`sessionId` 归属校验与一键通过解锁下游 |
 | 256 步 SSE 环形缓冲 | `internal/httpapi/workspace_updates.go`、`web/src/useWorkspaceSync.ts` | 服务端维护 256 步增量 Delta 环形缓冲，客户端断线重连携带 `Last-Event-ID` / `?sinceRevision=` 按序增量补齐，消除 Agent 高频连写时的整库重载 |
 | 开放格式互通与可视化导出 | `internal/workspace/interop*.go`、`internal/httpapi/interop.go`、`web/src/WorkspaceInteropDialog.vue`、`web/src/canvasExport.ts` | Go 标准库零前端增量实现 Markdown / XMind（`.xmind`）/ OPML / Mermaid 双向导入导出；前端按需导出高清 SVG、PNG 与自包含静态只读 HTML 路线图 |
-| 无服务器本地优先同步引擎 | `internal/sync/`、`internal/workspace/fracindex.go`、`internal/workspace/oplog.go`、`internal/httpapi/sync.go` | Schema v13 Base-62 分数索引（`sort_key`，单次重排仅改 1 行）+ `op_log` + 20 节点向量时钟 + 实体级 LWW/Delete-Wins + SHA-256 图片去重；统一 `FileAdapter` 支持本地目录（iCloud / Syncthing / Dropbox）、WebDAV、S3（可选 AES-256-GCM 端到端加密）与 Git 友好 JSONL 投影；同步配置与口令仅存于 `0600` `runtime/sync-config.json` |
+| 无服务器本地优先同步引擎 | `internal/sync/`、`internal/workspace/fracindex.go`、`internal/workspace/oplog.go`、`internal/httpapi/sync.go` | Schema v14 Base-62 分数索引（`sort_key`，单次重排仅改 1 行）+ `op_log` + 20 节点向量时钟 + 实体级 LWW/Delete-Wins + SHA-256 图片去重；统一 `FileAdapter` 支持本地目录（iCloud / Syncthing / Dropbox）、WebDAV、S3（可选 AES-256-GCM 端到端加密）与 Git 友好 JSONL 投影；同步配置与口令仅存于 `0600` `runtime/sync-config.json` |
 | SQLite WAL 双连接池与存储治理 | `internal/workspace/store.go`、`internal/workspace/backup.go`、`internal/workspace/trash.go` | 写库（`MaxOpenConns(1)` + `_txlock=immediate`）与只读池（`mode=ro`）显式分离，优雅退出时执行 `PRAGMA wal_checkpoint(TRUNCATE)`；提供 `DELETE /api/v1/trash`（清空回收站 + `VACUUM`）、版本历史裁剪、项目归档与 `O_CREATE\|O_EXCL` `0600` 本地定时快照；`backup.go` 显式剥离 `tasks_fts`、`op_log`、`sync_state` 等本机影子表 |
 | 主题与多语言 | `web/src/ui-tokens.css`、`web/src/useThemePreference.ts`、`web/src/locale.ts`、`web/src/localeEn.ts` | 亮色/暗色双主题语义变量与 4 阶圆角体系（与 `site/dist/assets/ui-tokens.css` 字节级同步），Canvas 2D 连线/LOD/小地图实时重绘，英文词典按需懒加载 |
 | 平台启动与打包 | `tools/macos-launcher.m`、`desktop/cmd/parallel/`、`desktop/internal/session/`、`tools/package-*.py` | macOS 原生菜单随 `locale` 动态切换、Win/Linux Wails 暗色防闪屏、`weave://` 注册与全局速记、三端产物架构校验与许可证归属生成 |

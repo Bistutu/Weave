@@ -10,7 +10,7 @@
 
 - **Standard Version**: `1.0.0` (`standardVersion`)
 - **HTTP Agent API Protocol**: `"2"` (`httpProtocolVersion`, base prefix `/api/agent/v1`)
-- **SQLite Schema Version**: `13` (`schemaVersion`)
+- **SQLite Schema Version**: `14` (`schemaVersion`)
 - **Server Identity**: `serverName: "weave"`, `serverTitle: "Weave"`
 - **Transport**: `stdio` (`transport: "stdio"`) using newline-delimited JSON-RPC
 - **MCP SDK**: `github.com/modelcontextprotocol/go-sdk v1.3.1`

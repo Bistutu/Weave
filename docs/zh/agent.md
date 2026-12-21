@@ -2,7 +2,7 @@
 
 [文档中心](../index.md) · [标准规范](../agent-standard.md) · [在线交互版](https://bistutu.github.io/Weave/docs.html#agent) · [English](../en/agent.md) · [技术参考](../agent.md)
 
-Weave 内置可选的 **本机 stdio MCP 服务**（遵循 **Weave Agent Standard v1.0.0**，SQLite **Schema v13**）与 **HITL（Human-in-the-Loop）人工审批驾驶舱**，让 **Claude Desktop、Claude Code、Cursor、Codex、VS Code、Antigravity** 等 6 类本机 AI 客户端在严格权限边界内拉取就绪叶子、带 TTL 租约原子认领任务并提交 Diff/证据待你一键验收——同时全部数据始终留在你的设备本地。
+Weave 内置可选的 **本机 stdio MCP 服务**（遵循 **Weave Agent Standard v1.0.0**，SQLite **Schema v14**）与 **HITL（Human-in-the-Loop）人工审批驾驶舱**，让 **Claude Desktop、Claude Code、Cursor、Codex、VS Code、Antigravity** 等 6 类本机 AI 客户端在严格权限边界内拉取就绪叶子、带 TTL 租约原子认领任务并提交 Diff/证据待你一键验收——同时全部数据始终留在你的设备本地。
 
 ## 权限边界与 `0600` 持久化本机授权
 

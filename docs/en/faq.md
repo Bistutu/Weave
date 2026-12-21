@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   UI["Desktop UI<br/>Vue 3 + Hybrid Canvas 2D LOD"] <--> Core["Local Go Core (127.0.0.1)<br/>256-Step SSE · FTS5 · Open Formats"]
-  Core <--> DB[("SQLite WAL Dual Pool<br/>workspace.db (schema v13)")]
+  Core <--> DB[("SQLite WAL Dual Pool<br/>workspace.db (schema v14)")]
   Core <--> Sync["Serverless Op-Log Sync<br/>LocalDir · WebDAV · S3 (AES-256-GCM)<br/>Git-Friendly JSONL"]
   DB --> Snap[".parallel Snapshot (VACUUM INTO)<br/>Markdown · XMind · OPML · Mermaid · HTML"]
 ```
@@ -16,7 +16,7 @@ flowchart LR
 
 > **Important**: Never put a live `workspace.db` directly inside iCloud Drive, Dropbox, or Syncthing — concurrent raw SQLite file sync causes corruption. Weave solves multi-device sync safely with an append-only Op-Log engine.
 
-- **How it works**: Schema v13 uses **Base-62 Fractional Indexing** (`sort_key`, so sibling reorders edit only 1 row), an append-only **`op_log`**, a **20-peer Vector Clock**, entity-level **LWW / Delete-Wins** conflict resolution, and **SHA-256 image deduplication**.
+- **How it works**: Schema v14 uses **Base-62 Fractional Indexing** (`sort_key`, so sibling reorders edit only 1 row), an append-only **`op_log`**, a **20-peer Vector Clock**, entity-level **LWW / Delete-Wins** conflict resolution, and **SHA-256 image deduplication**.
 - **Bring Your Own Storage (`Settings → Data & Sync`)**:
   - **Local Directory**: Point to any folder synced by **iCloud Drive**, **Syncthing**, or **Dropbox**.
   - **WebDAV**: Sync directly to Nextcloud, OwnCloud, or any standard WebDAV endpoint.

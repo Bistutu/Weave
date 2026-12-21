@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Weave is a calm, keyboard-first, local-first visual task workspace and AI Agent review cockpit (MIT license). It combines an embedded **Go 1.23** core (`module parallel`), **SQLite WAL** storage (schema **v13**), a **Vue 3 / Vite / TypeScript** hybrid DOM + Canvas 2D UI, and native desktop shells (macOS WKWebView, Windows WebView2, Linux WebKitGTK).
+Weave is a calm, keyboard-first, local-first visual task workspace and AI Agent review cockpit (MIT license). It combines an embedded **Go 1.23** core (`module parallel`), **SQLite WAL** storage (schema **v14**), a **Vue 3 / Vite / TypeScript** hybrid DOM + Canvas 2D UI, and native desktop shells (macOS WKWebView, Windows WebView2, Linux WebKitGTK).
 
 ## Architecture Map
 
@@ -8,8 +8,8 @@ Weave is a calm, keyboard-first, local-first visual task workspace and AI Agent 
 | --- | --- |
 | `main.go` | CLI & desktop backend entrypoint (`agent`, `mcp` subcommands; loopback HTTP server). |
 | `internal/agentcontract/` | **Single source of truth** (stdlib-only) for Weave Agent Standard `1.0.0`: versions, enums, limits, error taxonomy, 22 tools, 6 resources, 4 prompts, 6 clients, security invariants. |
-| `internal/workspace/` | SQLite WAL store (schema v13), FTS5 search, task runs/leases, version history, trash, images, backup/restore. |
-| `internal/httpapi/` | Loopback HTTP API (`/api/v1/*`, `/api/agent/v1/*`), exact Host/Origin checks, unified `APIError` envelope, 256-event SSE ring buffer. |
+| `internal/workspace/` | SQLite WAL store (schema v14), FTS5 search, task runs/leases, version history, trash, images, backup/restore. |
+| `internal/httpapi/` | Loopback HTTP API (`/api/v1/*`, `/api/agent/v1/*`), exact Host/Origin checks, unified `APIError` envelope, 4096-event SSE ring buffer. |
 | `internal/agent/` | Stdio MCP server (`github.com/modelcontextprotocol/go-sdk v1.3.1`) and `weave mcp` CLI (`install`, `status`, `doctor`, `schema`, `print`, `uninstall`). |
 | `internal/runtimeinfo/` | `runtime.json` and `agent-grant.json` persistence (`0600` in `0700` dir, outside `workspace.db`). |
 | `internal/sync/` | Serverless op-log sync (LocalDir, WebDAV, S3 with optional AES-256-GCM E2EE, Git JSONL). |

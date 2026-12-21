@@ -2,7 +2,7 @@
 
 > 规范性完整标准见 [**Weave Agent Standard v1.0.0**](./agent-standard.md) · 机器可读契约见 [`contracts/agent-contract.json`](../contracts/agent-contract.json)（由 `weave mcp schema` 导出，单一事实源为 `internal/agentcontract/`）。
 
-Weave 内置可选的 **本机 stdio MCP 服务**（HTTP Agent API `protocolVersion: "2"`，SQLite **Schema v13**），面向 Claude Desktop、Claude Code、Cursor、Codex、VS Code、Antigravity 等 6 类本机 AI 客户端，支持 **持久化本机授权**、**跨平台自动端口发现**、**原子租约认领与 `sessionId` 归属校验**、**结构化 `APIError` 恢复指引** 与 **HITL（Human-in-the-Loop）人工审批流**。
+Weave 内置可选的 **本机 stdio MCP 服务**（HTTP Agent API `protocolVersion: "2"`，SQLite **Schema v14**），面向 Claude Desktop、Claude Code、Cursor、Codex、VS Code、Antigravity 等 6 类本机 AI 客户端，支持 **持久化本机授权**、**跨平台自动端口发现**、**原子租约认领与 `sessionId` 归属校验**、**结构化 `APIError` 恢复指引** 与 **HITL（Human-in-the-Loop）人工审批流**。
 
 - **当前协商的 MCP 协议版本**（`github.com/modelcontextprotocol/go-sdk v1.3.1`）：`2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`。*（无状态修订 `2026-07-28` 计划在后续 SDK 升级中支持，当前未启用。）*
 - **传输约束**：仅在 `stdout` 输出换行分隔的 JSON-RPC；诊断日志仅写入 `stderr` 并自动脱敏令牌。

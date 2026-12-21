@@ -1,6 +1,6 @@
 # Weave
 
-> Calm, keyboard-first, local-first desktop task workspace and AI Agent review cockpit (MIT license). Built with an embedded Go 1.23 core, SQLite WAL storage (Schema v13), a Vue 3 + TypeScript hybrid DOM / Canvas 2D LOD interface, and native desktop shells (macOS WKWebView, Windows WebView2, Linux WebKitGTK).
+> Calm, keyboard-first, local-first desktop task workspace and AI Agent review cockpit (MIT license). Built with an embedded Go 1.23 core, SQLite WAL storage (Schema v14), a Vue 3 + TypeScript hybrid DOM / Canvas 2D LOD interface, and native desktop shells (macOS WKWebView, Windows WebView2, Linux WebKitGTK).
 
 ## Documentation & Specifications
 
@@ -15,13 +15,13 @@
 
 ## Key Capabilities
 
-- **8 Synced Views (Single SQLite WAL Store, Schema v13)**: Task Map (`mind`, Flextree / Two-Sided / Org-Chart), Outline (`outline`), Dependency Graph (`map`, Sugiyama layered DAG with interactive edge popover for `blocks` / `waits_for` / `discovered_from`), Terminal Leaves (`leaves`), Kanban Board (`board`), Timeline (`timeline`, 14/30-day window, overdue lane, inline reschedule), Today Focus (`today`), and Weekly Review (`review`, 14-day Velocity sparkline, cycle time, focus totals, top tags).
+- **8 Synced Views (Single SQLite WAL Store, Schema v14)**: Task Map (`mind`, Flextree / Two-Sided / Org-Chart), Outline (`outline`), Dependency Graph (`map`, Sugiyama layered DAG with interactive edge popover for `blocks` / `waits_for` / `discovered_from`), Terminal Leaves (`leaves`), Kanban Board (`board`), Timeline (`timeline`, 14/30-day window, overdue lane, inline reschedule), Today Focus (`today`), and Weekly Review (`review`, 14-day Velocity sparkline, cycle time, focus totals, top tags).
 - **Focused Execution Loop**: Acceptance criteria checklists (up to 32 items/task), `#123` / `weave://task/123` Markdown backlinks, floating Focus Timer pill (`⇧F`, `25m` / `50m` / `stopwatch`, `1s–8h`), CJK hybrid FTS5 search, `⌘K` command palette, and per-task version history with one-click rollback.
 - **Local-First Sync & Open Formats**: Serverless Op-Log sync (Base-62 `sort_key`, 20-peer vector clock, SHA-256 image dedup) over LocalDir, WebDAV, S3 (optional AES-256-GCM), or Git-friendly JSONL; import/export Markdown, XMind, OPML, Mermaid, SVG, PNG, and static HTML roadmaps.
 
 ## Weave Agent Standard v1.0.0
 
-- **Versioning**: `standardVersion: "1.0.0"`, `httpProtocolVersion: "2"`, `schemaVersion: 13`, server name `"weave"`, transport `"stdio"`.
+- **Versioning**: `standardVersion: "1.0.0"`, `httpProtocolVersion: "2"`, `schemaVersion: 14`, server name `"weave"`, transport `"stdio"`.
 - **Negotiated MCP Revisions** (`github.com/modelcontextprotocol/go-sdk v1.3.1`): `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` (`2026-07-28` is planned for a future SDK upgrade and is not currently negotiated).
 - **22 MCP Tools** (explicit `ToolAnnotations`, `openWorldHint: false` on all local tools, advisory only):
   - **15 Core `weave_*` Tools**: `weave_get_capabilities`, `weave_list_projects`, `weave_search_tasks`, `weave_ready_leaves`, `weave_get_task`, `weave_get_backlinks`, `weave_list_runs`, `weave_update_task`, `weave_log_focus`, `weave_claim_task`, `weave_heartbeat_task`, `weave_release_lease`, `weave_submit_for_review`, `weave_report_discovered_task`, `weave_batch_mutate`.
