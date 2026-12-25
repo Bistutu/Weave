@@ -230,7 +230,30 @@ test('workspaceActions keeps mind/outline/timeline coherent and wires search/sta
     assert.equal(state.query, '任务')
     assert.equal(state.task, 1)
 
-    // runSearchConfirm works in both outline and timeline
+    // runSearchConfirm works in mind (waiting for nextTick prop flush), outline, and timeline
+    let mindPropFlushed = false
+    const focusedMind: number[] = []
+    const mountedMind = {
+      beforeLeave: () => true,
+      focusNextResult: () => {},
+      focusTopic: (id: number) => { focusedMind.push(id); return true },
+      focusCanvas: () => {},
+      firstResult: () => (mindPropFlushed ? 2 : 1),
+      openHelp: () => {},
+      finishedTopic: () => {},
+    }
+    const prevMind = host.mind
+    host.mind = computed(() => mountedMind)
+    state.view = 'mind'
+    state.task = null
+    const confirmPromise = runSearchConfirm(host)
+    mindPropFlushed = true
+    await confirmPromise
+    await Promise.resolve()
+    assert.equal(state.task, 2)
+    assert.deepEqual(focusedMind, [2])
+    host.mind = prevMind
+
     state.view = 'outline'
     await runSearchConfirm(host)
     await Promise.resolve()

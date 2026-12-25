@@ -174,7 +174,7 @@ fi
 export GOOS="$platform" GOARCH="$architecture" CGO_ENABLED=1
 if [ "$platform" = windows ]; then
   export CGO_ENABLED=0
-  version=$(python3 -B -c 'import json; m = json.load(open("package.json", encoding="utf-8")); print(f"{m[\"version\"]}.{m[\"macosBuildVersion\"]}")')
+  version=$(python3 -B -c 'import json; m = json.load(open("package.json", encoding="utf-8")); print("%s.%s" % (m["version"], m["macosBuildVersion"]))')
   desktop="$staging/desktop"
   cp -R "$root/desktop" "$desktop"
   (

@@ -150,7 +150,7 @@ watch(() => props.active, active => {
             @click="createSnapshot">{{ t('创建本地快照') }}</button>
         </div>
         <div v-if="snapshots.length || snapshotsLoading" class="settings-snapshots" :aria-label="t('本地快照历史')">
-          <p v-if="snapshotsLoading && !snapshots.length" class="settings-snapshot-loading" role="status">{{ t('正在读取快照…') }}</p>
+          <p v-if="snapshotsLoading && !snapshots.length" class="settings-snapshot-loading" aria-live="polite">{{ t('正在读取快照…') }}</p>
           <div v-for="snap in snapshots" :key="snap.name" class="settings-snapshot-row">
             <span class="settings-snapshot-name" :title="snap.name">{{ snap.name }}</span>
             <small>{{ formatSnapshotBytes(snap.sizeBytes) }} · {{ snap.createdAt.slice(0, 16).replace('T', ' ') }}</small>

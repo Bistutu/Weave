@@ -365,8 +365,8 @@ export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
 }
 
 export async function runSearchConfirm(ctx: AppActionHost, id?: number) {
-  if (!id && ctx.state.view === 'mind' && !ctx.mind.value) {
-    await ctx.loadOutlineProjections().catch(() => undefined)
+  if (!id && ctx.state.view === 'mind') {
+    if (!ctx.mind.value) await ctx.loadOutlineProjections().catch(() => undefined)
     await nextTick()
   }
   id ??= ctx.state.view === 'mind' ? ctx.mind.value?.firstResult() : ctx.visible.value[0]?.id
