@@ -4,7 +4,7 @@
   "schemaVersion": 14,
   "serverName": "weave",
   "serverTitle": "Weave",
-  "appVersion": "1.0.0",
+  "appVersion": "1.1.0",
   "build": 0,
   "fts5": false,
   "mcpProtocolVersions": [
