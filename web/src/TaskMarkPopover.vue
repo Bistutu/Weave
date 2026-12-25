@@ -50,6 +50,7 @@ import { priorities, priorityLabels } from './model'
 import type { Priority, Task } from './model'
 import type { TaskMarks } from './taskUndo'
 import { markerGroups, maxTaskMarkers, normalizeMarker, quickMarkers, toggleMarker } from './taskMarks'
+import { prefersReducedMotion, trapFocusKeydown } from './focusTrap'
 import { t } from './locale'
 
 const props = defineProps<{
@@ -62,6 +63,8 @@ const emit = defineEmits<{
   marks: [task: Task, marks: TaskMarks]
 }>()
 
+const visible = ref(true)
+let closing = false
 const panel = ref<HTMLElement>()
 const expanded = ref(false)
 const customInput = ref('')
@@ -74,12 +77,28 @@ const canAddCustom = computed(() => {
   return Boolean(normalized && !props.changing && (markerSet.value.has(normalized) || !atLimit.value))
 })
 
-function placePopover() {
-  const el = panel.value
-  if (!el) return
+function requestClose() {
+  if (closing) return
+  closing = true
+  if (prefersReducedMotion()) emit('close')
+  else visible.value = false
+}
+
+function onPopoverBeforeLeave(el: Element) {
+  el.setAttribute('aria-hidden', 'true')
+  el.setAttribute('inert', '')
+}
+
+function onPopoverAfterLeave() {
+  if (closing) emit('close')
+}
+
+function placePopover(el?: HTMLElement) {
+  const node = el ?? panel.value
+  if (!node) return
   const { bounds } = props.anchor
-  const width = el.offsetWidth
-  const height = el.offsetHeight
+  const width = node.offsetWidth
+  const height = node.offsetHeight
   const vw = window.innerWidth
   const vh = window.innerHeight
   const left = bounds.left
@@ -89,11 +108,17 @@ function placePopover() {
   const top = openDown ? below : above
   const clampedLeft = Math.max(8, Math.min(left, vw - width - 8))
   const clampedTop = Math.max(8, Math.min(top, vh - height - 8))
-  el.style.left = clampedLeft + 'px'
-  el.style.top = clampedTop + 'px'
+  node.style.left = clampedLeft + 'px'
+  node.style.top = clampedTop + 'px'
   const originX = Math.max(12, Math.min(width - 12, bounds.left + bounds.width / 2 - clampedLeft))
-  el.style.transformOrigin = `${Math.round(originX)}px ${openDown ? 'top' : 'bottom'}`
-  el.style.setProperty('--menu-enter-y', openDown ? '-4px' : '4px')
+  node.style.transformOrigin = `${Math.round(originX)}px ${openDown ? 'top' : 'bottom'}`
+  node.style.setProperty('--menu-enter-y', openDown ? '-4px' : '4px')
+}
+
+function onPopoverEnter(el: Element) {
+  const node = el as HTMLElement
+  placePopover(node)
+  node.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -101,54 +126,39 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
-    emit('close')
+    requestClose()
     return
   }
-  if (event.key === 'Tab') {
-    const focusables = [...(panel.value?.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
-    ) ?? [])]
-    if (!focusables.length) {
-      event.preventDefault()
-      emit('close')
-      return
-    }
-    const first = focusables[0]
-    const last = focusables[focusables.length - 1]
-    const active = document.activeElement
-    if (event.shiftKey) {
-      if (active === first || !panel.value?.contains(active)) {
-        event.preventDefault()
-        last.focus({ preventScroll: true })
-      }
-    } else if (active === last || !panel.value?.contains(active)) {
-      event.preventDefault()
-      first.focus({ preventScroll: true })
-    }
-  }
+  trapFocusKeydown(event, panel.value)
 }
 
 onMounted(() => {
-  placePopover()
-  panel.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  if (panel.value && !panel.value.style.left) {
+    placePopover()
+    panel.value.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  }
   const opt = { signal: events.signal }
   window.addEventListener('pointerdown', (event: PointerEvent) => {
     const target = event.target
     if (!(target instanceof Element)) return
     if (panel.value?.contains(target)) return
     if (target.closest('.mind-priority, .marker-chip, .marker-add')) return
-    emit('close')
+    requestClose()
   }, { ...opt, capture: true })
   window.addEventListener('wheel', (event: WheelEvent) => {
     if (event.target instanceof Node && panel.value?.contains(event.target)) return
-    emit('close')
+    requestClose()
   }, { ...opt, passive: true })
-  window.addEventListener('resize', () => emit('close'), opt)
-  window.addEventListener('blur', () => emit('close'), opt)
+  window.addEventListener('resize', () => requestClose(), opt)
+  window.addEventListener('blur', () => requestClose(), opt)
 })
 onBeforeUnmount(() => events.abort())
-watch(expanded, () => { void nextTick(placePopover) })
-watch(() => props.anchor, () => { void nextTick(placePopover) })
+watch(expanded, () => { void nextTick(() => placePopover()) })
+watch(() => props.anchor, () => {
+  closing = false
+  visible.value = true
+  void nextTick(() => placePopover())
+})
 
 function pickPriority(priority: Priority) {
   if (props.changing || (props.task.priority ?? '') === priority) return
@@ -174,13 +184,14 @@ function submitCustom() {
 <template>
   <div class="ui-menu-host">
     <Teleport to="body">
-      <Transition name="task-menu" appear>
-        <div ref="panel" class="mark-popover" role="dialog" :aria-label="t('重要等级与表情标记')"
+      <Transition name="task-menu" appear @enter="onPopoverEnter" @before-leave="onPopoverBeforeLeave" @after-leave="onPopoverAfterLeave">
+        <div v-if="visible" ref="panel" class="mark-popover" role="dialog" tabindex="-1" :aria-label="t('重要等级与表情标记')"
           @contextmenu.prevent @keydown="onKeydown">
           <div class="mark-quick-bar" role="group" :aria-label="t('快捷表情标记')">
             <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="mark-emoji-btn"
               :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
-              :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
+              :aria-label="t('表情标记') + ' ' + emoji"
+              :title="t('表情标记') + ' ' + emoji"
               @click="pickMarker(emoji)">{{ emoji }}</button>
             <button type="button" class="mark-expand-btn" :aria-expanded="expanded"
               :title="t(expanded ? '收起更多表情' : '更多表情')" :aria-label="t(expanded ? '收起更多表情' : '更多表情')"
@@ -206,7 +217,8 @@ function submitCustom() {
               <div class="mark-grid">
                 <button v-for="emoji in group.items" :key="emoji" type="button" class="mark-emoji-btn"
                   :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
-                  :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
+                  :aria-label="t('表情标记') + ' ' + emoji"
+                  :title="t('表情标记') + ' ' + emoji"
                   @click="pickMarker(emoji)">{{ emoji }}</button>
               </div>
             </div>
@@ -233,19 +245,21 @@ function submitCustom() {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--ui-scrollbar) transparent;
-  padding: 8px;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-menu);
+  padding: 6px;
+  border: 0;
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-menu);
+  transform-origin: top left;
+  outline: 2px solid transparent;
   display: grid;
   gap: 8px;
 }
 .mark-popover.task-menu-enter-active {
-  transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease);
+  transition: opacity var(--popover-enter-time) var(--motion-ease), transform var(--popover-enter-time) var(--motion-ease);
 }
 .mark-popover.task-menu-leave-active {
-  transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease;
+  transition: opacity var(--popover-exit-time) var(--motion-ease), transform var(--popover-exit-time) var(--motion-ease);
   pointer-events: none;
 }
 .mark-popover.task-menu-enter-from,
@@ -270,12 +284,12 @@ function submitCustom() {
   background: transparent;
   font-size: 15px;
   line-height: 1;
-  transition: background-color var(--status-time) ease, transform .12s var(--motion-ease);
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .mark-emoji-btn:hover:not(:disabled), .mark-expand-btn:hover:not(:disabled) {
   background: var(--ui-hover);
 }
-.mark-emoji-btn:active:not(:disabled) { transform: scale(.92); }
+.mark-emoji-btn:active:not(:disabled), .mark-expand-btn:active:not(:disabled) { transform: scale(.96); }
 .mark-emoji-btn[aria-pressed="true"] {
   background: var(--ui-selection);
   border-color: var(--ui-brand);
@@ -310,7 +324,7 @@ function submitCustom() {
   color: var(--ui-muted);
   font-size: 11.5px;
   font-weight: 600;
-  transition: background-color var(--status-time) ease, border-color var(--status-time) ease, transform .12s var(--motion-ease);
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .mark-prio-btn:hover:not(:disabled) { background: var(--ui-hover); color: var(--ui-ink); }
 .mark-prio-btn:active:not(:disabled) { transform: scale(.96); }
@@ -320,7 +334,7 @@ function submitCustom() {
 .mark-prio-btn[data-priority="low"] { color: var(--ui-prio-low); background: var(--ui-prio-low-bg); }
 .mark-prio-btn[aria-pressed="true"] {
   border-color: currentColor;
-  font-weight: 700;
+  font-weight: 600;
 }
 .mark-prio-btn[data-priority="none"][aria-pressed="true"] {
   background: var(--ui-selection);
@@ -352,13 +366,20 @@ function submitCustom() {
   height: 29px;
   padding: 0 8px;
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-control);
+  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-control);
   color: var(--ui-ink);
   font-size: 12px;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), box-shadow var(--micro-time) var(--motion-ease);
 }
-.mark-custom-form .button { min-height: 29px; padding: 0 9px; font-size: 12px; flex: none; }
-.mark-limit-hint { margin: 0; color: var(--ui-muted); font-size: 11px; }
+.mark-custom-form input:focus {
+  outline: 2px solid transparent;
+  border-color: var(--ui-focus);
+  background-color: var(--ui-paper);
+  box-shadow: var(--ui-focus-ring);
+}
+.mark-custom-form .button { min-height: 29px; padding: 0 9px; border-radius: var(--ui-radius-sm); font-size: 12px; flex: none; }
+.mark-limit-hint { margin: 0; color: var(--ui-muted); font-size: 11px; text-wrap: pretty; }
 [data-motion="reduced"] .mark-popover,
 [data-motion="reduced"] .mark-emoji-btn,
 [data-motion="reduced"] .mark-expand-btn,
@@ -368,6 +389,7 @@ function submitCustom() {
   transition: none;
 }
 [data-motion="reduced"] .mark-emoji-btn:active:not(:disabled),
+[data-motion="reduced"] .mark-expand-btn:active:not(:disabled),
 [data-motion="reduced"] .mark-prio-btn:active:not(:disabled) {
   transform: none;
 }

@@ -12,6 +12,10 @@
       try {
         const theme = localStorage.getItem('weave.site.theme')
         if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+        const resolved = theme === 'light' || theme === 'dark'
+          ? theme
+          : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#111419' : '#324e78')
         const params = new URLSearchParams(location.search)
         const queryLang = params.get('lang')
         if (queryLang === 'en' || queryLang === 'zh') localStorage.setItem('weave.site.lang', queryLang)

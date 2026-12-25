@@ -415,7 +415,7 @@ function boxStyle(node: MindNode): CSSProperties {
   const opacity = faded.value?.get(node.topic.key)
   return {
     width: (node.progress ? Math.max(0, scene.value.width-scene.value.margin-x) : box.width)+'px',
-    height: node.height+'px', transform: 'translate('+x+'px,'+p.y+'px)', opacity, pointerEvents: opacity === 0 ? 'none' : undefined,
+    height: node.height+'px', transform: 'translate3d('+x+'px,'+p.y+'px,0)', opacity, pointerEvents: opacity === 0 ? 'none' : undefined,
   }
 }
 function description(node: MindNode) {
@@ -577,7 +577,7 @@ defineExpose({
                 </template>
                 <div v-if="node.topic.task?.markers?.length" class="mind-markers" role="group" :aria-label="t('表情标记')" @dblclick.stop>
                   <button v-for="emoji in node.topic.task.markers" :key="emoji" type="button" class="marker-chip" tabindex="-1"
-                    :title="t('管理表情标记')" :disabled="locked" @click.stop="act('openMarks', node.topic.key, $event)">{{ emoji }}</button>
+                    :aria-label="t('管理表情标记') + ' ' + emoji" :title="t('管理表情标记')" :disabled="locked" @click.stop="act('openMarks', node.topic.key, $event)">{{ emoji }}</button>
                   <button v-if="node.topic.task.markers.length < 8" type="button" class="marker-add" tabindex="-1"
                     :aria-label="t('添加表情标记')" :disabled="locked"
                     @click.stop="act('openMarks', node.topic.key, $event)">+</button>
@@ -638,7 +638,7 @@ defineExpose({
         </div>
       </div>
 
-      <div v-if="ruler" class="flow-ruler" aria-hidden="true" :style="{ top: ruler.top+'px', opacity: ruler.opacity }">
+      <div v-if="ruler" class="flow-ruler" aria-hidden="true" :style="{ transform: 'translate3d(0,'+ruler.top+'px,0)', opacity: ruler.opacity }">
         <div v-for="column in ruler.items" :key="column.rank" class="flow-column"
           :style="{ transform: 'translateX(' + Math.round(origin.x + column.left * zoom - frame.left) + 'px)' }">
           <Icon v-if="column.rank === 0" name="branch" :size="14" />

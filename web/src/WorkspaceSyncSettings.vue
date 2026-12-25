@@ -493,7 +493,7 @@ async function runJsonlImport() {
   flex-direction: column;
   gap: 5px;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--ui-ink-secondary);
 }
 .sync-input-field input,
@@ -501,22 +501,22 @@ async function runJsonlImport() {
   width: 100%;
   padding: 6px 10px;
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-paper);
+  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-paper);
   color: var(--ui-ink);
   font-size: 12.5px;
   font-weight: 400;
   font-family: inherit;
-  transition: border-color .14s ease, box-shadow .14s ease;
+  transition: border-color var(--micro-time) var(--motion-ease), box-shadow var(--micro-time) var(--motion-ease);
 }
 .sync-input-field :is(input, textarea):focus {
-  outline: 0;
+  outline: 2px solid transparent;
   border-color: var(--ui-focus);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
+  box-shadow: var(--ui-focus-ring);
 }
 .sync-input-field input { height: 32px; }
 .sync-input-field textarea {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ui-font-mono);
   font-size: 11.5px;
   resize: vertical;
 }
@@ -531,7 +531,7 @@ async function runJsonlImport() {
 .sync-clear-btn { margin-inline-start: auto; }
 .sync-status-msg { margin: 0; font-size: 12px; color: var(--ui-done); }
 .sync-msg { margin: 0; font-size: 12px; }
-.sync-security-caption { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--ui-muted); }
+.sync-security-caption { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--ui-muted); text-wrap: pretty; }
 .sync-client-id {
   max-width: 190px;
   overflow: hidden;
@@ -541,35 +541,62 @@ async function runJsonlImport() {
   border-radius: var(--ui-radius-xs);
   background: var(--ui-control);
   color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
   font-size: 11px;
 }
-.sync-metrics-card { padding: 12px 14px; }
+.sync-metrics-card { padding: 0; }
 .sync-metrics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .sync-metric {
-  padding: 8px 10px;
-  border: 1px solid var(--ui-line-subtle);
-  border-radius: var(--ui-radius-card);
-  background: color-mix(in srgb, var(--ui-control) 50%, var(--ui-surface-subtle));
+  min-width: 0;
+  padding: 12px 14px;
+}
+.sync-metric + .sync-metric {
+  border-inline-start: 1px solid var(--ui-line-subtle);
 }
 .sync-metric span { display: block; font-size: 11px; color: var(--ui-muted); }
-.sync-metric strong { display: block; margin-top: 2px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ui-ink); }
+.sync-metric strong {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .sync-diag-row {
-  margin-top: 8px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--ui-line-subtle);
   font-size: 11.5px;
   color: var(--ui-muted);
 }
 .sync-diag-row strong { color: var(--ui-ink-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
-.sync-last-err { margin: 8px 0 0; font-size: 12px; }
-.sync-empty-status { margin: 0; font-size: 12.5px; color: var(--ui-muted); line-height: 1.5; }
+.sync-last-err {
+  margin: 0;
+  padding: 9px 14px;
+  border-top: 1px solid var(--ui-line-subtle);
+  font-size: 12px;
+}
+.sync-empty-status {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  color: var(--ui-muted);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
 .sync-jsonl-downloads { display: flex; flex-wrap: wrap; gap: 6px; }
 .sync-inline-jsonl { display: flex; flex-direction: column; gap: 8px; }
 .sync-retry { margin-top: 8px; }
 @media (max-width: 540px) {
   .sync-grid-2 { grid-template-columns: 1fr; }
   .sync-clear-btn { margin-inline-start: 0; }
+  .sync-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sync-metric:nth-child(odd) { border-inline-start: 0; }
+  .sync-metric:nth-child(n + 3) { border-top: 1px solid var(--ui-line-subtle); }
 }
 </style>

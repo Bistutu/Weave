@@ -73,12 +73,10 @@ const a = ctrl.app
     :start-deleting="a.editor.value.remove" :task-count="ctrl.projectTaskCount()"
     :refresh="a.refresh" :adopt-snapshot="a.adoptSnapshot"
     @saved="ctrl.savedProject" @close="ctrl.closeEditor" />
-  <Transition name="task-menu" @before-leave="el => el.setAttribute('aria-hidden', 'true')">
-    <ProjectMenu v-if="a.projectMenu.value" :menu="a.projectMenu.value" :projects="a.projects.value"
-      @close="a.projectMenu.value = undefined" @edit="ctrl.editProject"
-      @add="ctrl.addProjectTask" @move="(id, down) => ctrl.moveProject(id, undefined, down)"
-      @interop="project => ctrl.openInterop(project.id, 'export')"
-      @roadmap="project => ctrl.exportRoadmapHtml(project.id)"
-      @archive="ctrl.archiveProject" />
-  </Transition>
+  <ProjectMenu v-if="a.projectMenu.value" :menu="a.projectMenu.value" :projects="a.projects.value"
+    @close="a.projectMenu.value = undefined" @edit="ctrl.editProject"
+    @add="ctrl.addProjectTask" @move="(id, down) => ctrl.moveProject(id, undefined, down)"
+    @interop="project => ctrl.openInterop(project.id, 'export')"
+    @roadmap="project => ctrl.exportRoadmapHtml(project.id)"
+    @archive="ctrl.archiveProject" />
 </template>

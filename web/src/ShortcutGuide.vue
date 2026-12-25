@@ -166,7 +166,11 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
 .shortcut-dialog .shortcut-group-title { margin-bottom: 5px; font-size: 11.5px; }
 .shortcut-dialog .shortcut-list > div { padding: 3.5px 10px; font-size: 11.5px; }
 .shortcut-dialog .shortcut-list kbd { padding: 1.5px 5px; font-size: 10.5px; min-width: 20px; }
-.shortcut-dialog .shortcut-map { padding: 6px 10px; gap: 4px 10px; }
+.shortcut-dialog .shortcut-map {
+  --map-gap-y: 6px;
+  --map-gap-x: 10px;
+  padding: 6px;
+}
 .shortcut-dialog .shortcut-map > * { min-height: 23px; padding: 2px 6px; font-size: 11px; }
 .shortcut-group-title {
   margin: 0 0 7px;
@@ -176,13 +180,15 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
 }
 .shortcut-map {
   --key-rail: var(--ui-line);
+  --map-gap-y: 8px;
+  --map-gap-x: 12px;
   display: grid;
   grid-template: auto auto auto / repeat(3, minmax(0, 1fr));
-  gap: 6px 12px;
+  gap: var(--map-gap-y) var(--map-gap-x);
   margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--ui-line-subtle);
-  border-radius: var(--ui-radius-menu);
+  padding: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-subtle);
   text-align: center;
 }
@@ -194,9 +200,10 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
   gap: 4px;
   min-height: 26px;
   padding: 3px 6px;
-  border: 1px solid var(--ui-line-subtle);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-paper);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-xs);
   color: var(--ui-muted);
   font-size: 11.5px;
   white-space: nowrap;
@@ -206,25 +213,26 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
   border-color: var(--ui-brand);
   border-color: color-mix(in srgb, var(--ui-brand) 28%, transparent);
   background: var(--ui-selection);
+  box-shadow: none;
   color: var(--ui-brand);
-  font-weight: 650;
+  font-weight: 600;
 }
 .shortcut-map .shortcut-north { grid-area: 1 / 2; }
 .shortcut-map .shortcut-west { grid-area: 2 / 1; }
 .shortcut-map .shortcut-east { grid-area: 2 / 3; }
 .shortcut-map .shortcut-south { grid-area: 3 / 2; }
-.shortcut-map span::after { position: absolute; content: ''; background: var(--key-rail); }
-.shortcut-north::after, .shortcut-south::after { width: 1px; height: 7px; left: 50%; }
-.shortcut-north::after { top: 100%; }
-.shortcut-south::after { bottom: 100%; }
-.shortcut-west::after, .shortcut-east::after { width: 13px; height: 1px; top: 50%; }
-.shortcut-west::after { left: 100%; }
-.shortcut-east::after { right: 100%; }
+.shortcut-map span::after { position: absolute; content: ''; background: var(--key-rail); pointer-events: none; }
+.shortcut-north::after, .shortcut-south::after { width: 1px; height: var(--map-gap-y); left: calc(50% - .5px); }
+.shortcut-north::after { top: calc(100% + 1px); }
+.shortcut-south::after { bottom: calc(100% + 1px); }
+.shortcut-west::after, .shortcut-east::after { width: var(--map-gap-x); height: 1px; top: calc(50% - .5px); }
+.shortcut-west::after { left: calc(100% + 1px); }
+.shortcut-east::after { right: calc(100% + 1px); }
 .shortcut-list {
   display: grid;
   margin: 0;
-  border: 1px solid var(--ui-line-subtle);
-  border-radius: var(--ui-radius-menu);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-subtle);
   overflow: hidden;
 }
@@ -236,7 +244,7 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
   border-bottom: 1px solid var(--ui-line-subtle);
   padding: 7px 14px;
   font-size: 12.5px;
-  transition: opacity .15s ease;
+  transition: opacity var(--micro-time) var(--motion-ease);
 }
 .shortcut-list > div.is-disabled { opacity: .48; }
 .shortcut-list > div:last-child { border-bottom: 0; }
@@ -247,7 +255,7 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
   background: var(--ui-control);
   color: var(--ui-muted);
   font-size: 10.5px;
-  font-weight: 560;
+  font-weight: 500;
   white-space: nowrap;
 }
 .shortcut-list dd { display: inline-flex; align-items: center; justify-content: flex-end; flex: none; margin: 0; white-space: nowrap; }
@@ -257,19 +265,21 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
   justify-content: center;
   min-width: 22px;
   padding: 2px 6px;
-  border: 1px solid var(--ui-line);
+  border: 0;
   border-radius: var(--ui-radius-xs);
-  background: var(--ui-paper);
-  box-shadow: 0 1px 0 var(--ui-line-subtle);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-kbd);
   color: var(--ui-ink);
   font-size: 11px;
-  font-weight: 560;
+  font-weight: 500;
   line-height: 1.25;
 }
 .shortcut-map kbd {
+  min-width: 0;
   padding: 0 3px;
   border: 0;
   background: none;
+  box-shadow: none;
   color: var(--ui-ink);
   font-size: 11.5px;
   font-weight: 600;
@@ -279,9 +289,8 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
   .shortcut-dialog .shortcut-groups { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 540px) {
-  .shortcut-map { gap: 8px; padding: 10px 8px; }
+  .shortcut-map { --map-gap-y: 8px; --map-gap-x: 8px; padding: 6px; }
   .shortcut-map > * { padding: 3px 5px; font-size: 11px; }
-  .shortcut-west::after, .shortcut-east::after { width: 9px; }
   .shortcut-list > div { padding: 7px 10px; font-size: 12px; }
 }
 </style>

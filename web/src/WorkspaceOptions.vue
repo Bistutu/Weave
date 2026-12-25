@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import Icon from './Icon.vue'
+import { getFocusableElements } from './focusTrap'
 import { filters, filterLabels, priorities, priorityLabels } from './model'
 import type { Filter, PriorityFilter, Task } from './model'
 import { shortcutLabel, shortcutName } from './shortcuts'
@@ -27,13 +28,31 @@ const owners = computed(() => {
   return [...unique].sort(getCollator(currentLocale.value).compare)
 })
 const emit = defineEmits<{
-  filter: [Event, 'filter' | 'priority' | 'owner']; reset: []; overview: []; help: []; settings: []
+  filter: [Event, 'filter' | 'priority' | 'owner']; reset: []; overview: []; help: []; settings: []; close: []
 }>()
 const panel = ref<HTMLElement>()
 const actionsSection = ref<HTMLElement>()
+let closeTimer = 0
 
 function prepareOverview() {
   if (!props.overviewOpen) void import('./CanvasOverview.vue').catch(() => undefined)
+}
+
+function onPanelKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey || !panel.value) return
+  const focusable = getFocusableElements(panel.value)
+  if (!focusable.length) {
+    closeTimer = window.setTimeout(() => emit('close'), 0)
+    return
+  }
+  const active = document.activeElement as HTMLElement | null
+  const leaving = event.shiftKey
+    ? (!active || active === focusable[0] || !panel.value.contains(active))
+    : (!active || active === focusable[focusable.length - 1] || !panel.value.contains(active))
+  if (leaving) {
+    clearTimeout(closeTimer)
+    closeTimer = window.setTimeout(() => emit('close'), 0)
+  }
 }
 
 function onActionsKeydown(event: KeyboardEvent) {
@@ -54,10 +73,11 @@ onMounted(() => {
     panel.value?.querySelector<HTMLElement>('select:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true })
   })
 })
+onBeforeUnmount(() => clearTimeout(closeTimer))
 </script>
 
 <template>
-  <section id="workspace-options" ref="panel" class="ui-menu ui-menu--anchored workspace-options" :aria-label="t('工作区选项')" @contextmenu.prevent>
+  <section id="workspace-options" ref="panel" class="ui-menu ui-menu--anchored workspace-options" :aria-label="t('工作区选项')" @keydown="onPanelKeydown" @contextmenu.prevent>
     <div class="ui-menu-heading">{{ t('任务筛选') }}</div>
     <div class="menu-filters" :aria-label="t('任务筛选')">
       <label><span>{{ t('状态') }}</span><select :aria-label="t('按状态筛选')" :value="filter" @change="emit('filter', $event, 'filter')">
@@ -104,8 +124,6 @@ onMounted(() => {
 <style>
 .ui-menu.workspace-options {
   width: min(252px, calc(100vw - 24px));
-  padding: 6px;
-  border-radius: var(--ui-radius-menu, 10px);
 }
 .ui-menu.workspace-options .menu-filters {
   display: grid;
@@ -124,17 +142,26 @@ onMounted(() => {
   width: 134px;
   max-width: 62%;
   min-height: 28px;
-  padding: 2px 8px;
+  padding: 2px 26px 2px 8px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-sm);
   background-color: var(--ui-control);
   color: var(--ui-ink);
   font-size: 12px;
   cursor: pointer;
-  transition: background-color .12s ease, border-color .12s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), box-shadow var(--micro-time) var(--motion-ease);
 }
 .ui-menu.workspace-options .menu-filters select:hover {
   background-color: var(--ui-hover);
+}
+.ui-menu.workspace-options .menu-filters select:focus {
+  outline: 2px solid transparent;
+  border-color: var(--ui-focus);
+  background-color: var(--ui-paper);
+  box-shadow: var(--ui-focus-ring);
+}
+.ui-menu.workspace-options .active-filter {
+  font-variant-numeric: tabular-nums;
 }
 .ui-menu.workspace-options .options-actions {
   display: grid;

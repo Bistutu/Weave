@@ -256,26 +256,27 @@ onMounted(() => {
 }
 .cmdp-dialog {
   width: min(560px, 100%);
-  max-height: min(68vh, 500px);
+  max-height: min(68vh, 516px);
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--ui-line);
+  border: 0;
   border-radius: var(--ui-radius-panel);
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
 }
 .cmdp-fade-enter-active {
-  transition: opacity var(--panel-enter-time) ease;
+  transition: opacity var(--popover-enter-time) var(--motion-ease);
 }
 .cmdp-fade-leave-active {
-  transition: opacity var(--panel-exit-time) ease;
+  transition: opacity var(--popover-exit-time) var(--motion-ease);
+  pointer-events: none;
 }
 .cmdp-fade-enter-active .cmdp-dialog {
-  transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
+  transition: opacity var(--popover-enter-time) var(--motion-ease), transform var(--popover-enter-time) var(--motion-ease);
 }
 .cmdp-fade-leave-active .cmdp-dialog {
-  transition: opacity var(--panel-exit-time) var(--motion-ease), transform var(--panel-exit-time) var(--motion-ease);
+  transition: opacity var(--popover-exit-time) var(--motion-ease), transform var(--popover-exit-time) var(--motion-ease);
 }
 .cmdp-fade-enter-from,
 .cmdp-fade-leave-to {
@@ -283,11 +284,11 @@ onMounted(() => {
 }
 .cmdp-fade-enter-from .cmdp-dialog {
   opacity: 0;
-  transform: translateY(8px) scale(.99);
+  transform: translateY(6px) scale(.975);
 }
 .cmdp-fade-leave-to .cmdp-dialog {
   opacity: 0;
-  transform: translateY(4px) scale(.99);
+  transform: translateY(3px) scale(.985);
 }
 [data-motion="reduced"] .cmdp-fade-enter-active,
 [data-motion="reduced"] .cmdp-fade-leave-active,
@@ -302,12 +303,20 @@ onMounted(() => {
   padding: 10px 10px 10px 14px;
   border-bottom: 1px solid var(--ui-line-subtle);
   color: var(--ui-muted);
+  transition: border-color var(--micro-time) var(--motion-ease);
+}
+.cmdp-input-row:focus-within {
+  border-bottom-color: var(--ui-focus);
+  box-shadow: inset 0 -1px 0 var(--ui-focus);
+}
+.cmdp-input-row:focus-within > svg {
+  color: var(--ui-brand);
 }
 .cmdp-input-row input {
   flex: 1;
   min-width: 0;
   border: 0;
-  outline: 0;
+  outline: 2px solid transparent;
   background: transparent;
   color: var(--ui-ink);
   font-size: 14px;
@@ -315,8 +324,8 @@ onMounted(() => {
 .cmdp-input-row input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 .cmdp-clear {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--ui-control);
   color: var(--ui-muted);
@@ -333,20 +342,13 @@ onMounted(() => {
 .cmdp-item kbd,
 .cmdp-footer kbd {
   flex: none;
-  padding: 2px 6px;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-xs);
-  background: var(--ui-control);
-  color: var(--ui-muted);
-  font-size: 11px;
-  font-family: inherit;
 }
 .cmdp-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px;
+  padding: 6px 6px 10px;
   scrollbar-width: thin;
   scrollbar-color: var(--ui-scrollbar) transparent;
 }
@@ -398,19 +400,24 @@ onMounted(() => {
   white-space: nowrap;
   color: var(--ui-muted);
   font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
 }
 .cmdp-empty {
   padding: 28px 12px;
   text-align: center;
   color: var(--ui-muted);
   font-size: 13px;
+  text-wrap: pretty;
 }
 .cmdp-footer {
+  flex: none;
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 7px 14px;
-  border-top: 1px solid var(--ui-line-subtle);
+  border-top: 1px solid var(--ui-border-subtle);
   background: var(--ui-surface-subtle);
   color: var(--ui-muted);
   font-size: 11px;
@@ -421,9 +428,10 @@ onMounted(() => {
   gap: 4px;
 }
 .cmdp-footer kbd {
-  padding: 0 4px;
-  font-size: 10.5px;
-  line-height: 1.5;
+  min-width: 18px;
+  padding: 1px 4px;
+  font-size: 10px;
+  line-height: 1.4;
 }
 @media (max-width: 760px) {
   .cmdp-input-row input { font-size: 16px; }

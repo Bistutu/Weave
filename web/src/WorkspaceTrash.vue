@@ -173,7 +173,7 @@ onMounted(() => { void load() })
   gap: 8px;
   padding: 44px 20px;
   border: 1px dashed var(--ui-line);
-  border-radius: var(--ui-radius-menu);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-subtle);
 }
 .trash-empty-icon {
@@ -186,7 +186,7 @@ onMounted(() => { void load() })
   color: var(--ui-muted);
 }
 .trash-empty strong { font-size: 14px; font-weight: 600; color: var(--ui-ink); }
-.trash-empty p { margin: 0; font-size: 12.5px; color: var(--ui-muted); }
+.trash-empty p { margin: 0; font-size: 12.5px; color: var(--ui-muted); text-wrap: pretty; }
 .trash-toolbar {
   display: flex;
   align-items: center;
@@ -194,13 +194,13 @@ onMounted(() => { void load() })
   gap: 12px;
   margin-bottom: 12px;
   padding: 10px 14px;
-  border: 1px solid var(--ui-line-subtle);
-  border-radius: var(--ui-radius-menu);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-subtle);
 }
 .trash-toolbar-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.trash-toolbar-copy strong { font-size: 13px; font-weight: 600; color: var(--ui-ink); }
-.trash-toolbar-copy span { font-size: 12px; color: var(--ui-muted); }
+.trash-toolbar-copy strong { font-size: 13px; font-weight: 600; color: var(--ui-ink); font-variant-numeric: tabular-nums; }
+.trash-toolbar-copy span { font-size: 12px; color: var(--ui-muted); text-wrap: pretty; }
 .trash-confirm {
   display: flex;
   align-items: center;
@@ -211,13 +211,17 @@ onMounted(() => { void load() })
   padding: 10px 14px;
   border: 1px solid var(--ui-danger);
   border-color: color-mix(in srgb, var(--ui-danger) 28%, transparent);
-  border-radius: var(--ui-radius-menu);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-danger-tint);
   font-size: 12.5px;
   color: var(--ui-danger);
 }
 .trash-confirm-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.trash-toolbar .settings-btn,
+.trash-confirm .settings-btn,
+.trash-row .settings-btn { border-radius: var(--ui-radius-sm); }
 .trash-entry { min-width: 0; overflow-wrap: anywhere; }
+.trash-entry p { font-variant-numeric: tabular-nums; }
 .trash-title-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .trash-badge {
   display: inline-flex;

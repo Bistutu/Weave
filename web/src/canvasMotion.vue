@@ -120,7 +120,7 @@ function stateFor(ghost: Ghost) {
   <div v-for="ghost in ghosts" :key="ghost.node.topic.key" class="mind-mark mind-ghost" aria-hidden="true"
     :class="{ 'mind-lane': ghost.node.progress }" :data-color="ghost.node.topic.project?.color" :data-side="ghost.node.side"
     :style="{ width: ghost.node.width+'px', height: ghost.node.height+'px',
-      opacity: ghost.opacity, transform: 'translate('+ghost.x+'px,'+ghost.y+'px)' }">
+      opacity: ghost.opacity, transform: 'translate3d('+ghost.x+'px,'+ghost.y+'px,0)' }">
     <div class="mind-node" :class="{ group: ghost.node.progress }" :data-state="stateFor(ghost)">
       <template v-if="ghost.node.topic.task">
         <div class="mind-card-body" :class="{ 'has-sub': Boolean(ghost.node.topic.task.priority || ghost.node.topic.task.owner) }">

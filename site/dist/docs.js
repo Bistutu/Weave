@@ -1214,6 +1214,8 @@ weave mcp uninstall --client <id> [--dry-run] [--json]`,
 
   let currentLang = document.documentElement.dataset.lang === 'en' ? 'en' : 'zh'
   let activeGuideId = resolveInitialGuide()
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  const scrollBehavior = () => (reducedMotion.matches ? 'auto' : 'smooth')
 
   const headerEl = document.querySelector('header.top')
   const sidebar = document.querySelector('[data-docs-sidebar]')
@@ -1240,14 +1242,34 @@ weave mcp uninstall --client <id> [--dry-run] [--json]`,
     return GUIDES[0].id
   }
 
-  function setDrawer(open) {
+  function getDrawerFocusables() {
+    if (!sidebar) return []
+    return [...sidebar.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+      .filter(node => node.offsetParent !== null)
+  }
+
+  function setDrawer(open, { restoreFocus = false, focusInitial = false } = {}) {
     if (!sidebar) return
+    const wasOpen = sidebar.dataset.open === 'true'
     sidebar.dataset.open = String(open)
+    if (open) {
+      sidebar.setAttribute('role', 'dialog')
+      sidebar.setAttribute('aria-modal', 'true')
+    } else {
+      sidebar.removeAttribute('role')
+      sidebar.removeAttribute('aria-modal')
+    }
     if (backdrop) backdrop.hidden = !open
     if (menuBtn) {
       const ui = UI[currentLang]
       menuBtn.setAttribute('aria-expanded', String(open))
       menuBtn.setAttribute('aria-label', open ? ui.menuCloseAria : ui.menuOpenAria)
+    }
+    if (open && focusInitial) {
+      const first = getDrawerFocusables()[0]
+      first?.focus()
+    } else if (!open && restoreFocus && wasOpen) {
+      menuBtn?.focus()
     }
   }
 
@@ -1472,7 +1494,7 @@ weave mcp uninstall --client <id> [--dry-run] [--json]`,
         a.href = `#${section.id}`
         a.addEventListener('click', event => {
           event.preventDefault()
-          document.getElementById(section.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          document.getElementById(section.id)?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
         })
         li.append(a)
         ul.append(li)
@@ -1495,7 +1517,7 @@ weave mcp uninstall --client <id> [--dry-run] [--json]`,
       if (location.hash !== targetHash) history.replaceState(null, '', targetHash)
     } catch {}
     if (sectionId) {
-      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
     } else {
       window.scrollTo({ top: 0 })
     }
@@ -1649,10 +1671,13 @@ weave mcp uninstall --client <id> [--dry-run] [--json]`,
     langToggle.addEventListener('click', () => applyLang(currentLang === 'en' ? 'zh' : 'en', true))
   }
   if (menuBtn) {
-    menuBtn.addEventListener('click', () => setDrawer(sidebar?.dataset.open !== 'true'))
+    menuBtn.addEventListener('click', () => {
+      const opening = sidebar?.dataset.open !== 'true'
+      setDrawer(opening, { focusInitial: opening, restoreFocus: !opening })
+    })
   }
   if (backdrop) {
-    backdrop.addEventListener('click', () => setDrawer(false))
+    backdrop.addEventListener('click', () => setDrawer(false, { restoreFocus: true }))
   }
   if (searchInput) {
     searchInput.addEventListener('input', () => runSearch(searchInput.value))
@@ -1664,7 +1689,28 @@ weave mcp uninstall --client <id> [--dry-run] [--json]`,
     })
   }
 
+  window.addEventListener('resize', () => {
+    if (window.innerWidth > 900 && sidebar?.dataset.open === 'true') {
+      setDrawer(false)
+    }
+  }, { passive: true })
+
   window.addEventListener('keydown', event => {
+    if (event.key === 'Tab' && sidebar?.dataset.open === 'true') {
+      const focusables = getDrawerFocusables()
+      if (focusables.length) {
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (event.shiftKey && (document.activeElement === first || !sidebar.contains(document.activeElement))) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && (document.activeElement === last || !sidebar.contains(document.activeElement))) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
+      return
+    }
     const target = event.target
     const typing = target instanceof Element && target.closest('input,textarea,select') !== null
     if (event.key === '/' && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -1676,7 +1722,8 @@ weave mcp uninstall --client <id> [--dry-run] [--json]`,
         searchInput.value = ''
         runSearch('')
       } else if (sidebar?.dataset.open === 'true') {
-        setDrawer(false)
+        event.preventDefault()
+        setDrawer(false, { restoreFocus: true })
       }
     }
   })
@@ -1691,7 +1738,7 @@ weave mcp uninstall --client <id> [--dry-run] [--json]`,
     for (const guide of GUIDES) {
       if (guide.zh.sections.some(s => s.id === hash)) {
         if (guide.id !== activeGuideId) navigateTo(guide.id, hash)
-        else document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        else document.getElementById(hash)?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
         return
       }
     }

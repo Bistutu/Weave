@@ -213,21 +213,21 @@ async function doneAndLog() {
   left: 50%;
   bottom: 16px;
   transform: translate3d(calc(-50% + var(--pill-shift)), 0, 0);
+  transform-origin: bottom center;
   z-index: 28;
   width: min(364px, calc(100vw - var(--pill-sidebar) - var(--pill-detail) - 24px));
-  border: 1px solid var(--ui-line);
+  border: 0;
   border-radius: var(--ui-radius-panel);
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
-  transition: transform var(--panel-enter-time) var(--motion-ease), border-color .18s ease;
+  transition: transform var(--panel-enter-time) var(--motion-ease);
 }
 .app-shell.sidebar-docked .focus-pill {
   --pill-sidebar: var(--sidebar-width, 222px);
 }
 .focus-pill.finished {
-  border-color: var(--ui-done);
-  border-color: color-mix(in srgb, var(--ui-done) 48%, var(--ui-line));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ui-done) 55%, transparent), var(--ui-shadow-dialog);
 }
 @media (min-width: 761px) {
   .focus-pill.inspecting {
@@ -235,10 +235,10 @@ async function doneAndLog() {
   }
 }
 .focus-pill-enter-active {
-  transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease);
+  transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
 }
 .focus-pill-leave-active {
-  transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease;
+  transition: opacity var(--panel-exit-time) var(--motion-ease), transform var(--panel-exit-time) var(--motion-ease);
   pointer-events: none;
 }
 .focus-pill-enter-from,
@@ -257,14 +257,14 @@ async function doneAndLog() {
   height: 100%;
   transform-origin: left center;
   background: var(--ui-brand);
-  transition: transform .35s var(--motion-ease), background-color .2s ease;
+  transition: transform var(--status-time) var(--motion-ease), background-color var(--status-time) var(--motion-ease);
 }
 .focus-pill.finished .focus-pill-progress span { background: var(--ui-done); }
 .focus-pill-main {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 8px 10px;
 }
 .focus-pill-top {
   display: flex;
@@ -278,7 +278,7 @@ async function doneAndLog() {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ui-brand);
-  letter-spacing: .02em;
+  letter-spacing: -.02em;
 }
 .focus-pill.finished .focus-pill-clock { color: var(--ui-done); }
 .focus-pill-done-badge {
@@ -288,7 +288,7 @@ async function doneAndLog() {
   background: var(--ui-tint-done);
   color: var(--ui-done);
   font-size: 11px;
-  font-weight: 640;
+  font-weight: 600;
   white-space: nowrap;
 }
 .focus-pill-task {
@@ -297,19 +297,21 @@ async function doneAndLog() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 4px;
+  padding: 2px 5px;
   border: 0;
-  border-radius: var(--ui-radius-xs);
+  border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-ink-secondary);
   font-size: 12.5px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color .14s ease, color .14s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .focus-pill-task:hover { background: var(--ui-hover); color: var(--ui-ink); }
+.focus-pill-task:active:not(:disabled) { transform: scale(.988); }
 .focus-pill-task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.focus-pill-close { flex: none; width: 24px; height: 24px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
+.focus-pill-close { flex: none; width: 24px; height: 24px; border-radius: var(--ui-radius-sm); color: var(--ui-icon-muted); }
 .focus-pill-controls,
 .focus-pill-confirm {
   display: flex;
@@ -320,38 +322,42 @@ async function doneAndLog() {
 }
 .focus-pill-confirm > span {
   font-size: 12px;
-  font-weight: 560;
+  font-weight: 500;
   color: var(--ui-ink-secondary);
 }
 .focus-pill-modes {
   display: inline-flex;
   gap: 2px;
-  padding: 2px;
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-control);
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ui-segment-track);
 }
 .focus-mode-btn {
   height: 24px;
   padding: 0 7px;
   border: 0;
-  border-radius: var(--ui-radius-xs);
+  border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-muted);
   font-size: 11px;
-  font-weight: 560;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background-color .14s ease, color .14s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .focus-mode-btn:hover:not([aria-pressed="true"]) { color: var(--ui-ink); }
+.focus-mode-btn:active:not(:disabled) { transform: scale(.97); }
 .focus-mode-btn[aria-pressed="true"] {
-  background: var(--ui-paper);
+  background: var(--ui-segment-active);
   color: var(--ui-brand);
-  box-shadow: 0 1px 2px var(--ui-card-hairline);
+  font-weight: 600;
+  box-shadow: var(--ui-shadow-xs);
 }
 .focus-pill-actions { display: inline-flex; align-items: center; gap: 5px; }
 .focus-action-btn {
   min-height: 26px;
   padding: 0 9px;
+  border-radius: var(--ui-radius-sm);
   font-size: 11.5px;
   display: inline-flex;
   align-items: center;
@@ -365,5 +371,15 @@ async function doneAndLog() {
 [data-motion="reduced"] .focus-pill-task,
 [data-motion="reduced"] .focus-mode-btn {
   transition: none;
+}
+[data-motion="reduced"] .focus-mode-btn:active:not(:disabled),
+[data-motion="reduced"] .focus-pill-task:active:not(:disabled) {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="expressive"]):not([data-motion="quiet"]) .focus-mode-btn:active:not(:disabled),
+  :root:not([data-motion="expressive"]):not([data-motion="quiet"]) .focus-pill-task:active:not(:disabled) {
+    transform: none;
+  }
 }
 </style>
