@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -423,17 +424,47 @@ func TestProjectRevisionSetSyncStatesPatchInProjectsAndSequentialCreates(t *test
 
 	// Sequential creates under one root stay fast (no O(N^2) sibling backfill).
 	pSeq := project(t, s, "Seq")
+	planSortCheck := explainPlan(t, s.reader(),
+		`SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id = ? AND parent_id IS NULLIF(?, 0) AND sort_key = '' LIMIT 1)`,
+		pSeq.ID, int64(0))
+	if !strings.Contains(planSortCheck, "tasks_by_sort_key") {
+		t.Fatalf("lazy sort_key check did not use tasks_by_sort_key covering index:\n%s", planSortCheck)
+	}
+	var firstID int64
+	var firstKey, prevKey string
 	start := time.Now()
 	for i := 0; i < 500; i++ {
-		if _, err := s.CreateTasks(ctx, TaskBatch{
+		ch, err := s.CreateTasks(ctx, TaskBatch{
 			Titles:     []string{fmt.Sprintf("S%d", i)},
 			TaskFields: TaskFields{ProjectID: pSeq.ID, Status: "todo"},
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
+		tk := ch.Tasks[0]
+		if tk.SortKey == "" || (prevKey != "" && tk.SortKey <= prevKey) {
+			t.Fatalf("sequential create %d produced non-monotonic sort_key %q (prev %q)", i, tk.SortKey, prevKey)
+		}
+		if i == 0 {
+			firstID = tk.ID
+			firstKey = tk.SortKey
+		}
+		prevKey = tk.SortKey
 	}
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Fatalf("500 sequential creates too slow: %v", elapsed)
+	var currentFirstKey string
+	if err := s.db.QueryRowContext(ctx, "SELECT sort_key FROM tasks WHERE id = ?", firstID).Scan(&currentFirstKey); err != nil {
+		t.Fatal(err)
+	}
+	if currentFirstKey != firstKey {
+		t.Fatalf("first task sort_key mutated from %q to %q (unexpected sibling backfill)", firstKey, currentFirstKey)
+	}
+	maxElapsed := 15 * time.Second
+	if runtime.GOOS == "windows" {
+		// 500 sequential WAL + FTS5 commits on Windows NTFS under -race can take 20-30s on CI runners.
+		maxElapsed = 60 * time.Second
+	}
+	if elapsed := time.Since(start); elapsed > maxElapsed {
+		t.Fatalf("500 sequential creates too slow: %v (limit %v)", elapsed, maxElapsed)
 	}
 }
 
