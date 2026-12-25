@@ -27,6 +27,7 @@ export interface WorkspaceKeyHost {
   navOpen: () => boolean
   optionsOpen: () => boolean
   projectMenuOpen: () => boolean
+  searchHasFocus?: () => boolean
   searchActive: () => boolean
   showInspector: () => boolean
   hasBranch: () => boolean
@@ -55,6 +56,9 @@ export interface WorkspaceKeyHost {
   returnToMap: () => void
   clearSelection: () => void
 }
+
+const isHelpKey = (event: KeyboardEvent) =>
+  event.key === '?' || event.key === '？' || event.key === 'F1' || (event.shiftKey && event.code === 'Slash')
 
 const viewByDigit: Record<string, 'mind' | 'outline' | 'board' | 'timeline' | 'today'> = {
   Digit1: 'mind',
@@ -124,7 +128,7 @@ export function handleWorkspaceKey(event: KeyboardEvent, host: WorkspaceKeyHost)
   }
   const helpActive = Boolean(host.shortcutsOpen?.() || host.mind()?.helpOpen)
   if (host.modalOpen() || host.openDialog()) {
-    if ((event.key === '?' || event.key === 'F1') && helpActive && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditingTarget(event.target)) {
+    if (isHelpKey(event) && helpActive && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditingTarget(event.target)) {
       event.preventDefault()
       if (!event.repeat) {
         if (host.shortcutsOpen?.()) host.closeShortcuts?.()
@@ -158,7 +162,7 @@ export function handleWorkspaceKey(event: KeyboardEvent, host: WorkspaceKeyHost)
     if (!event.repeat) host.startFocus?.()
     return
   }
-  if ((key === '?' || key === 'F1') && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditingTarget(event.target)) {
+  if (isHelpKey(event) && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditingTarget(event.target)) {
     event.preventDefault()
     if (!event.repeat) host.openHelp()
     return
@@ -167,8 +171,9 @@ export function handleWorkspaceKey(event: KeyboardEvent, host: WorkspaceKeyHost)
     if (host.projectMenuOpen()) host.closeProjectMenu()
     else if (host.navOpen()) host.closeNavigation()
     else if (host.optionsOpen()) host.closeOptions(true)
-    else if (host.searchActive()) host.closeSearch()
+    else if (host.searchHasFocus?.()) host.closeSearch()
     else if (host.showInspector()) host.closeInspector()
+    else if (host.searchActive()) host.closeSearch()
     else if (host.hasBranch()) host.returnToMap()
     else if (host.hasSelected()) host.clearSelection()
   }

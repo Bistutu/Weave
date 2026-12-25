@@ -199,7 +199,7 @@
 
   // =========================================================================
   // 1. SYNCED WORKSPACE SHOWCASE (used on homepage & docs)
-  //    v0.9.0 + mainline capabilities:
+  //    Mainline capabilities:
   //    - Map (Flextree / Two-Sided / Org-Chart), Dependency Graph, Leaves,
   //      Kanban Board, AND 14-day interactive Timeline (overdue + unscheduled)
   //    - Live HITL Agent Review (Approve -> real-time downstream unlock pulse)
@@ -1048,7 +1048,7 @@
         const map = el('div', 'wv-mini-map')
         map.dataset.layout = state.layout
         const root = el('div', 'wv-map-root')
-        root.append(el('strong', '', zh ? 'Weave v0.9.0 发布' : 'Weave v0.9.0 Release'), el('span', '', `${doneCount}/${state.tasks.length}`))
+        root.append(el('strong', '', zh ? 'Weave 发布计划' : 'Weave Release Plan'), el('span', '', `${doneCount}/${state.tasks.length}`))
 
         const branchNames = zh ? ['核心开发', '发布验收'] : ['Core Build', 'Release QA']
         const makeLane = (bName, bIdx, extraClass = '') => {
@@ -1150,7 +1150,7 @@
         const info = el('div', 'wv-hitl-info')
         const headLine = el('div', 'wv-hitl-head')
         headLine.append(
-          el('span', 'wv-hitl-badge', 'MCP v2 · HITL'),
+          el('span', 'wv-hitl-badge', 'Agent Standard · HITL'),
           el('strong', 'wv-hitl-title', zh ? `${run.agent} 已提交「${selTask.zh}」待验收` : `${run.agent} submitted "${selTask.en}" for review`),
         )
         const chips = el('div', 'wv-hitl-chips')
@@ -1405,7 +1405,7 @@
         stage.append(leftCard, arrow, result)
       } else {
         const focusBox = el('div', 'wv-focus-preview')
-        const crumb = el('div', 'wv-focus-crumb', zh ? '全部项目 / Weave v0.9.0 / ▸ 发布验收（按 F 或 Esc 退出）' : 'All Projects / Weave v0.9.0 / ▸ Release QA (F or Esc to exit)')
+        const crumb = el('div', 'wv-focus-crumb', zh ? '全部项目 / Weave 发布计划 / ▸ 发布验收（按 F 或 Esc 退出）' : 'All Projects / Weave Release Plan / ▸ Release QA (F or Esc to exit)')
         const row = el('div', 'wv-focus-row')
         const activeBranch = el('div', 'wv-task-card')
         activeBranch.dataset.state = 'doing'
@@ -1425,7 +1425,7 @@
 
   // =========================================================================
   // 4. LOCAL-FIRST ARCHITECTURE & BACKUP DATA FLOW DIAGRAM (docs)
-  //    Preserves exact 4 .wv-flow-node elements; unified v0.9.0 · Schema v13
+  //    Preserves exact 4 .wv-flow-node elements; unified Agent Standard v1.0.0 · Schema v14
   // =========================================================================
   function mountArchDiagram(container) {
     let selectedNode = 'sqlite'
@@ -1441,15 +1441,15 @@
         id: 'core',
         tagZh: '本地回环核心', tagEn: 'Loopback Go Core',
         titleZh: 'Go 核心 (127.0.0.1)', titleEn: 'Go Core (127.0.0.1)',
-        detailZh: '严格绑定 127.0.0.1，内置 256 步 SSE 环形 Delta 缓冲、CJK 混合 FTS5 检索引擎、双向反链解析与 Markdown/XMind/OPML/Mermaid 双向转换；本机凭证与同步密钥独立存于 0600 文件，绝不写入数据库。',
-        detailEn: 'Binds strictly to 127.0.0.1 with a 256-step SSE ring buffer, CJK hybrid FTS5 search, backlinks parser, and stdlib Markdown/XMind/OPML/Mermaid interop; auth & sync secrets stay in 0600 files outside the DB.',
+        detailZh: '严格绑定 127.0.0.1，内置 4096 步 SSE 环形 Delta 缓冲、CJK 混合 FTS5 检索引擎、双向反链解析与 Markdown/XMind/OPML/Mermaid 双向转换；本机凭证与同步密钥独立存于 0600 文件，绝不写入数据库。',
+        detailEn: 'Binds strictly to 127.0.0.1 with a 4096-step SSE ring buffer, CJK hybrid FTS5 search, backlinks parser, and stdlib Markdown/XMind/OPML/Mermaid interop; auth & sync secrets stay in 0600 files outside the DB.',
       },
       {
         id: 'sqlite',
-        tagZh: 'Schema v13 · WAL 双池', tagEn: 'Schema v13 · WAL Dual-Pool',
+        tagZh: 'Schema v14 · WAL 双池', tagEn: 'Schema v14 · WAL Dual-Pool',
         titleZh: 'SQLite workspace.db', titleEn: 'SQLite workspace.db',
-        detailZh: 'v0.9.0 · Schema v13（PRAGMA user_version = 13）采用读写分离 WAL 双连接池，退出自动 TRUNCATE 检查点；事务存储任务、sort_key、acceptanceCriteria、focusSeconds、tasks_fts、task_runs、op_log、原图附件、回收站与历史版本。',
-        detailEn: 'v0.9.0 · Schema v13 (PRAGMA user_version = 13) uses separate WAL write/read pools with auto TRUNCATE checkpoint on exit, storing tasks, sort_key, acceptanceCriteria, focusSeconds, tasks_fts, task_runs, op_log, full-res images, Trash, and Version History.',
+        detailZh: 'Schema v14（PRAGMA user_version = 14）采用读写分离 WAL 双连接池，退出自动 TRUNCATE 检查点；事务存储任务、sort_key、acceptanceCriteria、focusSeconds、tasks_fts、task_runs、op_log、原图附件、回收站与历史版本。',
+        detailEn: 'Schema v14 (PRAGMA user_version = 14) uses separate WAL write/read pools with auto TRUNCATE checkpoint on exit, storing tasks, sort_key, acceptanceCriteria, focusSeconds, tasks_fts, task_runs, op_log, full-res images, Trash, and Version History.',
       },
       {
         id: 'backup',
@@ -1468,7 +1468,7 @@
       const bar = el('div', 'wv-demo-bar')
       bar.append(
         el('span', 'wv-mcp-heading', zh ? '本地优先数据流（点击节点查看详情）' : 'Local-First Data Flow (Click a Node)'),
-        el('span', 'wv-meta-pill', 'v0.9.0 · Schema v13'),
+        el('span', 'wv-meta-pill', 'Agent Standard v1.0 · Schema v14'),
       )
 
       const flow = el('div', 'wv-flow-row')

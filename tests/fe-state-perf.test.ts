@@ -299,3 +299,106 @@ test('zh-CN Intl.Collator matches localeCompare exact ordering', () => {
   const byCollator = [...owners].sort(new Intl.Collator('zh-CN').compare)
   assert.deepEqual(byCollator, byLocale)
 })
+
+test('non-geometric TaskIndex edits preserve geometryRev and skip full layoutOutline/flextree rebuilds', async () => {
+  const { layoutOutline, refreshOutlineStatus } = await import('../web/src/outline.ts')
+  const { layoutFlexTree } = await import('../web/src/flextree.ts')
+  const projects: Project[] = [{ id: 1, name: 'Perf', color: 'blue', version: 1 }]
+  const tasks = Array.from({ length: 5000 }, (_, i) => makeTask(i + 1, {
+    parentId: i < 10 ? 0 : Math.floor((i - 10) / 4) + 1,
+    position: (i + 1) * 10,
+    noteSnippet: i % 5 === 0 ? 'initial note' : undefined,
+    markers: i % 7 === 0 ? ['🔥'] : undefined,
+  }))
+  const idx0 = indexTasks(tasks)
+  const graph0 = scopedOutline(projects, tasks, { projectId: 1 }, undefined, idx0)
+  const scene0 = layoutOutline(graph0, new Set(), { mindAlign: 'compact', flextree: layoutFlexTree, index: idx0 })
+
+  // 1. Non-geometric edits: priority, owner, tags, focusSeconds, agent heartbeat, status todo->doing, noteSnippet text edit (still has preview), markers edit (still has markers)
+  const edits: Partial<Task>[] = [
+    { priority: 'high', version: 2 },
+    { owner: 'Bob', version: 3 },
+    { tags: ['perf', 'canvas'], version: 4 },
+    { focusSeconds: 1800, version: 5 },
+    { activeRun: { id: 9, agentName: 'Claude', status: 'running', leaseExpiresAt: '2026-12-25T06:00:00Z' }, version: 6 },
+    { status: 'doing', version: 7 },
+    { noteSnippet: 'updated preview text', version: 8 },
+    { markers: ['🔥', '🚀'], version: 9 },
+  ]
+  let curTasks = tasks
+  let curIdx = idx0
+  let curGraph = graph0
+  for (const patch of edits) {
+    const nextTask: Task = { ...curTasks[0], ...patch }
+    curTasks = [nextTask, ...curTasks.slice(1)]
+    const nextIdx = indexTasksIncremental(curIdx, curTasks, [nextTask])
+    assert.equal(nextIdx.structureRev, idx0.structureRev, `structureRev unchanged for ${Object.keys(patch)[0]}`)
+    assert.equal(nextIdx.geometryRev, idx0.geometryRev, `geometryRev unchanged for ${Object.keys(patch)[0]}`)
+    assert.equal(nextIdx.completionRev, idx0.completionRev, `completionRev unchanged for ${Object.keys(patch)[0]}`)
+    assert.equal(nextIdx.depsRev, idx0.depsRev, `depsRev unchanged for ${Object.keys(patch)[0]}`)
+    curGraph = scopedOutline(projects, curTasks, { projectId: 1 }, curGraph, nextIdx)
+    assert.equal(curGraph.geometryRev, idx0.geometryRev)
+    assert.equal(curGraph.topics, graph0.topics)
+    assert.equal(curGraph.topics.get('t1')?.task, nextTask)
+    assert.equal(curGraph.projectTasks?.[0], nextTask)
+    curIdx = nextIdx
+  }
+
+  // 2. Completion edit: geometryRev unchanged, completionRev bumps, refreshOutlineStatus updates done/rollups/progress without flextree or routeLink
+  const doneChild: Task = { ...curTasks[10], status: 'done', version: 2 }
+  const tasksDone = curTasks.slice()
+  tasksDone[10] = doneChild
+  const idxDone = indexTasksIncremental(curIdx, tasksDone, [doneChild])
+  assert.equal(idxDone.geometryRev, idx0.geometryRev)
+  assert.ok((idxDone.completionRev ?? 0) > (curIdx.completionRev ?? 0))
+  const graphDone = scopedOutline(projects, tasksDone, { projectId: 1 }, curGraph, idxDone)
+  const tRefresh0 = performance.now()
+  const refreshed = refreshOutlineStatus(scene0, graphDone, { index: idxDone })
+  const refreshMs = performance.now() - tRefresh0
+  const tFull0 = performance.now()
+  const fullRebuild = layoutOutline(graphDone, new Set(), { mindAlign: 'compact', flextree: layoutFlexTree, index: idxDone })
+  const fullMs = performance.now() - tFull0
+  assert.equal(refreshed.columns, scene0.columns, 'refreshOutlineStatus reuses columns without flextree')
+  assert.equal(refreshed.links, scene0.links, 'refreshOutlineStatus reuses links without routeLink')
+  assert.equal(refreshed.nodes.get('t11')?.done, true)
+  assert.deepEqual(refreshed.nodes.get('t1')?.rollup, fullRebuild.nodes.get('t1')?.rollup)
+  assert.deepEqual(refreshed.headings[0]?.progress, fullRebuild.headings[0]?.progress)
+  assert.ok(refreshMs < fullMs, `expected refreshOutlineStatus (${refreshMs.toFixed(2)}ms) faster than full layoutOutline (${fullMs.toFixed(2)}ms)`)
+
+  // 3. Geometric edits (title, adding preview/markers to a plain card) MUST bump geometryRev
+  const plain = curTasks[1] // id=2: no noteSnippet, no markers
+  const withPreview: Task = { ...plain, noteSnippet: 'now has preview', version: 2 }
+  const idxPreview = indexTasksIncremental(idxDone, [curTasks[0], withPreview, ...curTasks.slice(2)], [withPreview])
+  assert.equal(idxPreview.geometryRev, (idxDone.geometryRev ?? 1) + 1)
+  const withMarker: Task = { ...plain, markers: ['✨'], version: 2 }
+  const idxMarker = indexTasksIncremental(idxDone, [curTasks[0], withMarker, ...curTasks.slice(2)], [withMarker])
+  assert.equal(idxMarker.geometryRev, (idxDone.geometryRev ?? 1) + 1)
+  const renamed: Task = { ...plain, title: 'Renamed geometric title', version: 2 }
+  const idxRenamed = indexTasksIncremental(idxDone, [curTasks[0], renamed, ...curTasks.slice(2)], [renamed])
+  assert.equal(idxRenamed.geometryRev, (idxDone.geometryRev ?? 1) + 1)
+
+  // 4. No-op refreshOutlineStatus returns exact same MindScene reference (zero connector/canvas repaint)
+  //    and single-project scopedOutline + outlineCompletion stay identical across unrelated-project edits.
+  const { outlineCompletion } = await import('../web/src/outline.ts')
+  assert.equal(refreshOutlineStatus(refreshed, graphDone, { index: idxDone }), refreshed)
+  const twoProjects: Project[] = [
+    { id: 1, name: 'P1', color: 'blue', version: 1 },
+    { id: 2, name: 'P2', color: 'green', version: 1 },
+  ]
+  const crossTasks = [
+    makeTask(100, { projectId: 2, status: 'todo' }),
+    makeTask(101, { projectId: 1, dependsOn: [100], status: 'todo' }),
+  ]
+  const crossIdx0 = indexTasks(crossTasks)
+  const p1Graph0 = scopedOutline(twoProjects, crossTasks, { projectId: 1 }, undefined, crossIdx0)
+  const p1Comp0 = outlineCompletion(p1Graph0, crossIdx0.completed)
+  const p1Scene0 = layoutOutline(p1Graph0, new Set(), { completed: p1Comp0 })
+  // Completing cross-project blocker in P2 bumps full indexTasks() depsRev, yet P1 outline, completion, and scene stay untouched.
+  const crossTasks1 = [{ ...crossTasks[0], status: 'done' as const, version: 2 }, crossTasks[1]]
+  const crossIdx1 = indexTasks(crossTasks1)
+  const p1Graph1 = scopedOutline(twoProjects, crossTasks1, { projectId: 1 }, p1Graph0, crossIdx1)
+  const p1Comp1 = outlineCompletion(p1Graph1, crossIdx1.completed, p1Comp0)
+  assert.equal(p1Graph1, p1Graph0)
+  assert.equal(p1Comp1, p1Comp0)
+  assert.equal(refreshOutlineStatus(p1Scene0, p1Graph1, { completed: p1Comp1 }), p1Scene0)
+})

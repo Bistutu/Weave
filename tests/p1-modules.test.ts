@@ -190,21 +190,21 @@ test('canvasLod draws cards in text and color-bar modes, caches Path2D, reads CS
       fillText() { ops.push('fillText') },
     } as unknown as CanvasRenderingContext2D
 
-    // Low zoom (< 3px screen font => sketch bars, no fillText)
+    // Low zoom (< 6px screen font => sketch bars, no fillText)
     paintLodNodes(ctx, scene, { x: 0, y: 0, width: 2000, height: 2000 }, idx, palette, {
-      zoom: 0.2, density: 2, cardFontSize: 14, activeKey: 't1', tracedNodes: new Set(['t2']),
+      zoom: 0.25, density: 2, cardFontSize: 14, activeKey: 't1', tracedNodes: new Set(['t2']),
     })
     assert.ok(ops.includes('fillRect'))
     assert.ok(!ops.includes('fillText'))
 
-    // Mid zoom (>= 3px screen font => fillText with font dedup + rollup bar)
+    // Mid zoom (>= 6px screen font => fillText with font dedup + rollup bar)
     ops.length = 0
     const completedNode = { ...t2, y: t2.y + 300, topic: { ...t2.topic, key: 'done-1', task: undefined }, completed: { count: 2, first: 't1', dropAfter: '' } }
     scene.columns[t2.rank].nodes.push(completedNode)
     const zeroNode = { ...t2, width: 0, height: 0, topic: { ...t2.topic, key: 'zero' } }
     scene.columns[t2.rank].nodes.push(zeroNode)
     paintLodNodes(ctx, scene, { x: 0, y: 0, width: 2000, height: 2000 }, idx, palette, {
-      zoom: 0.4, density: 1, cardFontSize: 14, activeKey: 't2',
+      zoom: 0.45, density: 1, cardFontSize: 14, activeKey: 't2',
     })
     assert.ok(ops.includes('fillText'))
 

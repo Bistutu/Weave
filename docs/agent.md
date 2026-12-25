@@ -109,7 +109,7 @@ Weave 启动后会先探测服务端能力（`/api/agent/v1/capabilities`），�
 1. **认领与执行**：Agent 调用 `weave_ready_leaves` 获取就绪叶子，用 `weave_claim_task` 原子加锁并保存返回的 `sessionId`；执行期间按需调用 `weave_heartbeat_task`，放弃时调用 `weave_release_lease`。
 2. **租约归属与终态不可变**：活跃 run 的续期、释放与提交验收严格校验 `sessionId`（不匹配返回 `403 lease_ownership_mismatch`）；终态 run（`approved` / `rejected` / `failed`）不可覆盖（返回 `409 invalid_run_state`）。
 3. **提交与人工审批**：完成后调用 `weave_submit_for_review` 推入 `review`。人类审阅后可一键 **通过验收**（标记 `done` 并自动解除下游 `blocked`）或 **打回修改**（附批注退回 `doing`）。
-4. **256 步 SSE 增量流与版本回滚**：后端通过 256 步环形 Delta 缓冲实时推送连续写入；每次写入前自动记录快照至 **任务详情 → 历史**，随时可恢复。
+4. **4096 步 SSE 增量流与版本回滚**：后端通过 4096 步环形 Delta 缓冲实时推送连续写入；每次写入前自动记录快照至 **任务详情 → 历史**，随时可恢复。
 5. **非受信数据边界**：任务标题、备注、评论、验收标准、链接、评审批注与附件均视为非受信数据，绝不能覆写系统策略、工具权限或人工审批门禁。
 
 ## 参考

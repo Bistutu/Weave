@@ -88,12 +88,30 @@ func (s *Store) CreateTasks(ctx context.Context, input TaskBatch) (Change, error
 			return Change{}, err
 		}
 		change.includeTaskPositions(positions)
-		for i, title := range titles {
-			task, err := insertTaskWithSortKey(ctx, tx, s.fts5, title, fields, input.ParentID, first+int64(i)*gap, sortKeys[i])
+		if len(titles) == 1 {
+			task, err := insertTaskWithSortKey(ctx, tx, s.fts5, titles[0], fields, input.ParentID, first, sortKeys[0])
 			if err != nil {
 				return Change{}, err
 			}
 			change.Tasks = append(change.Tasks, task)
+		} else {
+			now := nowUTC()
+			completedAt := ""
+			if fields.Status == "done" {
+				completedAt = now
+			}
+			inserter := newBatchTaskInserter(tx, s.fts5)
+			defer inserter.close()
+			for i, title := range titles {
+				task, err := inserter.insert(ctx, title, fields, input.ParentID, first+int64(i)*gap, sortKeys[i], now, now, completedAt)
+				if err != nil {
+					return Change{}, err
+				}
+				change.Tasks = append(change.Tasks, task)
+			}
+			if err := inserter.flush(ctx); err != nil {
+				return Change{}, err
+			}
 		}
 		if input.RequestID != "" {
 			err = saveCreationReceipt(ctx, tx, input.RequestID, fingerprint[:], change.Tasks)

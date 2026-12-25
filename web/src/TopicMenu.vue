@@ -116,19 +116,25 @@ function placeMenu(focus = true) {
   const clamp = (v: number, max: number) => Math.max(8, Math.min(v, max - 8)) + 'px'
 
   if (point && !statusOnly) {
-    const left = point.x + 2 + w <= vw - 8 ? point.x + 2 : point.x - w - 2
-    const top = point.y + 2 + h <= vh - 8 ? point.y + 2 : point.y - h - 2
+    const openRight = point.x + 2 + w <= vw - 8
+    const openDown = point.y + 2 + h <= vh - 8
+    const left = openRight ? point.x + 2 : point.x - w - 2
+    const top = openDown ? point.y + 2 : point.y - h - 2
     menu.style.left = clamp(left, vw - w)
     menu.style.top = clamp(top, vh - h)
+    menu.style.transformOrigin = `${openDown ? 'top' : 'bottom'} ${openRight ? 'left' : 'right'}`
+    menu.style.setProperty('--menu-enter-y', openDown ? '-4px' : '4px')
   } else {
     const below = bounds.bottom + 6
     const above = bounds.top - h - 6
-    const top = below + h <= vh - 8 ? below : above
-    const preferredLeft = statusOnly
-      ? (bounds.left + w <= vw - 8 ? bounds.left : bounds.right - w)
-      : (bounds.right - w >= 8 ? bounds.right - w : bounds.left)
+    const openDown = below + h <= vh - 8
+    const top = openDown ? below : above
+    const alignLeft = statusOnly ? bounds.left + w <= vw - 8 : bounds.right - w < 8
+    const preferredLeft = alignLeft ? bounds.left : bounds.right - w
     menu.style.left = clamp(preferredLeft, vw - w)
     menu.style.top = clamp(top, vh - h)
+    menu.style.transformOrigin = `${openDown ? 'top' : 'bottom'} ${alignLeft ? 'left' : 'right'}`
+    menu.style.setProperty('--menu-enter-y', openDown ? '-4px' : '4px')
   }
 
   if (focus) focusFirstItem(menu, isStatusPanel.value)
@@ -147,10 +153,14 @@ function placeSubmenu(focus = false) {
   const vh = window.innerHeight
 
   const rightX = menuRect.right - 2
-  const left = rightX + subW <= vw - 8 ? rightX : Math.max(8, menuRect.left - subW + 2)
+  const openRight = rightX + subW <= vw - 8
+  const left = openRight ? rightX : Math.max(8, menuRect.left - subW + 2)
   const top = Math.max(8, Math.min(triggerRect.top - 5, vh - subH - 8))
   sub.style.left = left + 'px'
   sub.style.top = top + 'px'
+  sub.style.transformOrigin = openRight ? 'top left' : 'top right'
+  sub.style.setProperty('--menu-enter-x', openRight ? '-4px' : '4px')
+  sub.style.setProperty('--menu-enter-y', '0px')
   if (focus) focusFirstItem(sub, true)
 }
 
@@ -330,128 +340,130 @@ watch(() => props.anchor, () => {
 <template>
   <div class="ui-menu-host">
     <Teleport to="body">
-      <div ref="panel" class="ui-menu mind-menu-list" :class="{ 'mind-status-menu': isStatusPanel }" role="menu"
-        :aria-label="t(isStatusPanel ? '任务状态' : '主题操作')"
-        @contextmenu.prevent @pointerover="onMainPointerOver" @keydown="onMenuKeydown">
-        <template v-if="isStatusPanel && task">
-          <button v-if="!anchor.statusOnly" type="button" role="menuitem" class="ui-menu-item ui-menu-back" @click="exitDrilldown">
-            <span class="ui-menu-icon"><Icon name="back" :size="14" /></span>
-            <span class="ui-menu-label">{{ t('返回菜单') }}</span>
-          </button>
-          <div v-if="!anchor.statusOnly" class="ui-menu-rule" role="separator"></div>
-          <button v-for="status in statuses" :key="status" type="button" role="menuitemradio" class="ui-menu-item"
-            :data-state="status" :aria-checked="task.status === status"
-            :disabled="changing || inherited" @click="emit('status', task, status)">
-            <span class="ui-menu-icon"><Icon :name="status" :size="15" /></span>
-            <span class="ui-menu-label">{{ t(statusLabels[status]) }}</span>
-            <span class="ui-menu-trailing"><Icon v-if="task.status === status" name="check" :size="13" /></span>
-          </button>
-        </template>
-
-        <template v-else-if="branches > 1">
-          <button type="button" role="menuitem" class="ui-menu-item" @click="emit('move')">
-            <span class="ui-menu-icon"><Icon name="move" :size="15" /></span>
-            <span class="ui-menu-label">{{ t('移动所选分支（{count}）…', { count: branches }) }}</span>
-          </button>
-          <div class="ui-menu-rule" role="separator"></div>
-          <button type="button" role="menuitem" class="ui-menu-item" @click="emit('copy', 'markdown')">
-            <span class="ui-menu-icon"><Icon name="file-text" :size="15" /></span>
-            <span class="ui-menu-label">{{ t('复制 Markdown') }}</span>
-          </button>
-        </template>
-
-        <template v-else>
-          <template v-if="task">
-            <button type="button" role="menuitem" class="ui-menu-item" @click="emit('details')">
-              <span class="ui-menu-icon"><Icon name="panel" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('打开任务详情') }}</span>
-              <span class="ui-menu-trailing"><kbd aria-hidden="true">I</kbd></span>
+      <Transition name="task-menu" appear>
+        <div ref="panel" class="ui-menu mind-menu-list" :class="{ 'mind-status-menu': isStatusPanel }" role="menu"
+          :aria-label="t(isStatusPanel ? '任务状态' : '主题操作')"
+          @contextmenu.prevent @pointerover="onMainPointerOver" @keydown="onMenuKeydown">
+          <template v-if="isStatusPanel && task">
+            <button v-if="!anchor.statusOnly" type="button" role="menuitem" class="ui-menu-item ui-menu-back" @click="exitDrilldown">
+              <span class="ui-menu-icon"><Icon name="back" :size="14" /></span>
+              <span class="ui-menu-label">{{ t('返回菜单') }}</span>
             </button>
-            <button type="button" role="menuitem" class="ui-menu-item" @click="emit('rename')">
-              <span class="ui-menu-icon"><Icon name="edit" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('编辑标题') }}</span>
-              <span class="ui-menu-trailing"><kbd aria-hidden="true">F2</kbd></span>
+            <div v-if="!anchor.statusOnly" class="ui-menu-rule" role="separator"></div>
+            <button v-for="status in statuses" :key="status" type="button" role="menuitemradio" class="ui-menu-item"
+              :data-state="status" :aria-checked="task.status === status"
+              :disabled="changing || inherited" @click="emit('status', task, status)">
+              <span class="ui-menu-icon"><Icon :name="status" :size="15" /></span>
+              <span class="ui-menu-label">{{ t(statusLabels[status]) }}</span>
+              <span class="ui-menu-trailing"><Icon v-if="task.status === status" name="check" :size="13" /></span>
             </button>
-            <button v-if="!inherited" ref="statusTrigger" type="button" role="menuitem" class="ui-menu-item"
-              :data-state="task.status" :data-submenu-open="statusSubmenuOpen || undefined"
-              aria-haspopup="menu" :aria-expanded="statusSubmenuOpen || drilldown" :disabled="changing"
-              @pointerenter="scheduleOpenStatus" @pointerleave="scheduleCloseStatus" @click="toggleStatusSubmenu">
-              <span class="ui-menu-icon"><Icon :name="task.status" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('更改状态') }}</span>
-              <span class="ui-menu-trailing">
-                <span class="ui-menu-status-hint">{{ t(statusLabels[task.status]) }}</span>
-                <Icon name="chevron" :size="12" />
-              </span>
-            </button>
-            <button type="button" role="menuitem" class="ui-menu-item" :disabled="changing" @click="emit('marks')">
-              <span class="ui-menu-icon"><Icon name="smile" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('等级与表情标记') }}</span>
-              <span class="ui-menu-trailing"><kbd aria-hidden="true">E</kbd></span>
-            </button>
-            <button type="button" role="menuitem" class="ui-menu-item" :disabled="changing" @click="emit('startFocus', task.id)">
-              <span class="ui-menu-icon"><Icon name="timer" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('开始专注') }}</span>
-              <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('Shift', 'F')">{{ shortcutLabel('Shift', 'F') }}</kbd></span>
-            </button>
-            <div class="ui-menu-rule" role="separator"></div>
           </template>
 
-          <button type="button" role="menuitem" class="ui-menu-item" @click="emit('add', 'child')">
-            <span class="ui-menu-icon"><Icon name="branch" :size="15" /></span>
-            <span class="ui-menu-label">{{ t('添加子任务') }}</span>
-            <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('Tab')">{{ shortcutLabel('Tab') }}</kbd></span>
-          </button>
-          <button v-if="task && task.id !== focusedTask" type="button" role="menuitem" class="ui-menu-item" @click="emit('add', 'after')">
-            <span class="ui-menu-icon"><Icon name="sibling" :size="15" /></span>
-            <span class="ui-menu-label">{{ t('添加同级任务') }}</span>
-            <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('Enter')">{{ shortcutLabel('Enter') }}</kbd></span>
-          </button>
-
-          <template v-if="task">
-            <button v-if="task.id !== focusedTask" type="button" role="menuitem" class="ui-menu-item" @click="emit('focusBranch')">
-              <span class="ui-menu-icon"><Icon name="focus" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('聚焦分支') }}</span>
-              <span class="ui-menu-trailing"><kbd aria-hidden="true">F</kbd></span>
-            </button>
-            <button v-if="canFoldCompleted" type="button" role="menuitem" class="ui-menu-item" @click="emit('foldCompleted')">
-              <span class="ui-menu-icon"><Icon name="done" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('收起同级已完成') }}</span>
-            </button>
-
-            <div class="ui-menu-rule" role="separator"></div>
-
+          <template v-else-if="branches > 1">
             <button type="button" role="menuitem" class="ui-menu-item" @click="emit('move')">
               <span class="ui-menu-icon"><Icon name="move" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('移动到…') }}</span>
+              <span class="ui-menu-label">{{ t('移动所选分支（{count}）…', { count: branches }) }}</span>
             </button>
-            <button type="button" role="menuitem" class="ui-menu-item" @click="emit('clone')">
-              <span class="ui-menu-icon"><Icon name="copy" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('克隆分支') }}</span>
-              <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'D')">{{ shortcutLabel('CmdOrCtrl', 'D') }}</kbd></span>
-            </button>
+            <div class="ui-menu-rule" role="separator"></div>
             <button type="button" role="menuitem" class="ui-menu-item" @click="emit('copy', 'markdown')">
               <span class="ui-menu-icon"><Icon name="file-text" :size="15" /></span>
               <span class="ui-menu-label">{{ t('复制 Markdown') }}</span>
-              <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'C')">{{ shortcutLabel('CmdOrCtrl', 'C') }}</kbd></span>
-            </button>
-            <button type="button" role="menuitem" class="ui-menu-item" @click="emit('copyLink')">
-              <span class="ui-menu-icon"><Icon name="link" :size="15" /></span>
-              <span class="ui-menu-label">{{ t('复制 weave:// 链接') }}</span>
-            </button>
-
-            <div class="ui-menu-rule" role="separator"></div>
-
-            <button type="button" role="menuitem" class="ui-menu-item danger" @click="emit('delete', task)">
-              <span class="ui-menu-icon"><Icon name="trash" :size="15" /></span>
-              <span class="ui-menu-label">{{ t(graph.topics.get(topic.key)?.children.length ? '删除分支…' : '删除任务…') }}</span>
             </button>
           </template>
-          <button v-else type="button" role="menuitem" class="ui-menu-item" @click="emit('editProject', topic.projectId)">
-            <span class="ui-menu-icon"><Icon name="edit" :size="15" /></span>
-            <span class="ui-menu-label">{{ t('编辑当前项目') }}</span>
-          </button>
-        </template>
-      </div>
+
+          <template v-else>
+            <template v-if="task">
+              <button type="button" role="menuitem" class="ui-menu-item" @click="emit('details')">
+                <span class="ui-menu-icon"><Icon name="panel" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('打开任务详情') }}</span>
+                <span class="ui-menu-trailing"><kbd aria-hidden="true">I</kbd></span>
+              </button>
+              <button type="button" role="menuitem" class="ui-menu-item" @click="emit('rename')">
+                <span class="ui-menu-icon"><Icon name="edit" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('编辑标题') }}</span>
+                <span class="ui-menu-trailing"><kbd aria-hidden="true">F2</kbd></span>
+              </button>
+              <button v-if="!inherited" ref="statusTrigger" type="button" role="menuitem" class="ui-menu-item"
+                :data-state="task.status" :data-submenu-open="statusSubmenuOpen || undefined"
+                aria-haspopup="menu" :aria-expanded="statusSubmenuOpen || drilldown" :disabled="changing"
+                @pointerenter="scheduleOpenStatus" @pointerleave="scheduleCloseStatus" @click="toggleStatusSubmenu">
+                <span class="ui-menu-icon"><Icon :name="task.status" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('更改状态') }}</span>
+                <span class="ui-menu-trailing">
+                  <span class="ui-menu-status-hint">{{ t(statusLabels[task.status]) }}</span>
+                  <Icon name="chevron" :size="12" />
+                </span>
+              </button>
+              <button type="button" role="menuitem" class="ui-menu-item" :disabled="changing" @click="emit('marks')">
+                <span class="ui-menu-icon"><Icon name="smile" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('等级与表情标记') }}</span>
+                <span class="ui-menu-trailing"><kbd aria-hidden="true">E</kbd></span>
+              </button>
+              <button type="button" role="menuitem" class="ui-menu-item" :disabled="changing" @click="emit('startFocus', task.id)">
+                <span class="ui-menu-icon"><Icon name="timer" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('开始专注') }}</span>
+                <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('Shift', 'F')">{{ shortcutLabel('Shift', 'F') }}</kbd></span>
+              </button>
+              <div class="ui-menu-rule" role="separator"></div>
+            </template>
+
+            <button type="button" role="menuitem" class="ui-menu-item" @click="emit('add', 'child')">
+              <span class="ui-menu-icon"><Icon name="branch" :size="15" /></span>
+              <span class="ui-menu-label">{{ t('添加子任务') }}</span>
+              <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('Tab')">{{ shortcutLabel('Tab') }}</kbd></span>
+            </button>
+            <button v-if="task && task.id !== focusedTask" type="button" role="menuitem" class="ui-menu-item" @click="emit('add', 'after')">
+              <span class="ui-menu-icon"><Icon name="sibling" :size="15" /></span>
+              <span class="ui-menu-label">{{ t('添加同级任务') }}</span>
+              <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('Enter')">{{ shortcutLabel('Enter') }}</kbd></span>
+            </button>
+
+            <template v-if="task">
+              <button v-if="task.id !== focusedTask" type="button" role="menuitem" class="ui-menu-item" @click="emit('focusBranch')">
+                <span class="ui-menu-icon"><Icon name="focus" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('聚焦分支') }}</span>
+                <span class="ui-menu-trailing"><kbd aria-hidden="true">F</kbd></span>
+              </button>
+              <button v-if="canFoldCompleted" type="button" role="menuitem" class="ui-menu-item" @click="emit('foldCompleted')">
+                <span class="ui-menu-icon"><Icon name="done" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('收起同级已完成') }}</span>
+              </button>
+
+              <div class="ui-menu-rule" role="separator"></div>
+
+              <button type="button" role="menuitem" class="ui-menu-item" @click="emit('move')">
+                <span class="ui-menu-icon"><Icon name="move" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('移动到…') }}</span>
+              </button>
+              <button type="button" role="menuitem" class="ui-menu-item" @click="emit('clone')">
+                <span class="ui-menu-icon"><Icon name="copy" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('克隆分支') }}</span>
+                <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'D')">{{ shortcutLabel('CmdOrCtrl', 'D') }}</kbd></span>
+              </button>
+              <button type="button" role="menuitem" class="ui-menu-item" @click="emit('copy', 'markdown')">
+                <span class="ui-menu-icon"><Icon name="file-text" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('复制 Markdown') }}</span>
+                <span class="ui-menu-trailing"><kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'C')">{{ shortcutLabel('CmdOrCtrl', 'C') }}</kbd></span>
+              </button>
+              <button type="button" role="menuitem" class="ui-menu-item" @click="emit('copyLink')">
+                <span class="ui-menu-icon"><Icon name="link" :size="15" /></span>
+                <span class="ui-menu-label">{{ t('复制 weave:// 链接') }}</span>
+              </button>
+
+              <div class="ui-menu-rule" role="separator"></div>
+
+              <button type="button" role="menuitem" class="ui-menu-item danger" @click="emit('delete', task)">
+                <span class="ui-menu-icon"><Icon name="trash" :size="15" /></span>
+                <span class="ui-menu-label">{{ t(graph.topics.get(topic.key)?.children.length ? '删除分支…' : '删除任务…') }}</span>
+              </button>
+            </template>
+            <button v-else type="button" role="menuitem" class="ui-menu-item" @click="emit('editProject', topic.projectId)">
+              <span class="ui-menu-icon"><Icon name="edit" :size="15" /></span>
+              <span class="ui-menu-label">{{ t('编辑当前项目') }}</span>
+            </button>
+          </template>
+        </div>
+      </Transition>
 
       <Transition name="task-menu">
         <div v-if="statusSubmenuOpen && task && !isStatusPanel" ref="submenuPanel"

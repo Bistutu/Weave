@@ -212,10 +212,12 @@ func open(ctx context.Context, filename string, example bool) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	_, _ = db.ExecContext(ctx, "PRAGMA optimize")
 
 	readDSN := sqliteReadURI(slashPath)
 	readDB := openSQLiteWithPragmas(readDSN.String(), true)
 	readDB.SetMaxOpenConns(4)
+	readDB.SetMaxIdleConns(4)
 	if err := readDB.PingContext(ctx); err != nil {
 		readDB.Close()
 		db.Close()
@@ -249,6 +251,7 @@ func (s *Store) Close() error {
 		return readErr
 	}
 	if !s.isMem {
+		_, _ = s.db.Exec("PRAGMA optimize")
 		// Flush WAL frames into the main database file so ?mode=ro readers see a clean single file.
 		_, _ = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
 	}
@@ -491,7 +494,7 @@ func (s *Store) migrate(ctx context.Context, example bool) error {
 	default:
 		return fmt.Errorf("database format %d is newer than this version", version)
 	}
-	if _, err := tx.ExecContext(ctx, taskWriteReceipts+";"+taskImageHistory); err != nil {
+	if _, err := tx.ExecContext(ctx, taskWriteReceipts+";"+taskImageHistory+";DROP INDEX IF EXISTS tasks_by_project"); err != nil {
 		return err
 	}
 	if s.fts5 {
@@ -620,28 +623,38 @@ func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int6
 		}
 	}
 
-	edgeQuery := "SELECT task_id, prerequisite_id, kind FROM dependencies ORDER BY task_id, prerequisite_id"
+	edgeQuery := "SELECT task_id, prerequisite_id, CASE kind WHEN 'blocks' THEN 0 WHEN 'waits_for' THEN 1 WHEN 'discovered_from' THEN 2 ELSE 0 END FROM dependencies ORDER BY task_id, prerequisite_id"
 	if legacy.v11 {
-		edgeQuery = "SELECT task_id, prerequisite_id, 'blocks' FROM dependencies ORDER BY task_id, prerequisite_id"
+		edgeQuery = "SELECT task_id, prerequisite_id, 0 FROM dependencies ORDER BY task_id, prerequisite_id"
 	}
 	edges, err := tx.QueryContext(ctx, edgeQuery)
 	if err != nil {
 		return data, false, err
 	}
-	edgeCollector := newTaskEdgeCollector()
+	var edgeCollector taskEdgeCollector
+	var lastTo int64
+	lastIdx := -1
 	for edges.Next() {
 		var to, from int64
-		var kind string
-		if err := edges.Scan(&to, &from, &kind); err != nil {
+		var kindCode int
+		if err := edges.Scan(&to, &from, &kindCode); err != nil {
 			edges.Close()
 			return data, false, err
 		}
-		index, found := byID[to]
-		if !found {
-			edges.Close()
-			return data, false, fmt.Errorf("dependency belongs to missing task %d", to)
+		var index int
+		if to == lastTo && lastIdx >= 0 {
+			index = lastIdx
+		} else {
+			var found bool
+			index, found = byID[to]
+			if !found {
+				edges.Close()
+				return data, false, fmt.Errorf("dependency belongs to missing task %d", to)
+			}
+			lastTo = to
+			lastIdx = index
 		}
-		edgeCollector.add(index, &data.Tasks[index], from, kind)
+		edgeCollector.addCode(index, &data.Tasks[index], from, kindCode)
 	}
 	if err := edges.Err(); err != nil {
 		return data, false, err
@@ -666,7 +679,12 @@ func (s *Store) snapshot(ctx context.Context, detail bool, knownRevisions []int6
 
 type scanner interface{ Scan(...any) error }
 
-var emptyDependencies = []int64{}
+var (
+	emptyDependencies = []int64{}
+	statusByCode      = [...]string{"todo", "doing", "waiting", "review", "done"}
+	priorityByCode    = [...]string{"", "urgent", "high", "medium", "low"}
+	recurrenceByCode  = [...]string{"", "daily", "weekdays", "weekly", "monthly"}
+)
 
 func noteSnippet(notes string) string {
 	collapsed := strings.Join(strings.Fields(notes), " ")
@@ -707,35 +725,114 @@ func readTaskImageStats(ctx context.Context, tx *sql.Tx, taskID int64) (int, int
 	return count, cover.Int64, err
 }
 
-func scanTaskV14(row scanner, t *Task, detail bool) error {
-	t.DependsOn = emptyDependencies
-	var rawMarkers, rawTags string
-	var hasLink int
-	if detail {
-		var rawLinks, rawCriteria string
-		if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Status, &t.Priority, &rawMarkers, &t.Owner,
-			&t.Version, &t.ParentID, &t.Position, &t.SortKey, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
-			&t.DueAt, &t.DeferUntil, &t.RecurrenceRule, &rawTags, &t.AcceptanceTotal, &t.AcceptanceDone,
-			&t.FocusSeconds, &t.NoteSnippet, &hasLink, &t.ImageCount, &t.CoverImageID,
-			&t.Notes, &t.Link, &rawLinks, &rawCriteria); err != nil {
-			return err
-		}
-		t.Markers = decodeMarkers(rawMarkers)
-		t.Tags = decodeTags(rawTags)
-		t.Links = decodeTaskLinks(rawLinks)
-		t.AcceptanceCriteria = decodeAcceptanceCriteria(rawCriteria)
-		t.HasLink = hasLink != 0
-		return nil
+func applyPackedTaskFlags(t *Task, flags int64) {
+	if code := int(flags & 0x7); code < len(statusByCode) {
+		t.Status = statusByCode[code]
 	}
-	if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Status, &t.Priority, &rawMarkers, &t.Owner,
-		&t.Version, &t.ParentID, &t.Position, &t.SortKey, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
-		&t.DueAt, &t.DeferUntil, &t.RecurrenceRule, &rawTags, &t.AcceptanceTotal, &t.AcceptanceDone,
-		&t.FocusSeconds, &t.NoteSnippet, &hasLink, &t.ImageCount, &t.CoverImageID); err != nil {
+	if code := int((flags >> 3) & 0x7); code < len(priorityByCode) {
+		t.Priority = priorityByCode[code]
+	}
+	if code := int((flags >> 6) & 0x7); code < len(recurrenceByCode) {
+		t.RecurrenceRule = recurrenceByCode[code]
+	}
+	t.HasLink = (flags & (1 << 9)) != 0
+	t.AcceptanceTotal = int((flags >> 10) & 0xFFFF)
+	t.AcceptanceDone = int((flags >> 26) & 0xFFFF)
+	t.ImageCount = int((flags >> 42) & 0xFFFF)
+}
+
+type taskV14RawFields struct {
+	markers  string
+	tags     string
+	notes    string
+	link     string
+	links    string
+	criteria string
+}
+
+func scanTaskV14Raw(row scanner, t *Task, detail bool) (taskV14RawFields, error) {
+	t.DependsOn = emptyDependencies
+	var flags int64
+	var rawMarkers, owner, updatedAt, completedAt, dueAt, deferUntil, rawTags, snippet sql.NullString
+	var raw taskV14RawFields
+	if detail {
+		var notes, link, rawLinks, rawCriteria sql.NullString
+		if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &flags, &rawMarkers, &owner,
+			&t.Version, &t.ParentID, &t.Position, &t.SortKey, &t.CreatedAt, &updatedAt, &completedAt,
+			&dueAt, &deferUntil, &rawTags, &t.FocusSeconds, &snippet, &t.CoverImageID,
+			&notes, &link, &rawLinks, &rawCriteria); err != nil {
+			return raw, err
+		}
+		if notes.Valid {
+			raw.notes = notes.String
+		}
+		if link.Valid {
+			raw.link = link.String
+		}
+		if rawLinks.Valid {
+			raw.links = rawLinks.String
+		}
+		if rawCriteria.Valid {
+			raw.criteria = rawCriteria.String
+		}
+	} else {
+		if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &flags, &rawMarkers, &owner,
+			&t.Version, &t.ParentID, &t.Position, &t.SortKey, &t.CreatedAt, &updatedAt, &completedAt,
+			&dueAt, &deferUntil, &rawTags, &t.FocusSeconds, &snippet, &t.CoverImageID); err != nil {
+			return raw, err
+		}
+	}
+	applyPackedTaskFlags(t, flags)
+	if owner.Valid {
+		t.Owner = owner.String
+	}
+	if updatedAt.Valid {
+		t.UpdatedAt = updatedAt.String
+	} else {
+		t.UpdatedAt = t.CreatedAt
+	}
+	if completedAt.Valid {
+		t.CompletedAt = completedAt.String
+	}
+	if dueAt.Valid {
+		t.DueAt = dueAt.String
+	}
+	if deferUntil.Valid {
+		t.DeferUntil = deferUntil.String
+	}
+	if snippet.Valid {
+		t.NoteSnippet = snippet.String
+	}
+	if rawMarkers.Valid {
+		raw.markers = rawMarkers.String
+	}
+	if rawTags.Valid {
+		raw.tags = rawTags.String
+	}
+	return raw, nil
+}
+
+func scanTaskV14(row scanner, t *Task, detail bool) error {
+	raw, err := scanTaskV14Raw(row, t, detail)
+	if err != nil {
 		return err
 	}
-	t.Markers = decodeMarkers(rawMarkers)
-	t.Tags = decodeTags(rawTags)
-	t.HasLink = hasLink != 0
+	if raw.markers != "" {
+		t.Markers = decodeMarkers(raw.markers)
+	}
+	if raw.tags != "" {
+		t.Tags = decodeTags(raw.tags)
+	}
+	if detail {
+		t.Notes = raw.notes
+		t.Link = raw.link
+		if raw.links != "" {
+			t.Links = decodeTaskLinks(raw.links)
+		}
+		if raw.criteria != "" {
+			t.AcceptanceCriteria = decodeAcceptanceCriteria(raw.criteria)
+		}
+	}
 	return nil
 }
 
@@ -1055,9 +1152,62 @@ func validateReferences(ctx context.Context, tx *sql.Tx, id int64, fields TaskFi
 	return nil
 }
 
+type typedDepEdge struct {
+	taskID         int64
+	prerequisiteID int64
+	kind           string
+}
+
 func insertEdges(ctx context.Context, tx *sql.Tx, id int64, prerequisites []int64) error {
-	for _, dep := range prerequisites {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO dependencies(task_id, prerequisite_id, kind) VALUES (?, ?, 'blocks')", id, dep); err != nil {
+	if len(prerequisites) == 0 {
+		return nil
+	}
+	if len(prerequisites) == 1 {
+		_, err := tx.ExecContext(ctx, "INSERT INTO dependencies(task_id, prerequisite_id, kind) VALUES (?, ?, 'blocks')", id, prerequisites[0])
+		return err
+	}
+	for start := 0; start < len(prerequisites); start += sqlPairBatchSize {
+		end := min(start+sqlPairBatchSize, len(prerequisites))
+		chunk := prerequisites[start:end]
+		var b strings.Builder
+		b.Grow(64 + len(chunk)*16)
+		b.WriteString("INSERT INTO dependencies(task_id, prerequisite_id, kind) VALUES ")
+		args := make([]any, 0, len(chunk)*2)
+		for i, dep := range chunk {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString("(?,?,'blocks')")
+			args = append(args, id, dep)
+		}
+		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func batchInsertTypedEdgesTx(ctx context.Context, tx *sql.Tx, edges []typedDepEdge) error {
+	for start := 0; start < len(edges); start += sqlPairBatchSize {
+		end := min(start+sqlPairBatchSize, len(edges))
+		chunk := edges[start:end]
+		var b strings.Builder
+		b.Grow(96 + len(chunk)*10)
+		b.WriteString("INSERT INTO dependencies(task_id, prerequisite_id, kind) VALUES ")
+		args := make([]any, 0, len(chunk)*3)
+		for i, e := range chunk {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString("(?,?,?)")
+			k := e.kind
+			if k == "" {
+				k = DepKindBlocks
+			}
+			args = append(args, e.taskID, e.prerequisiteID, k)
+		}
+		b.WriteString(" ON CONFLICT(task_id, prerequisite_id) DO UPDATE SET kind = excluded.kind")
+		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
 			return err
 		}
 	}
@@ -1075,6 +1225,207 @@ func insertTypedEdge(ctx context.Context, tx *sql.Tx, taskID, prerequisiteID int
 		"INSERT INTO dependencies(task_id, prerequisite_id, kind) VALUES (?, ?, ?) ON CONFLICT(task_id, prerequisite_id) DO UPDATE SET kind = excluded.kind",
 		taskID, prerequisiteID, kind)
 	return err
+}
+
+// batchTaskInserter prepares hot INSERT statements once per batch transaction and
+// accumulates CJK bigrams, backlinks, and dependency edges for multi-row flushes.
+type batchTaskInserter struct {
+	tx        *sql.Tx
+	fts5      bool
+	taskStmt  *sql.Stmt
+	bodyStmt  *sql.Stmt
+	ftsStmt   *sql.Stmt
+	bigrams   []bigramTaskPair
+	backlinks []backlinkPair
+	deps      []typedDepEdge
+}
+
+func newBatchTaskInserter(tx *sql.Tx, fts5 bool) *batchTaskInserter {
+	return &batchTaskInserter{tx: tx, fts5: fts5}
+}
+
+func (bi *batchTaskInserter) close() {
+	if bi.taskStmt != nil {
+		bi.taskStmt.Close()
+		bi.taskStmt = nil
+	}
+	if bi.bodyStmt != nil {
+		bi.bodyStmt.Close()
+		bi.bodyStmt = nil
+	}
+	if bi.ftsStmt != nil {
+		bi.ftsStmt.Close()
+		bi.ftsStmt = nil
+	}
+}
+
+func (bi *batchTaskInserter) flush(ctx context.Context) error {
+	if len(bi.bigrams) > 0 {
+		if err := batchInsertBigramsTx(ctx, bi.tx, bi.bigrams); err != nil {
+			return err
+		}
+		bi.bigrams = bi.bigrams[:0]
+	}
+	if len(bi.backlinks) > 0 {
+		if err := batchInsertBacklinksTx(ctx, bi.tx, bi.backlinks); err != nil {
+			return err
+		}
+		bi.backlinks = bi.backlinks[:0]
+	}
+	if len(bi.deps) > 0 {
+		if err := batchInsertTypedEdgesTx(ctx, bi.tx, bi.deps); err != nil {
+			return err
+		}
+		bi.deps = bi.deps[:0]
+	}
+	return nil
+}
+
+func (bi *batchTaskInserter) insert(ctx context.Context, title string, fields TaskFields, parentID, position int64, sortKey, createdAt, updatedAt, completedAt string) (Task, error) {
+	if createdAt == "" {
+		createdAt = nowUTC()
+	}
+	if updatedAt == "" {
+		updatedAt = createdAt
+	}
+	if fields.Status == "done" && completedAt == "" {
+		completedAt = updatedAt
+	} else if fields.Status != "done" {
+		completedAt = ""
+	}
+	if sortKey == "" {
+		var lastKey string
+		err := bi.tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sort_key FROM tasks
+			WHERE project_id = ? AND parent_id IS NULLIF(?, 0) AND sort_key <> ''
+			ORDER BY sort_key DESC, position DESC, id DESC LIMIT 1), '')`, fields.ProjectID, parentID).Scan(&lastKey)
+		if err == nil {
+			if lastKey != "" && ValidateSortKey(lastKey) != nil {
+				lastKey = ""
+			}
+			if gen, genErr := GenerateSortKeyBetween(lastKey, ""); genErr == nil {
+				sortKey = gen
+			}
+		}
+		if sortKey == "" {
+			sortKey = "a0"
+		}
+	}
+	focusSeconds := int64(0)
+	if fields.FocusSeconds != nil && *fields.FocusSeconds > 0 {
+		focusSeconds = *fields.FocusSeconds
+	}
+	criteriaCopy := append([]AcceptanceCriterion(nil), fields.AcceptanceCriteria...)
+	accTotal, accDone := countAcceptanceCriteria(criteriaCopy)
+	rawMarkers := encodeMarkers(fields.Markers)
+	rawTags := encodeTags(fields.Tags)
+	rawLinks := encodeTaskLinks(fields.Links)
+	rawCriteria := encodeAcceptanceCriteria(criteriaCopy)
+	snippet := noteSnippet(fields.Notes)
+	hasLink := 0
+	if fields.Link != "" || len(fields.Links) > 0 {
+		hasLink = 1
+	}
+
+	if bi.taskStmt == nil {
+		var err error
+		bi.taskStmt, err = bi.tx.PrepareContext(ctx, `INSERT INTO tasks(project_id, title, status, priority, markers, owner, notes, link, links, tags,
+			acceptance_criteria, focus_seconds, note_snippet, has_link, acceptance_total, acceptance_done,
+			created_at, updated_at, completed_at, due_at, defer_until, recurrence_rule, parent_id, position, sort_key)
+			VALUES (?, ?, ?, ?, ?, ?, '', '', '[]', ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?) RETURNING id`)
+		if err != nil {
+			return Task{}, err
+		}
+	}
+	task := Task{
+		ProjectID:          fields.ProjectID,
+		ParentID:           parentID,
+		Position:           position,
+		SortKey:            sortKey,
+		Title:              title,
+		Status:             fields.Status,
+		Priority:           fields.Priority,
+		Markers:            append([]string(nil), fields.Markers...),
+		Owner:              fields.Owner,
+		Notes:              fields.Notes,
+		Link:               fields.Link,
+		Links:              append([]TaskLink(nil), fields.Links...),
+		Tags:               append([]string(nil), fields.Tags...),
+		AcceptanceCriteria: criteriaCopy,
+		AcceptanceTotal:    accTotal,
+		AcceptanceDone:     accDone,
+		FocusSeconds:       focusSeconds,
+		CreatedAt:          createdAt,
+		UpdatedAt:          updatedAt,
+		CompletedAt:        completedAt,
+		DueAt:              fields.DueAt,
+		DeferUntil:         fields.DeferUntil,
+		RecurrenceRule:     fields.RecurrenceRule,
+		NoteSnippet:        snippet,
+		HasLink:            hasLink != 0,
+		DependsOn:          append([]int64{}, fields.DependsOn...),
+		Version:            1,
+	}
+	if err := bi.taskStmt.QueryRowContext(ctx, task.ProjectID, task.Title, task.Status, task.Priority,
+		rawMarkers, task.Owner, rawTags, task.FocusSeconds,
+		snippet, hasLink, accTotal, accDone,
+		task.CreatedAt, task.UpdatedAt, task.CompletedAt, task.DueAt,
+		task.DeferUntil, task.RecurrenceRule, parentID, position, sortKey).Scan(&task.ID); err != nil {
+		return task, err
+	}
+	if task.Notes != "" || task.Link != "" || rawLinks != "[]" || rawCriteria != "[]" {
+		if bi.bodyStmt == nil {
+			var err error
+			bi.bodyStmt, err = bi.tx.PrepareContext(ctx, `INSERT INTO task_bodies(task_id, notes, link, links, acceptance_criteria)
+				VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT(task_id) DO UPDATE SET notes = excluded.notes, link = excluded.link,
+				links = excluded.links, acceptance_criteria = excluded.acceptance_criteria`)
+			if err != nil {
+				return task, err
+			}
+		}
+		if _, err := bi.bodyStmt.ExecContext(ctx, task.ID, task.Notes, task.Link, rawLinks, rawCriteria); err != nil {
+			return task, err
+		}
+	}
+	txt := taskSearchText{
+		title: task.Title, notes: task.Notes, owner: task.Owner,
+		rawMarkers: rawMarkers, rawTags: rawTags, link: task.Link, rawLinks: rawLinks,
+	}
+	if bi.fts5 {
+		if bi.ftsStmt == nil {
+			var err error
+			bi.ftsStmt, err = bi.tx.PrepareContext(ctx, `INSERT INTO tasks_fts(rowid, title, notes, owner, markers, tags, link, links) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+			if err != nil {
+				return task, err
+			}
+		}
+		if _, err := bi.ftsStmt.ExecContext(ctx, task.ID,
+			normalizeSearchText(txt.title),
+			normalizeSearchText(txt.notes),
+			normalizeSearchText(txt.owner),
+			normalizeSearchText(txt.rawMarkers),
+			normalizeSearchText(txt.rawTags),
+			normalizeSearchText(txt.link),
+			normalizeSearchText(txt.rawLinks)); err != nil {
+			return task, err
+		}
+	}
+	for bg := range extractCJKBigramSet(txt) {
+		bi.bigrams = append(bi.bigrams, bigramTaskPair{bigram: bg, taskID: task.ID})
+	}
+	for targetID := range extractBacklinkTargets(task.ID, txt.notes, txt.link, txt.rawLinks) {
+		bi.backlinks = append(bi.backlinks, backlinkPair{targetID: targetID, sourceID: task.ID})
+	}
+	for _, dep := range task.DependsOn {
+		bi.deps = append(bi.deps, typedDepEdge{taskID: task.ID, prerequisiteID: dep, kind: DepKindBlocks})
+	}
+	if len(bi.bigrams) >= sqlPairBatchSize*4 {
+		if err := batchInsertBigramsTx(ctx, bi.tx, bi.bigrams); err != nil {
+			return task, err
+		}
+		bi.bigrams = bi.bigrams[:0]
+	}
+	return task, nil
 }
 
 func insertTask(ctx context.Context, tx *sql.Tx, fts5 bool, title string, fields TaskFields, parentID, position int64) (Task, error) {

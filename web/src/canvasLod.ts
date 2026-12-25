@@ -7,7 +7,9 @@ import type { MindNode, MindScene } from './outline.ts'
 
 export const lodZoomThreshold = .55
 export const lodClickTargetZoom = .8
-const minReadableFontPx = 3
+const minReadableFontPx = 6
+const minRoundedRadiusPx = 1.5
+const minBorderCardHeightPx = 18
 const cardRadius = 8
 const states: readonly State[] = ['todo', 'doing', 'waiting', 'review', 'done', 'blocked']
 
@@ -94,6 +96,21 @@ function appendRoundedRect(path: Path2D, x: number, y: number, w: number, h: num
   path.closePath()
 }
 
+function pushRect(map: Map<string, number[]>, color: string, x: number, y: number, w: number, h: number) {
+  let list = map.get(color)
+  if (!list) map.set(color, list = [])
+  list.push(x, y, w, h)
+}
+
+function paintRectMap(ctx: CanvasRenderingContext2D, map: Map<string, number[]>) {
+  for (const [color, coords] of map) {
+    ctx.fillStyle = color
+    for (let i = 0; i < coords.length; i += 4) {
+      ctx.fillRect(coords[i], coords[i + 1], coords[i + 2], coords[i + 3])
+    }
+  }
+}
+
 export function paintLodNodes(
   ctx: CanvasRenderingContext2D,
   scene: MindScene,
@@ -114,6 +131,7 @@ export function paintLodNodes(
   const scale = zoom * density
   const screenFontPx = cardFontSize * zoom
   const drawText = screenFontPx >= minReadableFontPx
+  const roundedDefault = cardRadius * zoom >= minRoundedRadiusPx
   let currentFont: string | undefined
   const setFont = (spec: string) => {
     if (spec === currentFont) return
@@ -121,15 +139,16 @@ export function paintLodNodes(
     currentFont = spec
   }
 
-  // Group card fills and borders into batched Path2Ds (compatible with minimal Path2D: moveTo/arcTo/closePath)
   const fillPaths = new Map<string, Path2D>()
-  const baseBorders = new Path2D()
-  let hasBaseBorders = false
+  const fillRects = new Map<string, number[]>()
+  const borderPaths = new Map<string, Path2D>()
   const tracedBorders = new Map<string, Path2D>()
-  let activePath: Path2D | undefined
-  const stripesByColor = new Map<string, [x: number, y: number, w: number, h: number][]>()
+  const tracedRects = new Map<string, number[]>()
+  let activeNode: { node: MindNode; x: number; y: number; w: number; h: number; rounded: boolean } | undefined
+  const stripesByColor = new Map<string, number[]>()
+  const primaryBars = new Map<string, number[]>()
+  const secondaryBars = new Map<string, number[]>()
   const textItems: { x: number; y: number; w: number; h: number; label: string; color: string; heading: boolean; barColor?: string; barRatio?: number }[] = []
-  const placeholderBars: { x: number; y: number; w: number; h: number; color: string; alpha: number }[] = []
 
   for (let i = 0; i < visible.length; i++) {
     const node = visible[i]
@@ -143,7 +162,7 @@ export function paintLodNodes(
       if (drawText) {
         textItems.push({ x, y, w, h, label: node.topic.title, color: palette.ink, heading: true })
       } else {
-        placeholderBars.push({ x, y: y + h * .34, w: lodTextBarWidth(node.topic.title, Math.min(w, 160)), h: 6, color: palette.muted, alpha: .4 })
+        pushRect(primaryBars, palette.muted, x, y + h * .34, lodTextBarWidth(node.topic.title, Math.min(w, 160)), 6)
       }
       continue
     }
@@ -151,31 +170,35 @@ export function paintLodNodes(
     const state: State = node.completed ? 'done' : node.topic.task ? taskState(node.topic.task, index) : 'todo'
     const isActive = activeKey === node.topic.key
     const isTraced = !isActive && (tracedNodes?.has(node.topic.key) ?? false)
+    const rounded = roundedDefault && Math.min(w, h) * .5 * zoom >= minRoundedRadiusPx
+    const showBaseBorder = !isActive && !isTraced && h * zoom >= minBorderCardHeightPx
 
     const fillColor = isActive ? palette.selection
       : node.topic.context ? palette.contextSurface
       : palette.surface[state]
-    let fillGroup = fillPaths.get(fillColor)
-    if (!fillGroup) fillPaths.set(fillColor, fillGroup = new Path2D())
-    appendRoundedRect(fillGroup, x, y, w, h)
-
-    if (isActive) {
-      activePath = lodCardPath(node, x, y, w, h)
-    } else if (isTraced) {
-      const borderColor = palette.accent[state]
-      let tracedGroup = tracedBorders.get(borderColor)
-      if (!tracedGroup) tracedBorders.set(borderColor, tracedGroup = new Path2D())
-      appendRoundedRect(tracedGroup, x, y, w, h)
+    if (rounded) {
+      let fillGroup = fillPaths.get(fillColor)
+      if (!fillGroup) fillPaths.set(fillColor, fillGroup = new Path2D())
+      appendRoundedRect(fillGroup, x, y, w, h)
+      if (showBaseBorder) borderPaths.set(fillColor, fillGroup)
     } else {
-      appendRoundedRect(baseBorders, x, y, w, h)
-      hasBaseBorders = true
+      pushRect(fillRects, fillColor, x, y, w, h)
     }
 
-    const stripeColor = palette.accent[state]
-    const stripeList = stripesByColor.get(stripeColor)
-    const stripeRect: [number, number, number, number] = [x + 2, y + 6, 4, Math.max(8, h - 12)]
-    if (stripeList) stripeList.push(stripeRect)
-    else stripesByColor.set(stripeColor, [stripeRect])
+    if (isActive) {
+      activeNode = { node, x, y, w, h, rounded }
+    } else if (isTraced) {
+      const borderColor = palette.accent[state]
+      if (rounded) {
+        let tracedGroup = tracedBorders.get(borderColor)
+        if (!tracedGroup) tracedBorders.set(borderColor, tracedGroup = new Path2D())
+        appendRoundedRect(tracedGroup, x, y, w, h)
+      } else {
+        pushRect(tracedRects, borderColor, x, y, w, h)
+      }
+    }
+
+    pushRect(stripesByColor, palette.accent[state], x + 2, y + 6, 4, Math.max(8, h - 12))
 
     const contentX = x + 13
     const contentW = Math.max(12, w - 22)
@@ -192,9 +215,9 @@ export function paintLodNodes(
     } else if (!drawText) {
       const barColor = node.topic.context ? palette.contextInk : palette.accent[state]
       const barW = lodTextBarWidth(node.topic.title, contentW)
-      placeholderBars.push({ x: contentX, y: y + h * .34, w: barW, h: 5, color: barColor, alpha: .42 })
+      pushRect(primaryBars, barColor, contentX, y + h * .34, barW, 5)
       if (h >= 54) {
-        placeholderBars.push({ x: contentX, y: y + h * .58, w: barW * .62, h: 4, color: barColor, alpha: .24 })
+        pushRect(secondaryBars, barColor, contentX, y + h * .58, barW * .62, 4)
       }
     }
   }
@@ -203,40 +226,40 @@ export function paintLodNodes(
     ctx.fillStyle = color
     ctx.fill(path)
   }
-  if (hasBaseBorders) {
+  if (fillRects.size) paintRectMap(ctx, fillRects)
+  if (borderPaths.size) {
     ctx.lineWidth = 1 / zoom
     ctx.strokeStyle = palette.line
-    ctx.stroke(baseBorders)
+    for (const path of borderPaths.values()) ctx.stroke(path)
   }
-  if (tracedBorders.size) {
+  if (tracedBorders.size || tracedRects.size) {
     ctx.lineWidth = 1.5 / zoom
     for (const [color, path] of tracedBorders) {
       ctx.strokeStyle = color
       ctx.stroke(path)
     }
-  }
-  if (activePath) {
-    ctx.lineWidth = 2.2 / zoom
-    ctx.strokeStyle = palette.brand
-    ctx.stroke(activePath)
-  }
-  for (const [color, rects] of stripesByColor) {
-    ctx.fillStyle = color
-    for (let i = 0; i < rects.length; i++) {
-      const r = rects[i]
-      ctx.fillRect(r[0], r[1], r[2], r[3])
+    for (const [color, coords] of tracedRects) {
+      ctx.strokeStyle = color
+      for (let i = 0; i < coords.length; i += 4) ctx.strokeRect(coords[i], coords[i + 1], coords[i + 2], coords[i + 3])
     }
   }
+  if (activeNode) {
+    ctx.lineWidth = 2.2 / zoom
+    ctx.strokeStyle = palette.brand
+    if (activeNode.rounded) ctx.stroke(lodCardPath(activeNode.node, activeNode.x, activeNode.y, activeNode.w, activeNode.h))
+    else ctx.strokeRect(activeNode.x, activeNode.y, activeNode.w, activeNode.h)
+  }
+  if (stripesByColor.size) paintRectMap(ctx, stripesByColor)
 
-  if (placeholderBars.length) {
+  if (primaryBars.size || secondaryBars.size) {
     const prevAlpha = ctx.globalAlpha
-    let curAlpha = prevAlpha
-    let curColor = ''
-    for (let i = 0; i < placeholderBars.length; i++) {
-      const b = placeholderBars[i]
-      if (b.alpha !== curAlpha) { ctx.globalAlpha = curAlpha = b.alpha }
-      if (b.color !== curColor) { ctx.fillStyle = curColor = b.color }
-      ctx.fillRect(b.x, b.y, b.w, b.h)
+    if (primaryBars.size) {
+      ctx.globalAlpha = .42
+      paintRectMap(ctx, primaryBars)
+    }
+    if (secondaryBars.size) {
+      ctx.globalAlpha = .24
+      paintRectMap(ctx, secondaryBars)
     }
     ctx.globalAlpha = prevAlpha
   }
@@ -261,6 +284,83 @@ export function paintLodNodes(
         ctx.fillRect(bx, by, bw * item.barRatio, 2)
       }
     }
+  }
+}
+
+export function paintLodOverlay(
+  ctx: CanvasRenderingContext2D,
+  scene: MindScene,
+  box: Box,
+  index: TaskIndex,
+  palette: LodPalette,
+  options: {
+    zoom: number
+    density: number
+    activeKey?: string
+    tracedNodes?: ReadonlySet<string>
+  },
+) {
+  const { zoom, density, activeKey, tracedNodes } = options
+  const scale = zoom * density
+  const roundedDefault = cardRadius * zoom >= minRoundedRadiusPx
+  const right = box.x + box.width
+  const bottom = box.y + box.height
+
+  if (tracedNodes?.size) {
+    const tracedBorders = new Map<string, Path2D>()
+    const tracedRects = new Map<string, number[]>()
+    for (const key of tracedNodes) {
+      if (key === activeKey) continue
+      const node = scene.nodes.get(key)
+      if (!node || !node.width || !node.height || node.progress) continue
+      if (node.x + node.width < box.x || node.x > right || node.y + node.height < box.y || node.y > bottom) continue
+      const x = snapPhysical(node.x, scale), y = snapPhysical(node.y, scale)
+      const w = snapPhysical(node.width, scale), h = snapPhysical(node.height, scale)
+      const state: State = node.completed ? 'done' : node.topic.task ? taskState(node.topic.task, index) : 'todo'
+      const borderColor = palette.accent[state]
+      if (roundedDefault && Math.min(w, h) * .5 * zoom >= minRoundedRadiusPx) {
+        let group = tracedBorders.get(borderColor)
+        if (!group) tracedBorders.set(borderColor, group = new Path2D())
+        appendRoundedRect(group, x, y, w, h)
+      } else {
+        pushRect(tracedRects, borderColor, x, y, w, h)
+      }
+    }
+    if (tracedBorders.size || tracedRects.size) {
+      ctx.lineWidth = 1.5 / zoom
+      for (const [color, path] of tracedBorders) {
+        ctx.strokeStyle = color
+        ctx.stroke(path)
+      }
+      for (const [color, coords] of tracedRects) {
+        ctx.strokeStyle = color
+        for (let i = 0; i < coords.length; i += 4) ctx.strokeRect(coords[i], coords[i + 1], coords[i + 2], coords[i + 3])
+      }
+    }
+  }
+
+  if (!activeKey) return
+  const active = scene.nodes.get(activeKey)
+  if (!active || !active.width || !active.height || active.progress) return
+  if (active.x + active.width < box.x || active.x > right || active.y + active.height < box.y || active.y > bottom) return
+  const x = snapPhysical(active.x, scale), y = snapPhysical(active.y, scale)
+  const w = snapPhysical(active.width, scale), h = snapPhysical(active.height, scale)
+  const rounded = roundedDefault && Math.min(w, h) * .5 * zoom >= minRoundedRadiusPx
+  const prevAlpha = ctx.globalAlpha
+  ctx.fillStyle = palette.selection
+  ctx.strokeStyle = palette.brand
+  ctx.lineWidth = 2.2 / zoom
+  if (rounded) {
+    const path = lodCardPath(active, x, y, w, h)
+    ctx.globalAlpha = .28
+    ctx.fill(path)
+    ctx.globalAlpha = prevAlpha
+    ctx.stroke(path)
+  } else {
+    ctx.globalAlpha = .28
+    ctx.fillRect(x, y, w, h)
+    ctx.globalAlpha = prevAlpha
+    ctx.strokeRect(x, y, w, h)
   }
 }
 

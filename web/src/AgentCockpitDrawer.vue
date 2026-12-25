@@ -8,6 +8,7 @@ import { safeArtifactLinks, shortCommitSha, submitTaskReview } from './taskRuns'
 import type { ReviewDecisionResponse } from './taskRuns'
 import type { TaskIndex } from './model'
 import { isComposing, isEditingTarget } from './shortcuts'
+import { prefersReducedMotion, trapFocusKeydown } from './focusTrap'
 import { t } from './locale'
 
 const props = defineProps<{
@@ -23,6 +24,8 @@ const emit = defineEmits<{
   released: [ReleaseRunResponse]
 }>()
 
+const visible = ref(true)
+let closing = false
 const drawer = ref<HTMLElement>()
 const data = shallowRef<ActiveRunsResponse>()
 const loading = ref(false)
@@ -35,6 +38,13 @@ const fetchedAt = ref(Date.now())
 const nowMs = ref(Date.now())
 let abortCtrl: AbortController | undefined
 let tickTimer = 0
+
+function requestClose() {
+  if (closing) return
+  closing = true
+  if (prefersReducedMotion()) emit('close')
+  else visible.value = false
+}
 
 const running = computed(() => data.value?.running ?? [])
 const pendingReview = computed(() => data.value?.pendingReview ?? [])
@@ -177,6 +187,7 @@ function submitRejectFromInput() {
 
 function onKeydown(event: KeyboardEvent) {
   if (isComposing(event)) return
+  if (trapFocusKeydown(event, drawer.value)) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -185,7 +196,7 @@ function onKeydown(event: KeyboardEvent) {
       drawer.value?.focus({ preventScroll: true })
       return
     }
-    emit('close')
+    requestClose()
     return
   }
   if (isEditingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return
@@ -211,24 +222,25 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="cockpit-scrim" role="presentation" @pointerdown.self="emit('close')">
-    <aside ref="drawer" class="cockpit-drawer" role="dialog" aria-modal="true" tabindex="-1"
-      :aria-label="t('Agent 指挥台')" data-testid="agent-cockpit-drawer" @keydown="onKeydown">
-      <header class="cockpit-head">
-        <div class="cockpit-title-row">
-          <Icon name="cockpit" :size="17" />
-          <h2>{{ t('Agent 指挥台') }}</h2>
-          <span v-if="totalCount" class="cockpit-total">{{ totalCount }}</span>
-        </div>
-        <div class="cockpit-head-actions">
-          <button type="button" class="icon-button" :disabled="loading" :aria-label="t('刷新')" :title="t('刷新')" @click="loadRuns">
-            <Icon name="sync" :size="15" />
-          </button>
-          <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'" @click="emit('close')">
-            <Icon name="close" :size="16" />
-          </button>
-        </div>
-      </header>
+  <Transition name="cockpit-slide" appear @after-leave="emit('close')">
+    <div v-if="visible" class="cockpit-scrim" role="presentation" @pointerdown.self="requestClose">
+      <aside ref="drawer" class="cockpit-drawer" role="dialog" aria-modal="true" tabindex="-1"
+        :aria-label="t('Agent 指挥台')" data-testid="agent-cockpit-drawer" @keydown="onKeydown">
+        <header class="cockpit-head">
+          <div class="cockpit-title-row">
+            <Icon name="cockpit" :size="17" />
+            <h2>{{ t('Agent 指挥台') }}</h2>
+            <span v-if="totalCount" class="cockpit-total">{{ totalCount }}</span>
+          </div>
+          <div class="cockpit-head-actions">
+            <button type="button" class="icon-button" :disabled="loading" :aria-label="t('刷新')" :title="t('刷新')" @click="loadRuns">
+              <Icon name="sync" :size="15" />
+            </button>
+            <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'" @click="requestClose">
+              <Icon name="close" :size="16" />
+            </button>
+          </div>
+        </header>
 
       <div class="cockpit-body">
         <p v-if="error" class="cockpit-error" role="alert">{{ error }}</p>
@@ -335,8 +347,9 @@ function onKeydown(event: KeyboardEvent) {
         </div>
         <p v-else-if="loading && !data" class="cockpit-empty">{{ t('正在加载…') }}</p>
       </div>
-    </aside>
-  </div>
+      </aside>
+    </div>
+  </Transition>
 </template>
 
 <style>
@@ -347,7 +360,6 @@ function onKeydown(event: KeyboardEvent) {
   display: flex;
   justify-content: flex-end;
   background: var(--ui-scrim);
-  animation: cockpit-scrim-in var(--panel-enter-time) ease both;
 }
 .cockpit-drawer {
   width: min(460px, 100vw);
@@ -358,14 +370,33 @@ function onKeydown(event: KeyboardEvent) {
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   outline: none;
-  animation: cockpit-slide-in var(--panel-enter-time) var(--motion-ease) both;
 }
-[data-motion="reduced"] .cockpit-scrim,
-[data-motion="reduced"] .cockpit-drawer { animation: none; }
-@keyframes cockpit-scrim-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes cockpit-slide-in {
-  from { opacity: .6; transform: translateX(16px); }
-  to { opacity: 1; transform: translateX(0); }
+.cockpit-slide-enter-active {
+  transition: opacity var(--panel-enter-time) ease;
+}
+.cockpit-slide-leave-active {
+  transition: opacity var(--panel-exit-time) ease;
+}
+.cockpit-slide-enter-active .cockpit-drawer {
+  transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
+}
+.cockpit-slide-leave-active .cockpit-drawer {
+  transition: opacity var(--panel-exit-time) var(--motion-ease), transform var(--panel-exit-time) var(--motion-ease);
+}
+.cockpit-slide-enter-from,
+.cockpit-slide-leave-to {
+  opacity: 0;
+}
+.cockpit-slide-enter-from .cockpit-drawer,
+.cockpit-slide-leave-to .cockpit-drawer {
+  opacity: .6;
+  transform: translateX(16px);
+}
+[data-motion="reduced"] .cockpit-slide-enter-active,
+[data-motion="reduced"] .cockpit-slide-leave-active,
+[data-motion="reduced"] .cockpit-slide-enter-active .cockpit-drawer,
+[data-motion="reduced"] .cockpit-slide-leave-active .cockpit-drawer {
+  transition: none;
 }
 .cockpit-head {
   display: flex;
@@ -401,6 +432,7 @@ function onKeydown(event: KeyboardEvent) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 18px 24px;
   display: flex;
   flex-direction: column;
@@ -569,4 +601,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 .cockpit-empty strong { font-size: 13.5px; font-weight: 600; color: var(--ui-ink); }
 .cockpit-empty p { margin: 0; line-height: 1.5; }
+@media (max-width: 760px) {
+  .cockpit-note-input { font-size: 16px; }
+}
 </style>

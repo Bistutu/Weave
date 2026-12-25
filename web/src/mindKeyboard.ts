@@ -18,21 +18,65 @@ export function moveInOutline(scene: MindScene, key: string, direction: string):
       ? findSpatialNeighbor(scene, key, direction as SpatialDirection)
       : undefined
   )
-  if (direction === 'ArrowRight' || direction === 'ArrowLeft') {
-    if (direction === 'ArrowLeft') return (current.rank < 0 ? (parent?.width ? parent.topic.key : undefined) : parent?.topic.key) ?? spatialFallback()
-    if (current.rank < 0) return current.children.map(shown).find(child => scene.nodes.has(child)) ?? spatialFallback()
-    if (current.completed) return scene.outgoing.get(key)?.[0]?.to.topic.key ?? spatialFallback()
-    return (current.children[0] && shown(current.children[0])) ?? spatialFallback()
+  const parentKey = () => (current.rank < 0 ? (parent?.width ? parent.topic.key : undefined) : parent?.topic.key)
+  const firstChildKey = () => {
+    if (current.rank < 0) return current.children.map(shown).find(child => scene.nodes.has(child))
+    if (current.completed) return scene.outgoing.get(key)?.[0]?.to.topic.key
+    return current.children[0] && shown(current.children[0])
   }
-  const candidates = current.width === 0 ? current.children
-    : current.rank < 0 && scene.headings.length > 1 ? scene.headings.map(node => node.topic.key)
-    : parent?.children ?? current.children
-  const group = scene.foldedTasks ? [...new Set(candidates.map(shown))] : candidates
-  if (direction === 'Home') return group[0]
-  if (direction === 'End') return group.at(-1)
-  const ordinal = group.indexOf(key)
-  if (ordinal < 0) return direction === 'ArrowUp' ? group.at(-1) : group[0]
-  return group[ordinal + (direction === 'ArrowUp' ? -1 : 1)] ?? spatialFallback()
+  const siblingGroup = () => {
+    const raw = current.width === 0 ? current.children
+      : current.rank < 0 && scene.headings.length > 1 ? scene.headings.map(node => node.topic.key)
+      : parent?.children ?? current.children
+    const scoped = parent?.side === 'center' && (current.side === 'left' || current.side === 'right')
+      ? raw.filter(id => {
+          const s = scene.nodes.get(shown(id))?.side
+          return current.side === 'left' ? s === 'left' : s !== 'left'
+        })
+      : raw
+    return scene.foldedTasks ? [...new Set(scoped.map(shown))] : scoped
+  }
+  const moveSibling = (step: -1 | 1 | 'home' | 'end') => {
+    const group = siblingGroup()
+    if (step === 'home') return group[0]
+    if (step === 'end') return group.at(-1)
+    const ordinal = group.indexOf(key)
+    if (ordinal < 0) return step < 0 ? group.at(-1) : group[0]
+    return group[ordinal + step] ?? spatialFallback()
+  }
+
+  if (current.side === 'down') {
+    if (direction === 'ArrowUp') return parentKey() ?? spatialFallback()
+    if (direction === 'ArrowDown') return firstChildKey() ?? spatialFallback()
+    if (direction === 'Home') return moveSibling('home')
+    if (direction === 'End') return moveSibling('end')
+    if (direction === 'ArrowLeft') return moveSibling(-1)
+    if (direction === 'ArrowRight') return moveSibling(1)
+    return undefined
+  }
+  if (current.side === 'left') {
+    if (direction === 'ArrowRight') return parentKey() ?? spatialFallback()
+    if (direction === 'ArrowLeft') return firstChildKey() ?? spatialFallback()
+  } else if (current.side === 'center') {
+    if (direction === 'ArrowLeft') {
+      const leftChild = current.children.map(shown).find(id => scene.nodes.get(id)?.side === 'left')
+      return leftChild ?? parentKey() ?? spatialFallback()
+    }
+    if (direction === 'ArrowRight') {
+      const rightChild = current.children.map(shown).find(id => {
+        const s = scene.nodes.get(id)?.side
+        return s !== undefined && s !== 'left'
+      })
+      return rightChild ?? firstChildKey() ?? spatialFallback()
+    }
+  } else if (direction === 'ArrowRight' || direction === 'ArrowLeft') {
+    if (direction === 'ArrowLeft') return parentKey() ?? spatialFallback()
+    return firstChildKey() ?? spatialFallback()
+  }
+
+  if (direction === 'Home') return moveSibling('home')
+  if (direction === 'End') return moveSibling('end')
+  return moveSibling(direction === 'ArrowUp' ? -1 : 1)
 }
 
 export interface MindKeyHost {
@@ -42,6 +86,8 @@ export interface MindKeyHost {
   display: () => Outline
   branch: () => number | null
   inspecting: () => boolean
+  menuOpen?: () => boolean
+  searchActive?: () => boolean
   active: () => string
   setActive: (key: string) => void
   selectedKeys: () => ReadonlySet<string> | undefined
@@ -109,11 +155,20 @@ export function handleMindKey(event: KeyboardEvent, ctx: MindKeyHost) {
   if (node.completed && (pressed === 'Enter' || pressed === ' ')) run(() => ctx.showCompleted(node))
   else if ((pressed === 'ContextMenu' || (shift && pressed === 'F10')) && item && !node.completed) run(() => ctx.openActions(key, item))
   else if (pressed === 'Escape') {
+    if (ctx.menuOpen?.()) {
+      run(() => ctx.closeMenu())
+      return
+    }
     if (ctx.inspecting()) return
+    if (ctx.selectedKeys()) {
+      run(() => { ctx.closeMenu(); ctx.clearSelectedKeys() })
+      return
+    }
+    if (ctx.searchActive?.()) return
+    if (!ctx.branch() && key === scene.root.topic.key && ctx.active() === scene.root.topic.key) return
     run(() => {
       ctx.closeMenu()
-      if (ctx.selectedKeys()) ctx.clearSelectedKeys()
-      else if (ctx.branch()) ctx.returnToMap()
+      if (ctx.branch()) ctx.returnToMap()
       else { ctx.setActive(scene.root.topic.key); ctx.selectNone(); ctx.focusViewport() }
     })
   } else if (pressed === 'Enter' && !alt && !shift && (meta || ctrl)) { if (task) run(() => ctx.rename(task)) }
@@ -130,7 +185,8 @@ export function handleMindKey(event: KeyboardEvent, ctx: MindKeyHost) {
     if (dir) run(() => ctx.arrange(dir, key))
   } else if (unmod && (pressed.startsWith('Arrow') || pressed === 'Home' || pressed === 'End')) {
     run(() => {
-      if (pressed === 'ArrowRight' && foldable && !node.children.length && !ctx.display().filtered) ctx.toggle(key)
+      const expandKey = node.side === 'left' ? 'ArrowLeft' : node.side === 'down' ? 'ArrowDown' : 'ArrowRight'
+      if ((pressed === expandKey || (node.side === 'center' && pressed === 'ArrowLeft')) && foldable && !node.children.length && !ctx.display().filtered) ctx.toggle(key)
       else {
         const next = moveInOutline(scene, key, pressed)
         if (next) ctx.choose(next, true, Boolean(ctx.selectedKeys()))

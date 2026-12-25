@@ -639,6 +639,9 @@ func (a *routes) createPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	change, err := a.store.CreatePlan(r.Context(), input)
+	if err == nil {
+		a.updates.publish(change)
+	}
 	result(w, planStatus(change), change, err)
 }
 
@@ -990,6 +993,19 @@ type projectSnapshotEntry struct {
 	workspaceRev int64
 	etag         string
 	body         []byte
+
+	gzipOnce sync.Once
+	gzipBody []byte
+}
+
+func (e *projectSnapshotEntry) compressedBody() []byte {
+	if e == nil || len(e.body) < minGzipResponseBytes {
+		return nil
+	}
+	e.gzipOnce.Do(func() {
+		e.gzipBody = compressResponseGzip(e.body)
+	})
+	return e.gzipBody
 }
 
 type projectSnapshotCache struct {
@@ -1055,11 +1071,26 @@ func (a *routes) projectSnapshot(w http.ResponseWriter, r *http.Request, id int6
 		result(w, http.StatusOK, nil, revErr)
 		return
 	}
-	etag := formatProjectETag(id, projRev, detail)
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
-		w.Header().Set("ETag", etag)
-		w.WriteHeader(http.StatusNotModified)
-		return
+	rawETag := formatProjectETag(id, projRev, detail)
+	wantGzip := acceptsGzip(r)
+	ifNoneMatch := r.Header.Values("If-None-Match")
+	if len(ifNoneMatch) > 0 {
+		if !wantGzip && etagMatchesValues(ifNoneMatch, rawETag, true) {
+			w.Header().Set("Vary", "Accept-Encoding")
+			w.Header().Set("ETag", rawETag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if wantGzip {
+			gzETag := formatGzipETag(rawETag)
+			// Do not match wildcard "*" before confirming body is actually gzip-compressed (>= minGzipResponseBytes).
+			if etagMatchesValues(ifNoneMatch, gzETag, false) {
+				w.Header().Set("Vary", "Accept-Encoding")
+				w.Header().Set("ETag", gzETag)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
 	}
 	cached := a.projectCaches.get(key)
 	if cached != nil && cached.projRev == projRev {
@@ -1068,12 +1099,7 @@ func (a *routes) projectSnapshot(w http.ResponseWriter, r *http.Request, id int6
 			return
 		}
 		if len(cached.body) > 0 {
-			w.Header().Set("ETag", cached.etag)
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.Header().Set("Content-Length", strconv.Itoa(len(cached.body)))
-			if _, err := w.Write(cached.body); err != nil {
-				log.Printf("send response: %v", err)
-			}
+			writeCachedJSONResponse(w, r, cached.etag, cached.body, cached.compressedBody)
 			return
 		}
 	}
@@ -1101,14 +1127,9 @@ func (a *routes) projectSnapshot(w http.ResponseWriter, r *http.Request, id int6
 	entry := &projectSnapshotEntry{
 		projRev:      projRev,
 		workspaceRev: snap.Revision,
-		etag:         etag,
+		etag:         rawETag,
 		body:         body,
 	}
 	a.projectCaches.put(key, entry)
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	if _, err := w.Write(body); err != nil {
-		log.Printf("send response: %v", err)
-	}
+	writeCachedJSONResponse(w, r, rawETag, body, entry.compressedBody)
 }

@@ -25,6 +25,8 @@ export interface MindState {
     loadOutlineProjections: () => Promise<void>
     selected: number | null; index: TaskIndex; theme: 'light' | 'dark'; changing: boolean
     cardSize: CardSize; cardWidth: number | null; cardHeight: number | null; cardFontSize: number
+    singleKeyShortcuts?: boolean
+    searchActive?: boolean
     folds: CanvasFolds; inspecting: boolean
     create: (batch: TaskBatch, published?: () => void) => Promise<Change>; refresh: () => Promise<void>
     writeTask: (task: Task, mutation: TaskWrite) => Promise<Change | undefined>
@@ -43,6 +45,7 @@ export interface MindState {
     poses: ShallowRef<ReadonlyMap<string, Point> | undefined>
     faded: ShallowRef<ReadonlyMap<string, number> | undefined>
     reveal: (key: string, selector?: string, center?: boolean, anchored?: boolean) => Promise<unknown>
+    setZoom: (value: number) => Promise<unknown>
     panTo: (left: number, top: number) => void
     wasDrag: () => boolean
     holdPosition: (from: string, key?: string) => void
@@ -188,6 +191,10 @@ export function createMindController(s: MindState) {
 
   async function beginInline(draft: InlineEdit, label: string) {
     if (s.inline.value || s.openingInline.value || s.busy.value) return
+    if (s.camera.zoom.value < .55) {
+      await s.camera.setZoom(.8)
+      if (s.inline.value || s.openingInline.value || s.busy.value) return
+    }
     const m = await loadMindAct()
     await m.runBeginInline(draft, label, {
       viewport: s.camera.viewport, diagramKey: s.diagramKey, active: s.active, error: s.error,
@@ -457,12 +464,14 @@ export function createMindController(s: MindState) {
 
   const keyHost = {
     viewport: () => s.camera.viewport.value, scene: () => s.scene.value, base: () => s.base.value, display: () => s.display.value,
-    branch: () => s.props.branch, inspecting: () => s.props.inspecting,
+    branch: () => s.props.branch, inspecting: () => s.props.inspecting, menuOpen,
+    searchActive: () => Boolean(s.props.searchActive),
     active: () => s.active.value, setActive: (k: string) => { s.active.value = k },
     selectedKeys: () => s.selectedKeys.value, clearSelectedKeys: () => { s.selectedKeys.value = undefined },
     moveRoots, inline: () => s.inline.value, inlineEditor: () => inlineEditor,
     openingInline: () => s.openingInline.value, invalidateInlineOpening: s.invalidateInlineOpening,
     busy: () => s.busy.value, help: () => s.help.value,
+    singleKeyShortcuts: () => s.props.singleKeyShortcuts !== false,
     choose: s.choose, toggleSelected, toggleOverview, copyBranch, cloneBranch, showCompleted: (n: MindNode) => { void showCompleted(n) },
     openActions: (k: string, el: Element) => { void openActions(k, el) }, closeMenu: s.closeMenu, focusViewport: s.focusViewport,
     start: (a: 'before' | 'after' | 'child', k: string) => { void start(a, k) },

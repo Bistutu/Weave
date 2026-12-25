@@ -6,6 +6,7 @@ import type { ProjectColor } from './model'
 import type { MindScene } from './outline'
 import type { CameraFrame } from './useMindCamera'
 import { overviewDragTop, overviewMarkAt, overviewSize as diagram, projectOverview } from './overviewGeometry'
+import { isComposing } from './shortcuts'
 import { t } from './locale'
 
 const props = defineProps<{ scene: MindScene; frame: CameraFrame; origin: Point; zoom: number; extent: { width: number; height: number }; theme?: 'light' | 'dark' }>()
@@ -42,14 +43,32 @@ const marker = computed(() => {
     width: percent(sWidth, sceneWidth.value), height: percent(Math.max(0, y(sTop + sHeight) - topEdge), diagram.height),
   }
 })
-const projectInk: Record<'light' | 'dark', Record<ProjectColor, string>> = {
-  light: { violet: '#8c75c2', blue: '#5a81bf', amber: '#bd8553', green: '#5d9a76', rose: '#bd7391', slate: '#7b8e9b' },
-  dark: { violet: '#a38ad6', blue: '#6c9ce0', amber: '#d0945c', green: '#62b588', rose: '#ce7f9d', slate: '#8698ab' },
-}
+const projectColors: readonly ProjectColor[] = ['violet', 'blue', 'amber', 'green', 'rose', 'slate']
+const paletteCache: Partial<Record<'light' | 'dark', Record<ProjectColor, string>>> = {}
 const linkInkCache: Partial<Record<'light' | 'dark', string>> = {}
+let dprCleanup: (() => void) | undefined
+
+function readProjectPalette(host: HTMLElement, themeKey: 'light' | 'dark'): Record<ProjectColor, string> {
+  const cached = paletteCache[themeKey]
+  if (cached) return cached
+  const styles = getComputedStyle(host)
+  const fallback = styles.getPropertyValue('--ui-brand').trim() || styles.getPropertyValue('--ui-muted').trim()
+  const palette = {} as Record<ProjectColor, string>
+  const probe = host.ownerDocument.createElement('span')
+  probe.style.display = 'none'
+  host.appendChild(probe)
+  for (const color of projectColors) {
+    probe.dataset.color = color
+    palette[color] = getComputedStyle(probe).getPropertyValue('--project-dot').trim() || fallback
+  }
+  probe.remove()
+  return paletteCache[themeKey] = palette
+}
+
 function draw() {
   const ink = canvas.value
-  if (!ink) return
+  const host = surface.value
+  if (!ink || !host) return
   const density = Math.min(2, window.devicePixelRatio || 1)
   ink.width = Math.round(diagram.width * density)
   ink.height = Math.round(diagram.height * density)
@@ -58,9 +77,10 @@ function draw() {
   context.scale(ink.width / diagram.width, ink.height / diagram.height)
   const { x, y, marks, linkable } = projection.value
   const themeKey = props.theme === 'dark' ? 'dark' : 'light'
-  const palette = projectInk[themeKey]
+  const palette = readProjectPalette(host, themeKey)
   if (linkable.size) {
-    context.strokeStyle = linkInkCache[themeKey] ||= getComputedStyle(ink).getPropertyValue('--ui-ink-hierarchy').trim() || '#a8b7cc'
+    const styles = getComputedStyle(ink)
+    context.strokeStyle = linkInkCache[themeKey] ||= styles.getPropertyValue('--ui-ink-hierarchy').trim() || styles.getPropertyValue('--ui-line').trim()
     context.globalAlpha = .42
     context.lineWidth = .7
     context.beginPath()
@@ -111,6 +131,22 @@ function draw() {
     }
   }
 }
+function watchDpr() {
+  dprCleanup?.()
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+  const dpr = window.devicePixelRatio || 1
+  const media = window.matchMedia(`(resolution: ${dpr}dppx)`)
+  const onChange = () => {
+    draw()
+    watchDpr()
+  }
+  media.addEventListener?.('change', onChange, { once: true })
+  dprCleanup = () => media.removeEventListener?.('change', onChange)
+}
+watch(() => props.theme, () => {
+  delete paletteCache.light; delete paletteCache.dark
+  delete linkInkCache.light; delete linkInkCache.dark
+})
 // Drawing depends only on scene geometry and theme. Scrolling and zooming only move the viewport marker.
 watch([projection, () => props.theme], draw, { flush: 'post' })
 
@@ -185,7 +221,20 @@ function finish(event: PointerEvent) {
 const arrows: Record<string, Point> = {
   ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
 }
+function onPanelKeydown(event: KeyboardEvent) {
+  if (isComposing(event)) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('close')
+  } else if (event.key.toLowerCase() === 'm' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.repeat) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('close')
+  }
+}
 function useArrows(event: KeyboardEvent) {
+  if (isComposing(event)) return
   const delta = arrows[event.key]
   if (!delta || event.metaKey || event.ctrlKey || event.altKey) return
   event.preventDefault()
@@ -195,14 +244,18 @@ function useArrows(event: KeyboardEvent) {
 
 onMounted(() => {
   draw()
+  watchDpr()
   surface.value?.focus({ preventScroll: true })
 })
-onBeforeUnmount(() => cancelAnimationFrame(scheduled))
+onBeforeUnmount(() => {
+  dprCleanup?.()
+  dprCleanup = undefined
+  cancelAnimationFrame(scheduled)
+})
 </script>
 
 <template>
-  <section class="canvas-overview" :aria-label="t('小地图')" @keydown.esc.stop.prevent="emit('close')"
-    @keydown.m.exact.stop.prevent="!$event.isComposing && !$event.repeat && emit('close')">
+  <section class="canvas-overview" :aria-label="t('小地图')" @keydown="onPanelKeydown">
     <div ref="surface" class="overview-surface" :class="{ dragging }" tabindex="0" role="group" :aria-label="t('小地图导航')"
       @keydown="useArrows" @pointerdown="begin" @pointermove="move" @pointerup="finish"
       @pointercancel="finish" @lostpointercapture="finish">
@@ -246,6 +299,7 @@ onBeforeUnmount(() => cancelAnimationFrame(scheduled))
   width: 22px;
   height: 22px;
   border-radius: var(--ui-radius-xs);
+  background: var(--ui-paper);
   background: color-mix(in srgb, var(--ui-paper) 90%, transparent);
   color: var(--ui-muted);
   opacity: .68;
@@ -254,8 +308,7 @@ onBeforeUnmount(() => cancelAnimationFrame(scheduled))
 .canvas-overview:hover .overview-close, .overview-close:focus-visible { opacity: 1; }
 .overview-close:hover { background: var(--ui-hover); color: var(--ui-ink); }
 @media (hover: none) { .overview-close { opacity: 1; } }
-.canvas-overview:has(.overview-surface:focus-visible) { border-color: var(--ui-focus); }
-.overview-surface:focus-visible { outline: none; }
+.overview-surface:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
 .overview-surface canvas { width: 100%; height: 100%; display: block; }
 .overview-viewport {
   position: absolute;

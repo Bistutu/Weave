@@ -188,24 +188,28 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery, useFTS5 bool
 	for rows.Next() {
 		var task Task
 		if needsFullRow {
-			var rawMarkers, rawTags, fullNotes, fullLink, rawLinks, rawCriteria string
-			var hasLink int
-			task.DependsOn = emptyDependencies
-			if err := rows.Scan(&task.ID, &task.ProjectID, &task.Title, &task.Status, &task.Priority,
-				&rawMarkers, &task.Owner, &task.Version, &task.ParentID, &task.Position, &task.SortKey,
-				&task.CreatedAt, &task.UpdatedAt, &task.CompletedAt, &task.DueAt, &task.DeferUntil,
-				&task.RecurrenceRule, &rawTags, &task.AcceptanceTotal, &task.AcceptanceDone,
-				&task.FocusSeconds, &task.NoteSnippet, &hasLink, &task.ImageCount, &task.CoverImageID,
-				&fullNotes, &fullLink, &rawLinks, &rawCriteria); err != nil {
+			raw, err := scanTaskV14Raw(rows, &task, true)
+			if err != nil {
 				return nil, 0, err
 			}
-			matched, _, _ := matchTaskFields(task.ID, task.Title, fullNotes, task.Owner, rawMarkers, rawTags, fullLink, rawLinks, terms)
+			rawTags := raw.tags
+			if rawTags == "" {
+				rawTags = "[]"
+			}
+			rawLinks := raw.links
+			if rawLinks == "" {
+				rawLinks = "[]"
+			}
+			matched, _, _ := matchTaskFields(task.ID, task.Title, raw.notes, task.Owner, raw.markers, rawTags, raw.link, rawLinks, terms)
 			if !matched {
 				continue
 			}
-			task.Markers = decodeMarkers(rawMarkers)
-			task.Tags = decodeTags(rawTags)
-			task.HasLink = hasLink != 0
+			if raw.markers != "" {
+				task.Markers = decodeMarkers(raw.markers)
+			}
+			if raw.tags != "" {
+				task.Tags = decodeTags(raw.tags)
+			}
 		} else if err := scanTaskV14(rows, &task, false); err != nil {
 			return nil, 0, err
 		}
@@ -229,43 +233,54 @@ func readTaskPage(ctx context.Context, tx *sql.Tx, query TaskQuery, useFTS5 bool
 	return tasks, 0, rows.Err()
 }
 
+const depQueryChunkSize = 500
+
 func readPageDependencies(ctx context.Context, tx *sql.Tx, tasks []Task, projectID int64) error {
 	if len(tasks) == 0 {
 		return nil
 	}
-	params := make([]any, len(tasks))
 	positions := make(map[int64]int, len(tasks))
 	for index, task := range tasks {
-		params[index] = task.ID
 		positions[task.ID] = index
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(params)), ",")
-	q := "SELECT task_id, prerequisite_id, kind FROM dependencies WHERE task_id IN (" + placeholders + ")"
-	if projectID != 0 {
-		q += " AND prerequisite_id IN (SELECT id FROM tasks WHERE project_id = ?)"
-		params = append(params, projectID)
-	}
-	q += " ORDER BY task_id, prerequisite_id"
-	rows, err := tx.QueryContext(ctx, q, params...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	collector := newTaskEdgeCollector()
-	for rows.Next() {
-		var id, dependency int64
-		var kind string
-		if err := rows.Scan(&id, &dependency, &kind); err != nil {
+	var collector taskEdgeCollector
+	for start := 0; start < len(tasks); start += depQueryChunkSize {
+		end := min(start+depQueryChunkSize, len(tasks))
+		chunk := tasks[start:end]
+		params := make([]any, 0, len(chunk)+1)
+		for _, task := range chunk {
+			params = append(params, task.ID)
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		q := "SELECT task_id, prerequisite_id, CASE kind WHEN 'blocks' THEN 0 WHEN 'waits_for' THEN 1 WHEN 'discovered_from' THEN 2 ELSE 0 END FROM dependencies WHERE task_id IN (" + placeholders + ")"
+		if projectID != 0 {
+			q += " AND prerequisite_id IN (SELECT id FROM tasks WHERE project_id = ?)"
+			params = append(params, projectID)
+		}
+		q += " ORDER BY task_id, prerequisite_id"
+		rows, err := tx.QueryContext(ctx, q, params...)
+		if err != nil {
 			return err
 		}
-		index, found := positions[id]
-		if !found {
-			return fmt.Errorf("unexpected task dependency for %d", id)
+		for rows.Next() {
+			var id, dependency int64
+			var kindCode int
+			if err := rows.Scan(&id, &dependency, &kindCode); err != nil {
+				rows.Close()
+				return err
+			}
+			index, found := positions[id]
+			if !found {
+				rows.Close()
+				return fmt.Errorf("unexpected task dependency for %d", id)
+			}
+			collector.addCode(index, &tasks[index], dependency, kindCode)
 		}
-		collector.add(index, &tasks[index], dependency, kind)
-	}
-	if err := rows.Err(); err != nil {
-		return err
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
 	}
 	collector.finalize(tasks)
 	return nil

@@ -179,31 +179,86 @@ export function renderRoadmapShareHtml(options: RoadmapHtmlOptions): string {
     ].join('\n')
   }).join('\n')
 
+  const safeCss = (value: string | undefined, fallback: string) => {
+    const trimmed = value?.trim()
+    return trimmed && !/[<>{};]/.test(trimmed) ? trimmed : fallback
+  }
+  const palette = options.palette
+  const lightTokens = {
+    font: safeCss(theme === 'light' ? palette.font : undefined, '"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif'),
+    paper: safeCss(theme === 'light' ? palette.paper : undefined, '#fff'),
+    surface: '#fbfcfe',
+    control: '#f4f6f9',
+    line: safeCss(theme === 'light' ? palette.line : undefined, '#e3e8e8'),
+    lineSubtle: '#edf0f3',
+    ink: safeCss(theme === 'light' ? palette.ink : undefined, '#232a2e'),
+    muted: safeCss(theme === 'light' ? palette.muted : undefined, '#5c6870'),
+    brand: safeCss(theme === 'light' ? palette.brand : undefined, '#324e78'),
+    onBrand: '#fff',
+    doneTitle: '#385445',
+    todo: safeCss(theme === 'light' ? palette.cards.todo.ink : undefined, '#4c5761'),
+    doing: safeCss(theme === 'light' ? palette.cards.doing.ink : undefined, '#14509e'),
+    waiting: safeCss(theme === 'light' ? palette.cards.waiting.ink : undefined, '#7d4b06'),
+    review: safeCss(theme === 'light' ? palette.cards.review.ink : undefined, '#553c8c'),
+    done: safeCss(theme === 'light' ? palette.cards.done.ink : undefined, '#145c36'),
+    blocked: safeCss(theme === 'light' ? palette.cards.blocked.ink : undefined, '#9e2c1e'),
+    cardTodo: safeCss(theme === 'light' ? palette.cards.todo.bg : undefined, '#f4f5f6'),
+    cardDoing: safeCss(theme === 'light' ? palette.cards.doing.bg : undefined, '#e8f2fd'),
+    cardWaiting: safeCss(theme === 'light' ? palette.cards.waiting.bg : undefined, '#fdf8ee'),
+    cardReview: safeCss(theme === 'light' ? palette.cards.review.bg : undefined, '#f6f3fb'),
+    cardDone: safeCss(theme === 'light' ? palette.cards.done.bg : undefined, '#e9f6ee'),
+    cardBlocked: safeCss(theme === 'light' ? palette.cards.blocked.bg : undefined, '#fdf2f0'),
+  }
+  const darkTokens = {
+    paper: safeCss(theme === 'dark' ? palette.paper : undefined, '#111419'),
+    surface: '#151921',
+    control: '#1d222d',
+    line: safeCss(theme === 'dark' ? palette.line : undefined, '#272f3d'),
+    lineSubtle: '#1f2633',
+    ink: safeCss(theme === 'dark' ? palette.ink : undefined, '#e6ebf2'),
+    muted: safeCss(theme === 'dark' ? palette.muted : undefined, '#94a3b8'),
+    brand: safeCss(theme === 'dark' ? palette.brand : undefined, '#82aae8'),
+    onBrand: '#0e131b',
+    doneTitle: '#9ad6b6',
+    todo: safeCss(theme === 'dark' ? palette.cards.todo.ink : undefined, '#a8b3bf'),
+    doing: safeCss(theme === 'dark' ? palette.cards.doing.ink : undefined, '#7cc0ff'),
+    waiting: safeCss(theme === 'dark' ? palette.cards.waiting.ink : undefined, '#ecc06d'),
+    review: safeCss(theme === 'dark' ? palette.cards.review.ink : undefined, '#c4aef0'),
+    done: safeCss(theme === 'dark' ? palette.cards.done.ink : undefined, '#74d6a3'),
+    blocked: safeCss(theme === 'dark' ? palette.cards.blocked.ink : undefined, '#f49386'),
+    cardTodo: safeCss(theme === 'dark' ? palette.cards.todo.bg : undefined, '#1b1e24'),
+    cardDoing: safeCss(theme === 'dark' ? palette.cards.doing.bg : undefined, '#142a44'),
+    cardWaiting: safeCss(theme === 'dark' ? palette.cards.waiting.bg : undefined, '#262015'),
+    cardReview: safeCss(theme === 'dark' ? palette.cards.review.bg : undefined, '#221c30'),
+    cardDone: safeCss(theme === 'dark' ? palette.cards.done.bg : undefined, '#15261e'),
+    cardBlocked: safeCss(theme === 'dark' ? palette.cards.blocked.bg : undefined, '#2c1b1a'),
+  }
+
   const css = `
-:root{--ui-font:"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif;--ui-paper:#fff;--ui-surface:#fbfcfe;--ui-control:#f4f6f9;--ui-line:#e3e8e8;--ui-line-subtle:#edf0f3;--ui-ink:#232a2e;--ui-muted:#5c6870;--ui-brand:#324e78;--ui-todo:#606972;--ui-doing:#1d63b8;--ui-waiting:#9a6718;--ui-review:#67509d;--ui-done:#26744c;--ui-blocked:#b54333;--ui-card-todo:#f4f5f6;--ui-card-doing:#e8f2fd;--ui-card-waiting:#fdf8ee;--ui-card-review:#f6f3fb;--ui-card-done:#eef8f1;--ui-card-blocked:#fdf2f0}
-:root[data-theme="dark"]{--ui-paper:#111419;--ui-surface:#161a22;--ui-control:#1d222d;--ui-line:#272f3d;--ui-line-subtle:#1e2531;--ui-ink:#e6ebf2;--ui-muted:#94a3b8;--ui-brand:#7aa2e3;--ui-todo:#98a2ad;--ui-doing:#6cb4ff;--ui-waiting:#e2b15c;--ui-review:#b69ee6;--ui-done:#6ec498;--ui-blocked:#ea8679;--ui-card-todo:#1b1e24;--ui-card-doing:#142a44;--ui-card-waiting:#262015;--ui-card-review:#221c30;--ui-card-done:#15261e;--ui-card-blocked:#2c1b1a}
+:root{color-scheme:light dark;--ui-font:${lightTokens.font};--ui-radius-xs:4px;--ui-radius-sm:6px;--ui-radius-card:8px;--ui-paper:${lightTokens.paper};--ui-surface:${lightTokens.surface};--ui-control:${lightTokens.control};--ui-line:${lightTokens.line};--ui-line-subtle:${lightTokens.lineSubtle};--ui-ink:${lightTokens.ink};--ui-muted:${lightTokens.muted};--ui-brand:${lightTokens.brand};--ui-on-brand:${lightTokens.onBrand};--ui-done-title:${lightTokens.doneTitle};--ui-todo:${lightTokens.todo};--ui-doing:${lightTokens.doing};--ui-waiting:${lightTokens.waiting};--ui-review:${lightTokens.review};--ui-done:${lightTokens.done};--ui-blocked:${lightTokens.blocked};--ui-card-todo:${lightTokens.cardTodo};--ui-card-doing:${lightTokens.cardDoing};--ui-card-waiting:${lightTokens.cardWaiting};--ui-card-review:${lightTokens.cardReview};--ui-card-done:${lightTokens.cardDone};--ui-card-blocked:${lightTokens.cardBlocked}}
+:root[data-theme="dark"]{color-scheme:dark;-webkit-font-smoothing:antialiased;--ui-paper:${darkTokens.paper};--ui-surface:${darkTokens.surface};--ui-control:${darkTokens.control};--ui-line:${darkTokens.line};--ui-line-subtle:${darkTokens.lineSubtle};--ui-ink:${darkTokens.ink};--ui-muted:${darkTokens.muted};--ui-brand:${darkTokens.brand};--ui-on-brand:${darkTokens.onBrand};--ui-done-title:${darkTokens.doneTitle};--ui-todo:${darkTokens.todo};--ui-doing:${darkTokens.doing};--ui-waiting:${darkTokens.waiting};--ui-review:${darkTokens.review};--ui-done:${darkTokens.done};--ui-blocked:${darkTokens.blocked};--ui-card-todo:${darkTokens.cardTodo};--ui-card-doing:${darkTokens.cardDoing};--ui-card-waiting:${darkTokens.cardWaiting};--ui-card-review:${darkTokens.cardReview};--ui-card-done:${darkTokens.cardDone};--ui-card-blocked:${darkTokens.cardBlocked}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--ui-paper);color:var(--ui-ink);font:14px/1.55 var(--ui-font)}
 .wrap{max-width:1080px;margin:0 auto;padding:28px 20px 56px}
 .top{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:14px;padding-bottom:18px;border-bottom:1px solid var(--ui-line)}
-.eyebrow{display:inline-block;padding:2px 8px;border-radius:4px;background:var(--ui-control);color:var(--ui-muted);font-size:11.5px;font-weight:600}
+.eyebrow{display:inline-block;padding:2px 8px;border-radius:var(--ui-radius-xs);background:var(--ui-control);color:var(--ui-muted);font-size:11.5px;font-weight:600}
 h1{margin:8px 0 4px;font-size:24px;line-height:1.25;letter-spacing:-.02em}
 .sub{margin:0;color:var(--ui-muted);font-size:12.5px}
-.theme-btn{padding:6px 12px;border:1px solid var(--ui-line);border-radius:8px;background:var(--ui-control);color:var(--ui-ink);font:600 12.5px/1.2 var(--ui-font);cursor:pointer}
+.theme-btn{padding:6px 12px;border:1px solid var(--ui-line);border-radius:var(--ui-radius-card);background:var(--ui-control);color:var(--ui-ink);font:600 12.5px/1.2 var(--ui-font);cursor:pointer}
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:18px 0 24px}
-.metric{padding:12px 14px;border:1px solid var(--ui-line);border-radius:8px;background:var(--ui-surface)}
+.metric{padding:12px 14px;border:1px solid var(--ui-line);border-radius:var(--ui-radius-card);background:var(--ui-surface)}
 .metric span{display:block;color:var(--ui-muted);font-size:12px}
 .metric strong{display:block;margin-top:4px;font-size:20px;font-variant-numeric:tabular-nums}
-.bar{height:4px;border-radius:4px;background:var(--ui-line-subtle);overflow:hidden;margin-top:8px}
+.bar{height:4px;border-radius:var(--ui-radius-xs);background:var(--ui-line-subtle);overflow:hidden;margin-top:8px}
 .bar i{display:block;height:100%;background:var(--ui-brand)}
 section.block{margin-top:24px}
 section.block>h2{margin:0 0 12px;font-size:15px;font-weight:650}
-.svg-frame{border:1px solid var(--ui-line);border-radius:8px;background:var(--ui-surface);overflow:auto;padding:12px}
+.svg-frame{border:1px solid var(--ui-line);border-radius:var(--ui-radius-card);background:var(--ui-surface);overflow:auto;padding:12px}
 .svg-frame svg{display:block;max-width:100%;height:auto}
 .filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
-.filter-btn{padding:4px 10px;border:1px solid var(--ui-line);border-radius:6px;background:var(--ui-paper);color:var(--ui-muted);font:500 12px/1.4 var(--ui-font);cursor:pointer}
-.filter-btn[aria-pressed="true"]{background:var(--ui-brand);border-color:var(--ui-brand);color:var(--ui-paper)}
-.branch-card{border:1px solid var(--ui-line);border-radius:8px;background:var(--ui-surface);margin-bottom:12px;overflow:hidden}
+.filter-btn{padding:4px 10px;border:1px solid var(--ui-line);border-radius:var(--ui-radius-sm);background:var(--ui-paper);color:var(--ui-muted);font:500 12px/1.4 var(--ui-font);cursor:pointer}
+.filter-btn[aria-pressed="true"]{background:var(--ui-brand);border-color:var(--ui-brand);color:var(--ui-on-brand)}
+.branch-card{border:1px solid var(--ui-line);border-radius:var(--ui-radius-card);background:var(--ui-surface);margin-bottom:12px;overflow:hidden}
 .branch-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--ui-line-subtle)}
 .branch-head h3{margin:0;font-size:14.5px;font-weight:650}
 .branch-progress{display:flex;align-items:center;gap:10px;color:var(--ui-muted);font-size:12px;font-variant-numeric:tabular-nums}
@@ -212,7 +267,7 @@ section.block>h2{margin:0 0 12px;font-size:15px;font-weight:650}
 .task-row{display:flex;align-items:flex-start;gap:10px;padding:8px 14px 8px calc(14px + var(--indent,0px));border-top:1px solid var(--ui-line-subtle)}
 .task-row:first-child{border-top:0}
 .task-row[hidden],.branch-card[hidden]{display:none}
-.state-pill{flex:none;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;line-height:1.4}
+.state-pill{flex:none;padding:2px 7px;border-radius:var(--ui-radius-xs);font-size:11px;font-weight:600;line-height:1.4}
 .state-pill[data-state="todo"]{background:var(--ui-card-todo);color:var(--ui-todo)}
 .state-pill[data-state="doing"]{background:var(--ui-card-doing);color:var(--ui-doing)}
 .state-pill[data-state="waiting"]{background:var(--ui-card-waiting);color:var(--ui-waiting)}
@@ -222,9 +277,9 @@ section.block>h2{margin:0 0 12px;font-size:15px;font-weight:650}
 .task-main{min-width:0;flex:1}
 .task-title-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .task-title{font-weight:500}
-.task-row[data-state="done"] .task-title{color:var(--ui-muted)}
+.task-row[data-state="done"] .task-title{color:var(--ui-done-title)}
 .chip,.meta-item{font-size:11.5px;color:var(--ui-muted)}
-.chip{padding:1px 6px;border-radius:4px;background:var(--ui-control)}
+.chip{padding:1px 6px;border-radius:var(--ui-radius-xs);background:var(--ui-control)}
 .task-note{margin:4px 0 0;color:var(--ui-muted);font-size:12.5px;white-space:pre-wrap}
 .empty{display:none;margin:16px 0;color:var(--ui-muted);text-align:center}
 .empty[data-show="true"]{display:block}

@@ -87,9 +87,9 @@ onMounted(() => {
         <span class="ui-menu-label">{{ t('小地图') }}</span>
         <span class="ui-menu-trailing"><kbd aria-hidden="true">M</kbd></span>
       </button>
-      <button class="ui-menu-item" type="button" :aria-label="t('导图快捷键')" @click="emit('help')">
+      <button class="ui-menu-item" type="button" :aria-label="t('快捷键指南')" @click="emit('help')">
         <span class="ui-menu-icon"><Icon name="keys" :size="15" /></span>
-        <span class="ui-menu-label">{{ t('导图快捷键') }}</span>
+        <span class="ui-menu-label">{{ t('快捷键指南') }}</span>
         <span class="ui-menu-trailing"><kbd aria-hidden="true">?</kbd></span>
       </button>
       <button class="ui-menu-item" type="button" @click="emit('settings')">
@@ -105,7 +105,7 @@ onMounted(() => {
 .ui-menu.workspace-options {
   width: min(252px, calc(100vw - 24px));
   padding: 6px;
-  border-radius: 10px;
+  border-radius: var(--ui-radius-menu, 10px);
 }
 .ui-menu.workspace-options .menu-filters {
   display: grid;

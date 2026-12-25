@@ -75,32 +75,64 @@ function isBoundaryCharCode(code: number): boolean {
   return code <= 32 || code === 47 || code === 45 || code === 95 || code === 183
 }
 
-function fuzzyScoreLower(q: string, target: string): number {
+function fuzzyScorePreLower(q: string, text: string): number {
   if (!q) return 1
-  const text = target.toLowerCase()
+  const qLen = q.length
+  const tLen = text.length
+  if (tLen < qLen) return 0
   const direct = text.indexOf(q)
   if (direct >= 0) {
     const boundary = direct === 0 || isBoundaryCharCode(text.charCodeAt(direct - 1)) ? 30 : 0
-    return 100 + boundary - (direct < 50 ? direct : 50) + (q.length / (text.length || 1)) * 20
+    return 100 + boundary - (direct < 50 ? direct : 50) + (qLen / (tLen || 1)) * 20
   }
-  const tLen = text.length
-  const qLen = q.length
-  let qi = 0
-  let score = 0
+  let pos = 0
+  let prevMatch = -2
   let consecutive = 0
-  let targetCode = q.charCodeAt(0)
-  for (let ti = 0; ti < tLen && qi < qLen; ti++) {
-    if (text.charCodeAt(ti) === targetCode) {
-      qi++
-      consecutive++
-      const boundary = ti === 0 || isBoundaryCharCode(text.charCodeAt(ti - 1)) ? 8 : 0
-      score += 5 + consecutive * 3 + boundary
-      if (qi < qLen) targetCode = q.charCodeAt(qi)
-    } else {
-      consecutive = 0
-    }
+  let score = 0
+  for (let qi = 0; qi < qLen; qi++) {
+    const ti = text.indexOf(q[qi], pos)
+    if (ti < 0) return 0
+    consecutive = ti === prevMatch + 1 ? consecutive + 1 : 1
+    const boundary = ti === 0 || isBoundaryCharCode(text.charCodeAt(ti - 1)) ? 8 : 0
+    score += 5 + consecutive * 3 + boundary
+    prevMatch = ti
+    pos = ti + 1
   }
-  return qi === qLen ? score : 0
+  return score
+}
+
+function fuzzyScoreLower(q: string, target: string): number {
+  if (!q) return 1
+  return fuzzyScorePreLower(q, target.toLowerCase())
+}
+
+interface CachedTaskSearch {
+  titleRef: string
+  ownerRef: string
+  tagsRef?: readonly string[]
+  titleLower: string
+  ownerLower: string
+  tagsLower?: readonly string[]
+  idStr?: string
+}
+
+const taskSearchCache = new WeakMap<Task, CachedTaskSearch>()
+
+function getCachedTaskSearch(task: Task): CachedTaskSearch {
+  let entry = taskSearchCache.get(task)
+  if (entry && entry.titleRef === task.title && entry.ownerRef === task.owner && entry.tagsRef === task.tags) {
+    return entry
+  }
+  entry = {
+    titleRef: task.title,
+    ownerRef: task.owner,
+    tagsRef: task.tags,
+    titleLower: task.title.toLowerCase(),
+    ownerLower: task.owner ? task.owner.toLowerCase() : '',
+    tagsLower: task.tags?.length ? task.tags.map(tag => tag.toLowerCase()) : undefined,
+  }
+  taskSearchCache.set(task, entry)
+  return entry
 }
 
 /**
@@ -359,24 +391,36 @@ export function buildCommandPaletteItems(ctx: CommandPaletteContext): CommandIte
   return items
 }
 
-function scoreTaskDirect(task: Task, projectName: string, qLower: string): number {
-  let best = fuzzyScoreLower(qLower, task.title)
-  const idStr = '#' + task.id
-  const hintScore = (projectName ? fuzzyScoreLower(qLower, projectName + ' · ' + idStr) : fuzzyScoreLower(qLower, idStr)) * 0.85
-  if (hintScore > best) best = hintScore
-  if (task.owner) {
-    const s = fuzzyScoreLower(qLower, task.owner) * 0.8
+function scoreTaskDirect(
+  task: Task,
+  projectScore: number,
+  projectLower: string | undefined,
+  qLower: string,
+  qMayMatchId: boolean,
+  qMayMatchHintCombo: boolean,
+): number {
+  const fields = getCachedTaskSearch(task)
+  let best = fuzzyScorePreLower(qLower, fields.titleLower)
+  if (projectScore > best) best = projectScore
+  if (qMayMatchId) {
+    const idStr = fields.idStr ??= '#' + task.id
+    const idScore = fuzzyScorePreLower(qLower, idStr) * 0.85
+    if (idScore > best) best = idScore
+  } else if (qMayMatchHintCombo && projectLower) {
+    const idStr = fields.idStr ??= '#' + task.id
+    const comboScore = fuzzyScorePreLower(qLower, projectLower + ' · ' + idStr) * 0.85
+    if (comboScore > best) best = comboScore
+  }
+  if (fields.ownerLower) {
+    const s = fuzzyScorePreLower(qLower, fields.ownerLower) * 0.8
     if (s > best) best = s
   }
-  if (task.tags?.length) {
-    for (let i = 0; i < task.tags.length; i++) {
-      const s = fuzzyScoreLower(qLower, task.tags[i]) * 0.8
+  const tags = fields.tagsLower
+  if (tags) {
+    for (let i = 0; i < tags.length; i++) {
+      const s = fuzzyScorePreLower(qLower, tags[i]) * 0.8
       if (s > best) best = s
     }
-  }
-  if (projectName) {
-    const s = fuzzyScoreLower(qLower, projectName) * 0.8
-    if (s > best) best = s
   }
   return best
 }
@@ -457,10 +501,34 @@ export function searchCommandPaletteSections(
   }
 
   const taskHeap: HeapEntry<Task>[] = []
-  for (let i = 0; i < tasks.length; i++) {
-    const task = tasks[i]
-    const score = scoreTaskDirect(task, projectNames.get(task.projectId) ?? '', qLower)
-    if (score > 0) pushTopK(taskHeap, task, score, maxTaskResults)
+  const exactIdMatch = taskMap ? /^#0*(\d+)$/.exec(qLower) : null
+  const exactTask = exactIdMatch ? taskMap!.get(Number(exactIdMatch[1])) : undefined
+  if (exactTask) {
+    pushTopK(taskHeap, exactTask, 200, maxTaskResults)
+  } else {
+    const qMayMatchId = /^#?\d+$/.test(qLower)
+    const qMayMatchHintCombo = !qMayMatchId && (qLower.includes('#') || qLower.includes('·') || qLower.includes(' ')) && /\d/.test(qLower)
+    const projectScores = new Map<number, number>()
+    const projectNamesLower = qMayMatchHintCombo ? new Map<number, string>() : undefined
+    for (const [pid, name] of projectNames) {
+      if (!name) continue
+      const lower = name.toLowerCase()
+      if (projectNamesLower) projectNamesLower.set(pid, lower)
+      const s = fuzzyScorePreLower(qLower, lower) * 0.85
+      if (s > 0) projectScores.set(pid, s)
+    }
+    for (let i = 0; i < tasks.length; i++) {
+      const task = tasks[i]
+      const score = scoreTaskDirect(
+        task,
+        projectScores.get(task.projectId) ?? 0,
+        projectNamesLower?.get(task.projectId),
+        qLower,
+        qMayMatchId,
+        qMayMatchHintCombo,
+      )
+      if (score > 0) pushTopK(taskHeap, task, score, maxTaskResults)
+    }
   }
 
   const sections: CommandSection[] = []

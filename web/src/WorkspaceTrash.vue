@@ -173,7 +173,7 @@ onMounted(() => { void load() })
   gap: 8px;
   padding: 44px 20px;
   border: 1px dashed var(--ui-line);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-surface-subtle);
 }
 .trash-empty-icon {
@@ -181,7 +181,7 @@ onMounted(() => { void load() })
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-control);
   color: var(--ui-muted);
 }
@@ -195,7 +195,7 @@ onMounted(() => { void load() })
   margin-bottom: 12px;
   padding: 10px 14px;
   border: 1px solid var(--ui-line-subtle);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-surface-subtle);
 }
 .trash-toolbar-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -209,8 +209,9 @@ onMounted(() => { void load() })
   gap: 10px;
   margin-bottom: 12px;
   padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--ui-danger) 28%, transparent);
-  border-radius: 10px;
+  border: 1px solid var(--ui-danger);
+  border-color: color-mix(in srgb, var(--ui-danger) 28%, transparent);
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-danger-tint);
   font-size: 12.5px;
   color: var(--ui-danger);

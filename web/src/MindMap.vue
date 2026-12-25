@@ -5,8 +5,8 @@ import Icon from './Icon.vue'
 import { workspaceResourceURL } from './api'
 import { priorityLabels, statusLabels } from './model'
 import type { Change, Project, Status, Task, TaskBatch, TaskIndex, TopicMoveGroup } from './model'
-import { draftKey, layoutOutline, outlineCompletion, outlineSpacing, topicKey, wouldNestInItself, workspaceKey } from './outline'
-import type { MindNode, Outline, Topic } from './outline'
+import { draftKey, layoutOutline, outlineCompletion, outlineSpacing, refreshOutlineStatus, topicKey, wouldNestInItself, workspaceKey } from './outline'
+import type { MindNode, MindScene, Outline, Topic } from './outline'
 import { reuseCanvasCards } from './canvasCards'
 import type { CanvasCards, CardAppearance } from './canvasCards'
 import { firstAtOrAfter } from './layout'
@@ -39,6 +39,7 @@ const props = defineProps<{
   selected: number | null; index: TaskIndex; background: 'plain' | 'dots'; motion: MotionStyle; theme: 'light' | 'dark'; changing: boolean
   cardSize: CardSize; cardWidth: number | null; cardHeight: number | null; cardFontSize: number; showOwner: boolean; showLevels: boolean
   singleKeyShortcuts?: boolean
+  searchActive?: boolean
   mindAlign?: MindAlign
   mindLayout?: MindLayout
   hideProjectHeading?: boolean
@@ -122,13 +123,78 @@ watch(() => props.mindLayout, mode => {
     void import('./extraLayouts').then(m => { extraLayoutFn.value = m.layoutExtraMindScene }, () => undefined)
   }
 }, { immediate: true })
-const ungrouped = computed(() => layoutOutline(display.value, foldsInView.value, {
-  spacing: spacing.value, layout: 'mind', cardSize: props.cardSize,
-  mindAlign: props.mindAlign, mindLayout: props.mindLayout, flextree: flextreeFn.value, extraLayout: extraLayoutFn.value,
-  index: scopedCompletion.value ? undefined : props.index, completed: scopedCompletion.value,
-  cardWidth: props.cardWidth, cardHeight: props.cardHeight, cardFontSize: props.cardFontSize,
-  hideProjectHeading: Boolean(props.hideProjectHeading && !props.results),
-}))
+let lastLayout: {
+  graph: Outline
+  folds: ReadonlySet<string>
+  spacing: ReturnType<typeof outlineSpacing>
+  cardSize: CardSize
+  mindAlign?: MindAlign
+  mindLayout?: MindLayout
+  flextree?: typeof import('./flextree')['layoutFlexTree']
+  extraLayout?: typeof import('./extraLayouts')['layoutExtraMindScene']
+  cardWidth: number | null
+  cardHeight: number | null
+  cardFontSize: number
+  hideProjectHeading: boolean
+  completed?: ReadonlySet<number>
+  completionRev?: number
+  depsRev?: number
+} | undefined
+const ungrouped = computed<MindScene>(previous => {
+  const graph = display.value
+  const folds = foldsInView.value
+  const sp = spacing.value
+  const cs = props.cardSize
+  const align = props.mindAlign
+  const ml = props.mindLayout
+  const ft = flextreeFn.value
+  const ex = extraLayoutFn.value
+  const cw = props.cardWidth
+  const ch = props.cardHeight
+  const cf = props.cardFontSize
+  const hideHead = Boolean(props.hideProjectHeading && !props.results)
+  const scoped = scopedCompletion.value
+  const idx = scoped ? undefined : props.index
+  const compRev = idx?.completionRev
+  const depsRev = idx?.depsRev
+  const sameGeometry = Boolean(
+    previous && lastLayout &&
+    graph.root === lastLayout.graph.root &&
+    graph.topics === lastLayout.graph.topics &&
+    !graph.filtered && !lastLayout.graph.filtered &&
+    !graph.topics.has(draftKey) && !lastLayout.graph.topics.has(draftKey) &&
+    graph.structureRev !== undefined && graph.structureRev === lastLayout.graph.structureRev &&
+    graph.geometryRev !== undefined && graph.geometryRev === lastLayout.graph.geometryRev &&
+    folds === lastLayout.folds && sp === lastLayout.spacing && cs === lastLayout.cardSize &&
+    align === lastLayout.mindAlign && ml === lastLayout.mindLayout &&
+    ft === lastLayout.flextree && ex === lastLayout.extraLayout &&
+    cw === lastLayout.cardWidth && ch === lastLayout.cardHeight && cf === lastLayout.cardFontSize &&
+    hideHead === lastLayout.hideProjectHeading
+  )
+  if (sameGeometry && previous && lastLayout) {
+    const sameStatus = scoped !== undefined
+      ? scoped === lastLayout.completed
+      : lastLayout.completed === undefined && compRev === lastLayout.completionRev && depsRev === lastLayout.depsRev
+    lastLayout.graph = graph
+    if (sameStatus) return previous
+    lastLayout.completed = scoped
+    lastLayout.completionRev = compRev
+    lastLayout.depsRev = depsRev
+    return refreshOutlineStatus(previous, graph, { index: idx, completed: scoped })
+  }
+  lastLayout = {
+    graph, folds, spacing: sp, cardSize: cs, mindAlign: align, mindLayout: ml, flextree: ft, extraLayout: ex,
+    cardWidth: cw, cardHeight: ch, cardFontSize: cf, hideProjectHeading: hideHead,
+    completed: scoped, completionRev: compRev, depsRev,
+  }
+  return layoutOutline(graph, folds, {
+    spacing: sp, layout: 'mind', cardSize: cs,
+    mindAlign: align, mindLayout: ml, flextree: ft, extraLayout: ex,
+    index: idx, completed: scoped,
+    cardWidth: cw, cardHeight: ch, cardFontSize: cf,
+    hideProjectHeading: hideHead,
+  })
+})
 const completionGroups = computed(() => display.value.filtered || (props.mindLayout && props.mindLayout !== 'right') ? undefined : groupCompletedNodes(ungrouped.value))
 const scene = computed(() => completionGroups.value
   ? props.folds.columns.value?.project(ungrouped.value, revealedColumns.value, completionGroups.value) ?? ungrouped.value
@@ -191,7 +257,15 @@ const ruler = computed(() => {
   const items = cols.slice(first, last).filter(column => column.nodes.length)
   return items.length ? { top, opacity, items } : undefined
 })
-const activeTopic = computed(() => scene.value.nodes.get(active.value)?.topic)
+const activeTopic = computed<Topic | undefined>(previous => {
+  const topic = scene.value.nodes.get(active.value)?.topic
+  if (!topic?.task) return topic
+  const fresh = props.index.tasks.get(topic.task.id) ?? topic.task
+  if (previous && previous.key === topic.key && previous.task === fresh && previous.title === topic.title && previous.children === topic.children) {
+    return previous
+  }
+  return { ...topic, task: fresh }
+})
 const activeTask = computed(() => activeTopic.value?.task)
 const hasOverlays = computed(() => Boolean(chooser.value || pendingDeletion.value || (markAnchor.value && activeTask.value)))
 const locked = computed(() => busy.value || props.changing)
@@ -222,7 +296,10 @@ function choose(key: string, focus = true, keepSelection = false, anchored = fal
   const reveal = { task: node.topic.task?.id ?? null }
   localReveal = reveal
   emit('select', reveal.task)
-  void camera.reveal(key, focus ? cardSelector(key) : undefined, false, anchored).finally(() => { if (localReveal === reveal) localReveal = undefined })
+  const task = focus && zoom.value < .55
+    ? camera.setZoom(.8).then(() => camera.reveal(key, cardSelector(key), true, anchored))
+    : camera.reveal(key, focus ? cardSelector(key) : undefined, false, anchored)
+  void task.finally(() => { if (localReveal === reveal) localReveal = undefined })
 }
 function isSelected(key: string) { return selectedKeys.value ? selectedKeys.value.has(key) : active.value === key }
 function sweepRoute(revealSelection = true) {
@@ -358,8 +435,11 @@ const zoomTo = (value: number) => (showZoom(), camera.setZoom(value))
 const zoomBy = (step: number) => zoomTo(zoom.value + step)
 const fit = () => (showZoom(), camera.fit())
 const cardCoverURL = (task: Task) => task.coverImageId ? workspaceResourceURL(`/api/tasks/${task.id}/images/${task.coverImageId}?preview=1`) : ''
+const notePreviewCache = new Map<string, string>()
 function plainNotePreview(raw?: string): string {
   if (!raw) return ''
+  const cached = notePreviewCache.get(raw)
+  if (cached !== undefined) return cached
   const cleaned = raw
     .replace(/(^|\s)#{1,6}\s+/g, '$1')
     .replace(/(^|\s)[-*+]\s+\[[ xX]\]\s+/g, '$1')
@@ -368,8 +448,10 @@ function plainNotePreview(raw?: string): string {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/(\*\*|__|~~|`)/g, '')
     .replace(/\s+/g, ' ')
-    .trim()
-  return cleaned || raw
+    .trim() || raw
+  if (notePreviewCache.size >= 500) notePreviewCache.clear()
+  notePreviewCache.set(raw, cleaned)
+  return cleaned
 }
 defineExpose({
   beforeLeave: () => ctrl.value ? ctrl.value.beforeLeave() : true,
@@ -443,7 +525,11 @@ defineExpose({
                       :aria-label="checkLabel(node.topic.task) + ' ' + node.topic.title"
                       :title="statusTitle(node.topic.task, checkLabel(node.topic.task))"
                       @click.stop="act('toggleDone', node.topic.task)">
-                      <Icon :name="stateFor(node) || 'todo'" :size="14" />
+                      <Transition name="card-status">
+                        <span :key="stateFor(node)" class="mind-check-icon" :data-state="stateFor(node)">
+                          <Icon :name="stateFor(node) || 'todo'" :size="14" />
+                        </span>
+                      </Transition>
                     </button>
                     <span class="mind-meta" @dblclick.stop>
                       <button type="button" class="mind-complete mind-status-slot" tabindex="-1"
@@ -452,9 +538,11 @@ defineExpose({
                         :aria-expanded="!!menuAnchor?.statusOnly && active === node.topic.key"
                         :title="statusTitle(node.topic.task, t('更改任务状态'))"
                         @click.stop="act('openActions', node.topic.key, $event, true)">
-                        <span :key="stateFor(node)" class="mind-state" :data-state="stateFor(node)">
-                          {{ t(statusLabels[stateFor(node)!]) }}<Icon class="mind-status-chevron" name="down" :size="10" />
-                        </span>
+                        <Transition name="card-status">
+                          <span :key="stateFor(node)" class="mind-state" :data-state="stateFor(node)">
+                            {{ t(statusLabels[stateFor(node)!]) }}<Icon class="mind-status-chevron" name="down" :size="10" />
+                          </span>
+                        </Transition>
                       </button>
                       <button v-if="node.topic.task.priority" type="button" class="mind-priority" tabindex="-1"
                         :data-priority="node.topic.task.priority" :disabled="locked"
@@ -480,7 +568,7 @@ defineExpose({
                     <span class="mind-label">{{ topicTitle(node.topic) }}</span>
                   </div>
                   <span v-if="node.rollup" class="node-progress-bar" aria-hidden="true">
-                    <i :class="{ complete: node.rollup.done === node.rollup.total }" :style="{ width: (node.rollup.done / node.rollup.total * 100) + '%' }"></i>
+                    <i :class="{ complete: node.rollup.done === node.rollup.total }" :style="{ transform: 'scaleX(' + (node.rollup.done / node.rollup.total) + ')' }"></i>
                   </span>
                 </template>
                 <template v-else>
@@ -501,13 +589,13 @@ defineExpose({
                   <span v-if="node.topic.task!.noteSnippet" class="mind-preview-note">{{ plainNotePreview(node.topic.task!.noteSnippet) }}</span>
                   <Icon v-if="node.topic.task!.hasLink" class="mind-preview-link" name="external" :size="11" />
                 </span>
-                <button v-if="!inline && isLeafTopic(node)" type="button" class="mind-quick-add" tabindex="-1"
-                  :aria-label="t('快捷添加子主题') + ' ' + node.topic.title" :title="t('添加子任务') + ' · Tab'"
-                  @click.stop="act('start', 'child', node.topic.key)"><Icon name="plus" :size="11" /></button>
                 <span v-if="node.progress?.count" class="lane-progress" :class="{ complete: !results && node.progress.done === node.progress.count }">
                   {{ results ? t('{count} 项', { count: node.progress.count }) : t('{done} / {count} 完成', { done: node.progress.done, count: node.progress.count }) }}
                 </span>
               </div>
+              <button v-if="!inline && !node.completed && isLeafTopic(node)" type="button" class="mind-quick-add" tabindex="-1"
+                :aria-label="t('快捷添加子主题') + ' ' + node.topic.title" :title="t('添加子任务') + ' · Tab'"
+                @click.stop="act('start', 'child', node.topic.key)"><Icon name="plus" :size="11" /></button>
               <button v-if="!inline && node.topic.task" class="mind-resize" type="button" tabindex="-1"
                 :aria-label="t('统一调整导图卡片{axis}', { axis: t('宽度') })" :title="t('拖动调整全部卡片{axis}，双击恢复默认', { axis: t('宽度') })"
                 @pointerdown.stop.prevent="act('beginResize', $event, node)"
@@ -572,19 +660,17 @@ defineExpose({
       <CanvasOverview v-if="overviewOpen" :scene :frame :origin :zoom :extent :theme
         @pan="camera.panTo" @close="act('closeOverview')" />
     </Transition>
-    <Transition name="task-menu" @before-leave="el => el.setAttribute('aria-hidden', 'true')">
-      <component :is="menuContent" v-if="menuAnchor && activeTopic && ctrl" :key="String(menuAnchor.statusOnly)"
-        :anchor="menuAnchor" :topic="activeTopic" :graph="base" :focused-task="branch"
-        :branches="ctrl.moveRoots().length" :changing="changing"
-        :inherited="ctrl.inherited()" :can-fold-completed="ctrl.canFoldCompleted()"
-        @details="ctrl.showDetails" @locate="(id: number) => ctrl!.menuEmit('locateInDiagram', id)"
-        @move="ctrl.openMove" @status="ctrl.setStatus"
-        @marks="ctrl.menuMarks" @fold-completed="ctrl.foldCompleted()" @add="ctrl.start" @rename="ctrl.rename()"
-        @focus-branch="ctrl.focusBranch" @copy="ctrl.copyBranch" @copy-link="ctrl.copyDeepLink" @clone="ctrl.cloneBranch"
-        @start-focus="(id: number) => ctrl!.menuEmit('startFocus', id)"
-        @edit-project="(id: number) => ctrl!.menuEmit('editProject', id)" @close="ctrl.closeActions"
-        @delete="(task: Task) => { pendingDeletion = task; error = ''; closeMenu() }" />
-    </Transition>
+    <component :is="menuContent" v-if="menuAnchor && activeTopic && ctrl" :key="String(menuAnchor.statusOnly)"
+      :anchor="menuAnchor" :topic="activeTopic" :graph="base" :focused-task="branch"
+      :branches="ctrl.moveRoots().length" :changing="changing"
+      :inherited="ctrl.inherited()" :can-fold-completed="ctrl.canFoldCompleted()"
+      @details="ctrl.showDetails" @locate="(id: number) => ctrl!.menuEmit('locateInDiagram', id)"
+      @move="ctrl.openMove" @status="ctrl.setStatus"
+      @marks="ctrl.menuMarks" @fold-completed="ctrl.foldCompleted()" @add="ctrl.start" @rename="ctrl.rename()"
+      @focus-branch="ctrl.focusBranch" @copy="ctrl.copyBranch" @copy-link="ctrl.copyDeepLink" @clone="ctrl.cloneBranch"
+      @start-focus="(id: number) => ctrl!.menuEmit('startFocus', id)"
+      @edit-project="(id: number) => ctrl!.menuEmit('editProject', id)" @close="ctrl.closeActions"
+      @delete="(task: Task) => { pendingDeletion = task; error = ''; closeMenu() }" />
     <MindOverlays v-if="hasOverlays && ctrl" :ctrl />
   </section>
 </template>

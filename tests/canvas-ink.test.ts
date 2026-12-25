@@ -259,3 +259,52 @@ test('paints dense connector segments and arrowheads within the clipped viewport
   assert.equal(painted[3].style, 'pending')
   assert.deepEqual(painted[3].tips, [])
 })
+
+test('canvasDenseInk preserves two-sided left-going links and org-chart vertical links with directional arrowheads', context => {
+  class FakePath2D {
+    ops: string[] = []
+    moveTo(x: number, y: number) { this.ops.push(`M${x},${y}`) }
+    lineTo(x: number, y: number) { this.ops.push(`L${x},${y}`) }
+    closePath() { this.ops.push('Z') }
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'Path2D')
+  Object.defineProperty(globalThis, 'Path2D', { value: FakePath2D, configurable: true })
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'Path2D', previous)
+    else Reflect.deleteProperty(globalThis, 'Path2D')
+  })
+
+  const links: Pick<FlowLink, 'style' | 'points'>[] = [
+    // Two-sided left-going branch (from right x=260 -> left x=140)
+    { style: 'hierarchy', points: [{ x: 260, y: 100 }, { x: 200, y: 100 }, { x: 200, y: 60 }, { x: 140, y: 60 }] },
+    // Org-chart vertical link (from top y=120 -> bottom y=210)
+    { style: 'hierarchy', points: [{ x: 300, y: 120 }, { x: 300, y: 165 }, { x: 380, y: 165 }, { x: 380, y: 210 }] },
+    // Upward vertical link (from bottom y=280 -> top y=230)
+    { style: 'resolved', points: [{ x: 420, y: 280 }, { x: 420, y: 230 }] },
+  ]
+
+  const ink = denseLinkInk(links)
+  const hier = ink.get('hierarchy')!
+  // Left-going horizontal segments preserved with 5px tip trim at x=140 -> start=145, end=200
+  assert.ok(hier.horizontal.some(s => s.level === 100 && s.start === 200 && s.end === 260))
+  assert.ok(hier.horizontal.some(s => s.level === 60 && s.start === 145 && s.end === 200))
+  assert.ok(hier.horizontal.some(s => s.level === 165 && s.start === 300 && s.end === 380))
+  // Org-chart vertical terminal segment trimmed 5px before arrowhead at y=210 -> end=205
+  assert.ok(hier.vertical.some(s => s.level === 380 && s.start === 165 && s.end === 205))
+  // Upward terminal segment trimmed 5px below y=230 -> start=235, end=280
+  assert.deepEqual(ink.get('resolved')?.vertical, [{ level: 420, start: 235, end: 280 }])
+
+  const painted: { style: string; lines: string[]; tips: string[] }[] = []
+  const ctx = { setLineDash() {} } as unknown as CanvasRenderingContext2D
+  paintDenseInk(ctx, links, { x: 0, y: 0, width: 500, height: 350 }, false, (_ctx, style, lines, tips) => {
+    painted.push({ style, lines: (lines as unknown as FakePath2D).ops, tips: (tips as unknown as FakePath2D).ops })
+  })
+  const hierTips = painted.find(p => p.style === 'hierarchy')!.tips
+  // Left-pointing arrow at (140, 60) opens to the right (x=145)
+  assert.ok(hierTips.includes('M140,60') && hierTips.includes('L145,57.4') && hierTips.includes('L145,62.6'))
+  // Down-pointing arrow at (380, 210) opens upward (y=205)
+  assert.ok(hierTips.includes('M380,210') && hierTips.includes('L377.4,205') && hierTips.includes('L382.6,205'))
+  // Up-pointing arrow at (420, 230) opens downward (y=235)
+  const resTips = painted.find(p => p.style === 'resolved')!.tips
+  assert.ok(resTips.includes('M420,230') && resTips.includes('L417.4,235') && resTips.includes('L422.6,235'))
+})

@@ -460,13 +460,15 @@ func insertBackupProjects(ctx context.Context, tx *sql.Tx, fts5 bool, snapshot S
 		names[name] = true
 	}
 	tasks := make(map[int64]int64, len(snapshot.Tasks))
+	inserter := newBatchTaskInserter(tx, fts5)
+	defer inserter.close()
 	for _, t := range snapshot.Tasks {
 		sk := t.SortKey
 		if sk != "" && ValidateSortKey(sk) != nil {
 			sk = ""
 		}
 		focus := t.FocusSeconds
-		added, err := insertTaskWithTimestampsAndSortKey(ctx, tx, fts5, t.Title, TaskFields{ProjectID: projects[t.ProjectID], Status: t.Status,
+		added, err := inserter.insert(ctx, t.Title, TaskFields{ProjectID: projects[t.ProjectID], Status: t.Status,
 			Priority: t.Priority, Markers: t.Markers, Owner: t.Owner, Notes: t.Notes, Link: t.Link, Links: t.Links,
 			Tags: t.Tags, DueAt: t.DueAt, DeferUntil: t.DeferUntil, RecurrenceRule: t.RecurrenceRule,
 			AcceptanceCriteria: t.AcceptanceCriteria, FocusSeconds: &focus},
@@ -476,26 +478,45 @@ func insertBackupProjects(ctx context.Context, tx *sql.Tx, fts5 bool, snapshot S
 		}
 		tasks[t.ID] = added.ID
 	}
+	if err := inserter.flush(ctx); err != nil {
+		return nil, err
+	}
+	var parentStmt *sql.Stmt
+	defer func() {
+		if parentStmt != nil {
+			parentStmt.Close()
+		}
+	}()
+	var allEdges []typedDepEdge
 	for _, t := range snapshot.Tasks {
 		if t.ParentID != 0 {
-			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET parent_id = ? WHERE id = ?", tasks[t.ParentID], tasks[t.ID]); err != nil {
+			if parentStmt == nil {
+				parentStmt, err = tx.PrepareContext(ctx, "UPDATE tasks SET parent_id = ? WHERE id = ?")
+				if err != nil {
+					return nil, err
+				}
+			}
+			if _, err := parentStmt.ExecContext(ctx, tasks[t.ParentID], tasks[t.ID]); err != nil {
 				return nil, err
 			}
 		}
 		if len(t.DependencyEdges) > 0 {
 			for _, edge := range t.DependencyEdges {
-				if err := insertTypedEdge(ctx, tx, tasks[t.ID], tasks[edge.PrerequisiteID], edge.Kind); err != nil {
-					return nil, err
+				kind := edge.Kind
+				if kind == "" {
+					kind = DepKindBlocks
 				}
+				allEdges = append(allEdges, typedDepEdge{taskID: tasks[t.ID], prerequisiteID: tasks[edge.PrerequisiteID], kind: kind})
 			}
 		} else {
-			refs := make([]int64, len(t.DependsOn))
-			for i, dep := range t.DependsOn {
-				refs[i] = tasks[dep]
+			for _, dep := range t.DependsOn {
+				allEdges = append(allEdges, typedDepEdge{taskID: tasks[t.ID], prerequisiteID: tasks[dep], kind: DepKindBlocks})
 			}
-			if err := insertEdges(ctx, tx, tasks[t.ID], refs); err != nil {
-				return nil, err
-			}
+		}
+	}
+	if len(allEdges) > 0 {
+		if err := batchInsertTypedEdgesTx(ctx, tx, allEdges); err != nil {
+			return nil, err
 		}
 	}
 	if len(importedProjIDs) > 0 {

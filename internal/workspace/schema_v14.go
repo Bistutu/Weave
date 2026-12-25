@@ -37,12 +37,14 @@ CREATE INDEX IF NOT EXISTS tasks_overdue_due ON tasks(due_at, id) WHERE status !
 CREATE INDEX IF NOT EXISTS task_runs_active ON task_runs(id DESC) WHERE status IN ('review', 'running');
 CREATE INDEX IF NOT EXISTS task_deletions_by_deleted_at ON task_deletions(deleted_at DESC);
 CREATE INDEX IF NOT EXISTS task_deletions_by_parent_deleted ON task_deletions(parent_id, deleted_at);
+DROP INDEX IF EXISTS tasks_by_project;
 `
 
 const (
-	taskSummaryColumns = "t.id, t.project_id, t.title, t.status, t.priority, t.markers, t.owner, t.version, COALESCE(t.parent_id, 0), t.position, t.sort_key, t.created_at, t.updated_at, t.completed_at, t.due_at, t.defer_until, t.recurrence_rule, t.tags, t.acceptance_total, t.acceptance_done, t.focus_seconds, t.note_snippet, t.has_link, t.image_count, t.cover_image_id"
-	taskDetailColumns  = taskSummaryColumns + ", COALESCE(b.notes, ''), COALESCE(b.link, ''), COALESCE(b.links, '[]'), COALESCE(b.acceptance_criteria, '[]')"
-	taskDetailJoin     = "tasks AS t LEFT JOIN task_bodies AS b ON b.task_id = t.id"
+	taskSummaryPackedFlags = `((CASE t.status WHEN 'todo' THEN 0 WHEN 'doing' THEN 1 WHEN 'waiting' THEN 2 WHEN 'review' THEN 3 WHEN 'done' THEN 4 ELSE 0 END) | ((CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 0 END) << 3) | ((CASE t.recurrence_rule WHEN 'daily' THEN 1 WHEN 'weekdays' THEN 2 WHEN 'weekly' THEN 3 WHEN 'monthly' THEN 4 ELSE 0 END) << 6) | ((t.has_link != 0) << 9) | (t.acceptance_total << 10) | (t.acceptance_done << 26) | (t.image_count << 42))`
+	taskSummaryColumns     = "t.id, t.project_id, t.title, " + taskSummaryPackedFlags + ", NULLIF(t.markers, ''), NULLIF(t.owner, ''), t.version, COALESCE(t.parent_id, 0), t.position, t.sort_key, t.created_at, NULLIF(t.updated_at, t.created_at), NULLIF(t.completed_at, ''), NULLIF(t.due_at, ''), NULLIF(t.defer_until, ''), NULLIF(t.tags, '[]'), t.focus_seconds, NULLIF(t.note_snippet, ''), t.cover_image_id"
+	taskDetailColumns      = taskSummaryColumns + ", NULLIF(b.notes, ''), NULLIF(b.link, ''), NULLIF(b.links, '[]'), NULLIF(b.acceptance_criteria, '[]')"
+	taskDetailJoin         = "tasks AS t LEFT JOIN task_bodies AS b ON b.task_id = t.id"
 )
 
 type taskSearchText struct {
@@ -480,6 +482,86 @@ func extractBacklinkTargets(selfID int64, notes, link, rawLinks string) map[int6
 	return out
 }
 
+type bigramTaskPair struct {
+	bigram string
+	taskID int64
+}
+
+type backlinkPair struct {
+	targetID int64
+	sourceID int64
+}
+
+const sqlPairBatchSize = 200
+
+func batchInsertBigramsTx(ctx context.Context, tx *sql.Tx, pairs []bigramTaskPair) error {
+	for start := 0; start < len(pairs); start += sqlPairBatchSize {
+		end := min(start+sqlPairBatchSize, len(pairs))
+		chunk := pairs[start:end]
+		var b strings.Builder
+		b.Grow(64 + len(chunk)*7)
+		b.WriteString("INSERT OR IGNORE INTO task_cjk_bigrams(bigram, task_id) VALUES ")
+		args := make([]any, 0, len(chunk)*2)
+		for i, p := range chunk {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString("(?,?)")
+			args = append(args, p.bigram, p.taskID)
+		}
+		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func batchDeleteBigramsForTaskTx(ctx context.Context, tx *sql.Tx, taskID int64, bigrams []string) error {
+	for start := 0; start < len(bigrams); start += sqlPairBatchSize {
+		end := min(start+sqlPairBatchSize, len(bigrams))
+		chunk := bigrams[start:end]
+		var b strings.Builder
+		b.Grow(64 + len(chunk)*2)
+		b.WriteString("DELETE FROM task_cjk_bigrams WHERE task_id = ? AND bigram IN (")
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, taskID)
+		for i, bg := range chunk {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteByte('?')
+			args = append(args, bg)
+		}
+		b.WriteByte(')')
+		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func batchInsertBacklinksTx(ctx context.Context, tx *sql.Tx, pairs []backlinkPair) error {
+	for start := 0; start < len(pairs); start += sqlPairBatchSize {
+		end := min(start+sqlPairBatchSize, len(pairs))
+		chunk := pairs[start:end]
+		var b strings.Builder
+		b.Grow(64 + len(chunk)*7)
+		b.WriteString("INSERT OR IGNORE INTO task_backlinks(target_id, source_id) VALUES ")
+		args := make([]any, 0, len(chunk)*2)
+		for i, p := range chunk {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString("(?,?)")
+			args = append(args, p.targetID, p.sourceID)
+		}
+		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func syncTaskSearchAndRefsTx(ctx context.Context, tx *sql.Tx, fts5 bool, taskID int64, oldText *taskSearchText, newText taskSearchText) error {
 	if oldText != nil && oldText.sameAll(newText) {
 		return nil
@@ -503,24 +585,32 @@ func syncTaskSearchAndRefsTx(ctx context.Context, tx *sql.Tx, fts5 bool, taskID 
 		}
 	}
 
-	// Update CJK bigrams via RAM diff against previous text (zero reverse index).
+	// Update CJK bigrams via RAM diff against previous text (batched multi-row SQL).
 	var oldBigrams map[string]struct{}
 	if oldText != nil {
 		oldBigrams = extractCJKBigramSet(*oldText)
 	}
 	newBigrams := extractCJKBigramSet(newText)
-	for bg := range oldBigrams {
-		if _, keep := newBigrams[bg]; !keep {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM task_cjk_bigrams WHERE bigram = ? AND task_id = ?", bg, taskID); err != nil {
-				return err
+	if len(oldBigrams) > 0 {
+		var delBigrams []string
+		for bg := range oldBigrams {
+			if _, keep := newBigrams[bg]; !keep {
+				delBigrams = append(delBigrams, bg)
 			}
 		}
+		if err := batchDeleteBigramsForTaskTx(ctx, tx, taskID, delBigrams); err != nil {
+			return err
+		}
 	}
-	for bg := range newBigrams {
-		if _, had := oldBigrams[bg]; !had {
-			if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO task_cjk_bigrams(bigram, task_id) VALUES (?, ?)", bg, taskID); err != nil {
-				return err
+	if len(newBigrams) > 0 {
+		insBigrams := make([]bigramTaskPair, 0, len(newBigrams))
+		for bg := range newBigrams {
+			if _, had := oldBigrams[bg]; !had {
+				insBigrams = append(insBigrams, bigramTaskPair{bigram: bg, taskID: taskID})
 			}
+		}
+		if err := batchInsertBigramsTx(ctx, tx, insBigrams); err != nil {
+			return err
 		}
 	}
 
@@ -532,8 +622,12 @@ func syncTaskSearchAndRefsTx(ctx context.Context, tx *sql.Tx, fts5 bool, taskID 
 			}
 		}
 		targets := extractBacklinkTargets(taskID, newText.notes, newText.link, newText.rawLinks)
-		for targetID := range targets {
-			if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO task_backlinks(target_id, source_id) VALUES (?, ?)", targetID, taskID); err != nil {
+		if len(targets) > 0 {
+			pairs := make([]backlinkPair, 0, len(targets))
+			for targetID := range targets {
+				pairs = append(pairs, backlinkPair{targetID: targetID, sourceID: taskID})
+			}
+			if err := batchInsertBacklinksTx(ctx, tx, pairs); err != nil {
 				return err
 			}
 		}
@@ -547,8 +641,12 @@ func deleteTaskSearchAndRefsTx(ctx context.Context, tx *sql.Tx, fts5 bool, taskI
 			return err
 		}
 	}
-	for bg := range extractCJKBigramSet(oldText) {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM task_cjk_bigrams WHERE bigram = ? AND task_id = ?", bg, taskID); err != nil {
+	if oldBigrams := extractCJKBigramSet(oldText); len(oldBigrams) > 0 {
+		del := make([]string, 0, len(oldBigrams))
+		for bg := range oldBigrams {
+			del = append(del, bg)
+		}
+		if err := batchDeleteBigramsForTaskTx(ctx, tx, taskID, del); err != nil {
 			return err
 		}
 	}

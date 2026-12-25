@@ -56,4 +56,4 @@ Press <kbd>?</kbd> or <kbd>F1</kbd> anywhere inside Weave (outside text inputs) 
 
 ---
 
-← [User Guide](./guide.md) · Next: [AI Agents & MCP v2 →](./agent.md)
+← [User Guide](./guide.md) · Next: [AI Agents & Agent Standard v1.0.0 →](./agent.md)

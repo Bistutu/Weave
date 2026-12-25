@@ -42,6 +42,7 @@ function createHost(overrides: Partial<AppActionHost> = {}) {
     detailsOpen: ref(false),
     searchOpen: ref(false),
     navOpen: ref(false),
+    sidebarFocusPending: ref(false),
     resumed: ref(false),
     sidebarDocked: computed(() => false),
     canDockSidebar: ref(false),
@@ -121,7 +122,7 @@ test('workspaceActions and status writes cover search, nav, status, scope, savin
 
   await runToggleNavigation(host)
   assert.equal(host.navOpen.value, true)
-  assert.equal(sidebarFocused, true)
+  assert.equal(host.sidebarFocusPending?.value, true)
   await runToggleNavigation(host)
   assert.equal(stats().closedNav, 1)
 

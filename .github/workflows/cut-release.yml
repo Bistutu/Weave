@@ -1,0 +1,230 @@
+name: Cut Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Semver bump type
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+          - explicit
+      explicit_version:
+        description: Target major.minor.patch version (used only when bump is explicit)
+        type: string
+        required: false
+        default: ''
+      prerelease:
+        description: Cut as a pre-release (defaults tag suffix to rc.1 if prerelease_suffix is blank)
+        type: boolean
+        default: false
+      prerelease_suffix:
+        description: Optional prerelease tag suffix (e.g. rc.1, beta.2)
+        type: string
+        required: false
+        default: ''
+      dry_run:
+        description: Preview calculated version, build, and tag without committing or tagging
+        type: boolean
+        default: true
+      push_tag:
+        description: Create and push annotated vX.Y.Z tag and trigger Release workflow automatically
+        type: boolean
+        default: true
+      create_pr:
+        description: Open a pull request instead of pushing directly to main (also used automatically if main is protected)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: cut-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '22'
+  GO_VERSION: '1.27.x'
+
+jobs:
+  cut:
+    name: Prepare & Cut Weave Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PAT || github.token }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: Install frontend dependencies & verify clean baseline
+        run: |
+          npm ci
+          npx vue-tsc --noEmit
+          node tools/build-frontend.mjs
+          node tools/build-frontend.mjs --check-startup
+          npm run test:coverage
+          node tools/check-site.mjs --require-pages-files
+
+      - name: Prepare release version, build number & contract sync
+        id: prep
+        env:
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_EXPLICIT_VERSION: ${{ inputs.explicit_version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_PRERELEASE_SUFFIX: ${{ inputs.prerelease_suffix }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=(
+            python3 -B tools/prepare-release.py
+            --bump "$INPUT_BUMP"
+            --github-output "$GITHUB_OUTPUT"
+          )
+          if [ "$INPUT_BUMP" = "explicit" ]; then
+            args+=(--version "$INPUT_EXPLICIT_VERSION")
+          fi
+          if [ "$INPUT_PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          if [ -n "$INPUT_PRERELEASE_SUFFIX" ]; then
+            args+=(--prerelease-suffix "$INPUT_PRERELEASE_SUFFIX")
+          fi
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          "${args[@]}"
+
+      - name: Commit, tag, or open release PR
+        if: ${{ inputs.dry_run != true }}
+        id: land
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
+          HAS_PAT: ${{ secrets.RELEASE_PAT != '' }}
+          TAG: ${{ steps.prep.outputs.tag }}
+          VERSION: ${{ steps.prep.outputs.version }}
+          BUILD: ${{ steps.prep.outputs.build }}
+          PRERELEASE: ${{ steps.prep.outputs.prerelease }}
+          PUSH_TAG: ${{ inputs.push_tag }}
+          CREATE_PR: ${{ inputs.create_pr }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::Tag ${TAG} already exists locally; aborting before committing or pushing."
+            exit 1
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
+            echo "::error::Tag ${TAG} already exists on origin; aborting before committing or pushing."
+            exit 1
+          fi
+
+          git add -- package.json contracts/agent-contract.json
+          if git diff --cached --quiet; then
+            echo "No release metadata changes to commit."
+            echo "mode=no-change" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          commit_msg="chore(release): prepare ${TAG} (build ${BUILD})"
+          pr_title="chore(release): prepare ${TAG} (build ${BUILD})"
+          pr_body=$(printf 'Automated release cut for **Weave %s** (build `%s`, pre-release: `%s`).\n\nAfter merging to `%s`, tag and publish:\n\n```bash\ngit checkout %s && git pull --ff-only\ngit tag -a %s -m "Weave %s (build %s)"\ngit push origin %s\n```\n' "$TAG" "$BUILD" "$PRERELEASE" "$DEFAULT_BRANCH" "$DEFAULT_BRANCH" "$TAG" "$TAG" "$BUILD" "$TAG")
+          open_pr() {
+            branch="release/${TAG}"
+            git checkout -B "$branch"
+            git commit -m "$commit_msg"
+            git push --force-with-lease origin "$branch"
+            existing_pr=$(gh pr list --base "$DEFAULT_BRANCH" --head "$branch" --state open --json url --jq '.[0].url // empty')
+            if [ -n "$existing_pr" ]; then
+              gh pr edit "$existing_pr" --title "$pr_title" --body "$pr_body"
+              pr_url="$existing_pr"
+            else
+              pr_url=$(gh pr create \
+                --base "$DEFAULT_BRANCH" \
+                --head "$branch" \
+                --title "$pr_title" \
+                --body "$pr_body")
+            fi
+            echo "mode=pr" >> "$GITHUB_OUTPUT"
+            echo "pr_url=${pr_url}" >> "$GITHUB_OUTPUT"
+          }
+
+          if [ "$CREATE_PR" = "true" ]; then
+            open_pr
+            exit 0
+          fi
+
+          git commit -m "$commit_msg"
+          if git push origin "HEAD:${DEFAULT_BRANCH}"; then
+            echo "mode=direct" >> "$GITHUB_OUTPUT"
+            if [ "$PUSH_TAG" = "true" ]; then
+              git tag -a "$TAG" -m "Weave ${TAG} (build ${BUILD})"
+              git push origin "$TAG"
+              # Tags pushed with GITHUB_TOKEN do not trigger downstream workflows due to recursion protection,
+              # so dispatch release.yml explicitly on the pushed tag ref unless a PAT handled the push.
+              if [ "$HAS_PAT" != "true" ]; then
+                gh workflow run release.yml \
+                  --ref "$TAG" \
+                  -f publish_release=true \
+                  -f prerelease="$PRERELEASE" \
+                  -f tag_name="$TAG"
+              fi
+              echo "triggered_release=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "triggered_release=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "Direct push to ${DEFAULT_BRANCH} rejected (likely branch protection); falling back to release PR."
+            git reset --soft HEAD~1
+            open_pr
+          fi
+
+      - name: Write release-cut summary
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          CURRENT_VERSION: ${{ steps.prep.outputs.current_version }}
+          CURRENT_BUILD: ${{ steps.prep.outputs.current_build }}
+          VERSION: ${{ steps.prep.outputs.version }}
+          BUILD: ${{ steps.prep.outputs.build }}
+          TAG: ${{ steps.prep.outputs.tag }}
+          PRERELEASE: ${{ steps.prep.outputs.prerelease }}
+          MODE: ${{ steps.land.outputs.mode || 'dry-run' }}
+          PR_URL: ${{ steps.land.outputs.pr_url || '' }}
+          TRIGGERED: ${{ steps.land.outputs.triggered_release || 'false' }}
+        run: |
+          {
+            echo "### Weave Release Cut Summary"
+            echo ""
+            echo "- **From**: \`${CURRENT_VERSION}\` (build \`${CURRENT_BUILD}\`)"
+            echo "- **To**: \`${VERSION}\` (build \`${BUILD}\`)"
+            echo "- **Tag**: \`${TAG}\` (pre-release: \`${PRERELEASE}\`)"
+            echo "- **Mode**: \`${MODE}\` (dry_run=\`${DRY_RUN}\`)"
+            if [ -n "$PR_URL" ]; then
+              echo "- **Release PR**: ${PR_URL}"
+            fi
+            if [ "$TRIGGERED" = "true" ]; then
+              echo "- **Release Workflow**: Triggered automatically on \`${TAG}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

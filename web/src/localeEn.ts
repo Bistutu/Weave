@@ -72,6 +72,7 @@ export const enMessages: Record<string, string> = {
   小地图: 'Minimap',
   小地图导航: 'Minimap navigation',
   导图快捷键: 'Keyboard shortcuts',
+  快捷键指南: 'Keyboard shortcuts',
   导出数据: 'Export data',
 
   // Zoom controls

@@ -253,7 +253,10 @@ export function createMindInkRenderer(host: InkRendererHost) {
   function prepareDenseInk() {
     if (requestedDenseInk) return
     requestedDenseInk = true
-    void import('./canvasDenseInk').then(module => { denseInk = module }, () => undefined)
+    void import('./canvasDenseInk').then(module => {
+      denseInk = module
+      if (host.viewport.value && host.zoom.value < .55) host.schedule()
+    }, () => { requestedDenseInk = false })
   }
 
   function watchDpr() {
@@ -375,7 +378,12 @@ export function createMindInkRenderer(host: InkRendererHost) {
 
     const [data, offset, magnification] = inputs
     const lodActive = magnification < .55 && !host.editor.value
-    if (lodActive && !lodMod) prepareLod()
+    const dense = data.links.length > motionLimit
+    if (lodActive) {
+      if (!lodMod) prepareLod()
+      if (dense && !requestedDenseInk) prepareDenseInk()
+      if (!dropTools) void prepareDrop()
+    }
     if (!data.links.length && !lodActive && !transition && !preview) {
       retainedInk = undefined
       host.hoverPulse.value = host.flowStart.value = undefined
@@ -394,13 +402,16 @@ export function createMindInkRenderer(host: InkRendererHost) {
     const streamActive = host.flowStart.value !== undefined && host.canFlow.value && !document.hidden && !transition && Boolean(tracedBranch) && Boolean(animator)
     if (!streamActive && host.flowStart.value !== undefined) host.flowStart.value = undefined
     const moving = start !== undefined || preview || streamActive
-    const dense = data.links.length > motionLimit
     const stable = !transition
-    const cues = dense && stable && Boolean(preview || tracedBranch && (moving || host.hover()))
-    if (cues && moving && !dropTools) void prepareDrop()
+    const lodOverlayActive = lodActive && Boolean(lodMod && (host.selected.value || tracedBranch || preview))
+    const cues = stable && ((dense && Boolean(preview || tracedBranch && (moving || host.hover()))) || lodOverlayActive)
+    if (cues && (moving || lodOverlayActive) && !dropTools) void prepareDrop()
     const front = dropTools?.openInkOverlay(surface, view, offset, magnification, density, cues)
     const highlight = front ? undefined : tracedBranch
-    const lodKey = lodActive ? `${host.selected.value}:${host.cardFontSize()}:${Boolean(lodMod)}` : undefined
+    const idx = host.index()
+    const lodKey = lodActive
+      ? `${host.cardFontSize()}:${Boolean(lodMod)}:${idx.completionRev ?? 0}:${idx.depsRev ?? 0}:${idx.metaRev ?? 0}:${front ? '' : host.selected.value}`
+      : undefined
     const retain = stable && (front || !moving)
     const cached = retainedInk
     const reusable = retain && cached?.density === density && cached.highlight === highlight && cached.lodKey === lodKey && cached.edgeKey === edgeKey
@@ -418,10 +429,14 @@ export function createMindInkRenderer(host: InkRendererHost) {
       if (dense && cached?.inputs[0] === data && (!covers || cached.inputs[2] !== magnification)) prepareDenseInk()
       const area = retain && (!zooming || dense)
         ? retainedInkArea(view, el.scrollWidth, el.scrollHeight, density) : view
+      const isOrgDense = dense && data.links[0]?.to.side === 'down'
       const raster = lodActive
         ? clipInkArea(area, offset, magnification, { left: 0, top: 0, right: data.width, bottom: data.height })
-        : !retain ? area : dense ? denseInkArea(area, data, offset, magnification)
-        : sparseInkArea(area, data.links, offset, magnification)
+        : !retain ? area : dense
+          ? (isOrgDense
+            ? clipInkArea(area, offset, magnification, { left: data.columns[0]?.left ?? 0, right: data.columns.at(-1)?.right ?? data.width, top: 0, bottom: data.height })
+            : denseInkArea(area, data, offset, magnification))
+          : sparseInkArea(area, data.links, offset, magnification)
       if (!raster) {
         releaseInkSurface(surface)
         markReady(el)
@@ -441,9 +456,10 @@ export function createMindInkRenderer(host: InkRendererHost) {
         } else paintLinkPaths(base, linkPaths(movingLinks(transition?.links ?? data.links, data), box))
         if (lodActive && lodMod) {
           lodPalette ??= lodMod.readLodPalette(el)
-          lodMod.paintLodNodes(base, data, box, host.index(), lodPalette, {
+          lodMod.paintLodNodes(base, data, box, idx, lodPalette, {
             zoom: magnification, density, cardFontSize: host.cardFontSize(),
-            activeKey: host.selected.value, tracedNodes: traceState.nodes,
+            activeKey: front ? undefined : host.selected.value,
+            tracedNodes: front ? undefined : traceState.nodes,
           })
         }
         ctx ??= base
@@ -455,6 +471,12 @@ export function createMindInkRenderer(host: InkRendererHost) {
     const clip = traceClip ?? host.bounds.value
     const traced = linkPaths(tracedLinks(traceState.links, host.traceKey.value, data), clip)
     paintLinkPaths(ctx, traced, true)
+    if (front && lodActive && lodMod) {
+      lodPalette ??= lodMod.readLodPalette(el)
+      lodMod.paintLodOverlay(front, data, clip, idx, lodPalette, {
+        zoom: magnification, density, activeKey: host.selected.value, tracedNodes: traceState.nodes,
+      })
+    }
     if (selectedEdge) {
       const picked = data.links.filter(link => link.style !== 'hierarchy' && link.from.topic.key === selectedEdge.fromKey && link.to.topic.key === selectedEdge.toKey)
       if (picked.length) paintLinkPaths(ctx, linkPaths(movingLinks(picked, data), clip), true, 2.2)

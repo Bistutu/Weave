@@ -100,11 +100,17 @@ def zip_windows(path, folder, version, architecture, launcher, core, notices):
         for binary in (launcher, core):
             archive.write(binary, f"{folder}/{binary.name}")
         archive.writestr(f"{folder}/打开 Weave.txt",
-                         f"Weave {version} · Windows {display_arch} 预览\r\n\r\n"
-                         "解压整个文件夹，双击 Weave.exe。两个 .exe 需放在同一目录。\r\n"
-                         f"如果系统缺少 WebView2 Runtime，请从 Microsoft 安装：{WEBVIEW2}\r\n"
-                         "按 Ctrl + , 打开设置。可在「设置 → 数据」中保存或导入 Weave 备份。\r\n"
-                         "工作区数据位于 %APPDATA%\\Parallel\\。\r\n")
+                         f"Weave {version} · Windows {display_arch} 便携版 / Portable\r\n\r\n"
+                         "【中文快速开始】\r\n"
+                         "1. 解压整个文件夹，双击 Weave.exe（请保持 Weave.exe 与 parallel-core.exe 在同一目录）。\r\n"
+                         f"2. 如果系统缺少 WebView2 Runtime，请从 Microsoft 安装：{WEBVIEW2}\r\n"
+                         "3. 按 Ctrl + , 打开设置；可在「设置 → 数据」中保存或导入 .parallel 备份。\r\n"
+                         "4. 工作区数据位于 %APPDATA%\\Parallel\\；如需接入 AI Agent，可在终端运行 parallel-core.exe mcp install。\r\n\r\n"
+                         "[English Quick Start]\r\n"
+                         "1. Extract the entire folder and double-click Weave.exe (keep Weave.exe and parallel-core.exe together).\r\n"
+                         f"2. If prompted for WebView2 Runtime, install it from Microsoft: {WEBVIEW2}\r\n"
+                         "3. Press Ctrl + , for Settings, and use Settings -> Data to export or import .parallel backups.\r\n"
+                         "4. Workspace data is stored under %APPDATA%\\Parallel\\; run `parallel-core.exe mcp install` to connect MCP clients.\r\n")
         archive.writestr(f"{folder}/THIRD_PARTY_NOTICES.txt", notices)
         archive.writestr(f"{folder}/SHA256SUMS",
                          "".join(f"{digest(path)}  {path.name}\n" for path in (launcher, core)))
@@ -121,6 +127,9 @@ def stage_linux(folder, version, architecture, launcher, core, notices):
         path = files / binary.name
         shutil.copyfile(binary, path)
         path.chmod(0o755)
+    cli_link = folder / "usr/bin/weave"
+    cli_link.parent.mkdir(parents=True, exist_ok=True)
+    cli_link.symlink_to(f"/usr/lib/{LINUX_PACKAGE}/parallel-core")
     entry = folder / "usr/share/applications" / (LINUX_APP_ID + ".desktop")
     entry.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / "desktop/linux" / entry.name, entry)
@@ -133,6 +142,7 @@ def stage_linux(folder, version, architecture, launcher, core, notices):
     control = folder / "DEBIAN/control"
     control.parent.mkdir()
     control.write_text(f"Package: {LINUX_PACKAGE}\n"
+                       "Provides: weave\n"
                        f"Version: {version}\n"
                        f"Architecture: {architecture}\n"
                        "Maintainer: Weave\n"
@@ -173,6 +183,8 @@ def main():
     parser.add_argument("architecture", choices=("amd64", "arm64"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--binaries", type=Path, help="Package an already built service and launcher from this directory")
+    parser.add_argument("--skip-frontend-build", action="store_true",
+                        help="Reuse prebuilt web/dist instead of running npm run build")
     args = parser.parse_args()
     platform, architecture = args.platform, args.architecture
     metadata = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
@@ -183,6 +195,8 @@ def main():
         parser.error("Use a positive build number in package.json")
     release = f"{version}-{build}"
     windows = platform == "windows"
+    # Keep canonical Windows ZIP naming synchronized across release.yml, stage-site-release.py,
+    # site/dist/site.js, tests/presentation.spec.ts, and tests/portable-packaging.test.py.
     folder = f"weave-{release}-windows-{architecture}-preview"
     filename = folder + ".zip" if windows else f"weave_{release}_{architecture}.deb"
     output = args.output.resolve()
@@ -198,7 +212,10 @@ def main():
             for binary in (launcher, core):
                 shutil.copyfile(args.binaries / binary.name, binary)
         else:
-            subprocess.run([ROOT / "tools/build-portable.sh", platform, architecture, binaries], check=True)
+            cmd = [ROOT / "tools/build-portable.sh", platform, architecture, binaries]
+            if args.skip_frontend_build:
+                cmd.append("--skip-frontend-build")
+            subprocess.run(cmd, check=True)
         check_executable(launcher, platform, architecture, launcher=True)
         check_executable(core, platform, architecture, launcher=False)
         if args.binaries:

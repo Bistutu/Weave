@@ -80,7 +80,7 @@ The server probes `/api/agent/v1/capabilities` on startup and registers only the
 
 - **Negotiated MCP Revisions**: Active revisions via `go-sdk v1.3.1` are `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (`2026-07-28` is planned for a future SDK upgrade).
 - **Structured `APIError` Envelope**: HTTP and MCP `isError: true` failures both return `{ error, code, status, retryable, recoveryHint, details }` so agents can recover deterministically from `version_conflict`, `lease_conflict`, `lease_ownership_mismatch`, or `invalid_run_state`.
-- **Live Streaming Without Reloads**: A **256-step SSE ring buffer** streams rapid Agent writes incrementally to your open Weave window.
+- **Live Streaming Without Reloads**: A **4096-step SSE ring buffer** streams rapid Agent writes incrementally to your open Weave window.
 - **One-Click Human Approval (`task_runs`)**: Open any `In Review` task to click **Approve** (marks `Done` and unblocks downstream tasks) or **Reject** (returns to `In Progress` with your feedback note). Terminal runs cannot be overwritten.
 - **Instant Version Rollback**: Every Agent edit records a pre-change snapshot in **Task Details → History**.
 

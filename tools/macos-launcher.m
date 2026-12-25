@@ -551,20 +551,22 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
 
 - (void)collectOutput:(NSData *)data {
     [self.output appendData:data];
-    NSString *log = [[NSString alloc] initWithData:self.output encoding:NSUTF8StringEncoding];
     if (self.address == nil) {
-        NSArray<NSString *> *lines = [log componentsSeparatedByString:@"\n"];
-        for (NSUInteger i = 0; i + 1 < lines.count; i++) {
-            NSString *line = lines[i];
-            NSString *prefix = [line hasPrefix:@"Weave · "] ? @"Weave · " : @"并行 · ";
-            if ([line hasPrefix:[prefix stringByAppendingString:@"http://127.0.0.1:"]]) {
-                NSURL *url = [NSURL URLWithString:[line substringFromIndex:prefix.length]];
-                if (url.port.integerValue > 0) {
-                    self.address = url;
-                    NSURL *page = [self workspacePage:@"desktop=1"];
-                    [self.webView loadRequest:[NSURLRequest requestWithURL:page]];
+        NSString *log = [[NSString alloc] initWithData:self.output encoding:NSUTF8StringEncoding];
+        if (log != nil) {
+            NSArray<NSString *> *lines = [log componentsSeparatedByString:@"\n"];
+            for (NSUInteger i = 0; i + 1 < lines.count; i++) {
+                NSString *line = lines[i];
+                NSString *prefix = [line hasPrefix:@"Weave · "] ? @"Weave · " : @"并行 · ";
+                if ([line hasPrefix:[prefix stringByAppendingString:@"http://127.0.0.1:"]]) {
+                    NSURL *url = [NSURL URLWithString:[line substringFromIndex:prefix.length]];
+                    if (url.port.integerValue > 0) {
+                        self.address = url;
+                        NSURL *page = [self workspacePage:@"desktop=1"];
+                        [self.webView loadRequest:[NSURLRequest requestWithURL:page]];
+                    }
+                    break;
                 }
-                break;
             }
         }
     }

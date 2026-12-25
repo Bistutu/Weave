@@ -8,6 +8,7 @@ import { t } from './locale'
 import { priorities, priorityLabels } from './model'
 import type { Priority, Project } from './model'
 import { isSaveShortcut, shortcutLabel, shortcutName } from './shortcuts'
+import { prefersReducedMotion, trapFocusKeydown } from './focusTrap'
 
 const props = defineProps<{
   projects: readonly Project[]
@@ -20,6 +21,9 @@ const emit = defineEmits<{
   captured: [result: QuickCaptureResult]
 }>()
 
+const visible = ref(true)
+let closing = false
+const dialogEl = ref<HTMLElement>()
 const activeProjects = computed(() => props.projects.filter(p => !p.archived))
 const title = ref(props.preset?.title ?? '')
 const notes = ref(props.preset?.notes ?? '')
@@ -34,7 +38,10 @@ const titleInput = ref<HTMLInputElement>()
 const canSubmit = computed(() => Boolean(title.value.trim()) && !submitting.value)
 
 function requestClose() {
-  if (!submitting.value) emit('close')
+  if (submitting.value || closing) return
+  closing = true
+  if (prefersReducedMotion()) emit('close')
+  else visible.value = false
 }
 
 async function submit() {
@@ -61,6 +68,7 @@ async function submit() {
 
 function onKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return
+  if (trapFocusKeydown(event, dialogEl.value)) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -77,63 +85,65 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="capture-scrim" role="presentation" @pointerdown.self="requestClose">
-    <form class="capture-dialog" role="dialog" aria-modal="true" :aria-label="t('快速速记')"
-      data-testid="quick-capture-dialog" @keydown="onKeydown" @submit.prevent="submit">
-      <header class="capture-header">
-        <h2>{{ t('快速速记') }}</h2>
-        <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'"
-          :disabled="submitting" @click="requestClose">
-          <Icon name="close" :size="16" />
-        </button>
-      </header>
+  <Transition name="capture-fade" appear @after-leave="emit('close')">
+    <div v-if="visible" class="capture-scrim" role="presentation" @pointerdown.self="requestClose">
+      <form ref="dialogEl" class="capture-dialog" role="dialog" aria-modal="true" :aria-label="t('快速速记')"
+        data-testid="quick-capture-dialog" @keydown="onKeydown" @submit.prevent="submit">
+        <header class="capture-header">
+          <h2>{{ t('快速速记') }}</h2>
+          <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'"
+            :disabled="submitting" @click="requestClose">
+            <Icon name="close" :size="16" />
+          </button>
+        </header>
 
-      <div class="capture-body">
-        <input ref="titleInput" v-model="title" type="text" maxlength="140" required class="capture-title"
-          :aria-label="t('任务标题')" :placeholder="t('记下一条想法或任务，回车立即收集…')" :disabled="submitting">
+        <div class="capture-body">
+          <input ref="titleInput" v-model="title" type="text" maxlength="140" required class="capture-title"
+            :aria-label="t('任务标题')" :placeholder="t('记下一条想法或任务，回车立即收集…')" :disabled="submitting">
 
-        <textarea v-model="notes" rows="2" maxlength="4000" class="capture-notes"
-          :aria-label="t('备注（可选）')" :placeholder="t('补充备注或上下文（可选）…')" :disabled="submitting"></textarea>
+          <textarea v-model="notes" rows="2" maxlength="4000" class="capture-notes"
+            :aria-label="t('备注（可选）')" :placeholder="t('补充备注或上下文（可选）…')" :disabled="submitting"></textarea>
 
-        <div class="capture-meta-grid">
-          <label class="capture-field">
-            <span>{{ t('目标项目') }}</span>
-            <select v-model.number="projectId" :aria-label="t('速记目标项目')" :disabled="submitting">
-              <option :value="0">{{ t('收集箱（默认）') }}</option>
-              <option v-for="p in activeProjects" :key="p.id" :value="p.id">{{ p.name }}</option>
-            </select>
-          </label>
-          <label class="capture-field">
-            <span>{{ t('重要等级') }}</span>
-            <select v-model="priority" :aria-label="t('重要等级')" :disabled="submitting">
-              <option value="">{{ t('无等级') }}</option>
-              <option v-for="level in priorities" :key="level" :value="level">{{ t(priorityLabels[level]) }}</option>
-            </select>
-          </label>
-          <label class="capture-field">
-            <span>{{ t('截止日期') }}</span>
-            <input v-model="dueAt" type="date" :aria-label="t('截止日期')" :disabled="submitting">
-          </label>
-          <label class="capture-field">
-            <span>{{ t('任务标签') }}</span>
-            <input v-model="tagsText" type="text" maxlength="120" :aria-label="t('任务标签')"
-              :placeholder="t('逗号分隔，如 重要, 待跟进')" :disabled="submitting">
-          </label>
+          <div class="capture-meta-grid">
+            <label class="capture-field">
+              <span>{{ t('目标项目') }}</span>
+              <select v-model.number="projectId" :aria-label="t('速记目标项目')" :disabled="submitting">
+                <option :value="0">{{ t('收集箱（默认）') }}</option>
+                <option v-for="p in activeProjects" :key="p.id" :value="p.id">{{ p.name }}</option>
+              </select>
+            </label>
+            <label class="capture-field">
+              <span>{{ t('重要等级') }}</span>
+              <select v-model="priority" :aria-label="t('重要等级')" :disabled="submitting">
+                <option value="">{{ t('无等级') }}</option>
+                <option v-for="level in priorities" :key="level" :value="level">{{ t(priorityLabels[level]) }}</option>
+              </select>
+            </label>
+            <label class="capture-field">
+              <span>{{ t('截止日期') }}</span>
+              <input v-model="dueAt" type="date" :aria-label="t('截止日期')" :disabled="submitting">
+            </label>
+            <label class="capture-field">
+              <span>{{ t('任务标签') }}</span>
+              <input v-model="tagsText" type="text" maxlength="120" :aria-label="t('任务标签')"
+                :placeholder="t('逗号分隔，如 重要, 待跟进')" :disabled="submitting">
+            </label>
+          </div>
+
+          <p v-if="error" class="capture-error" role="alert">{{ error }}</p>
         </div>
 
-        <p v-if="error" class="capture-error" role="alert">{{ error }}</p>
-      </div>
-
-      <footer class="capture-footer">
-        <button type="button" class="button ghost" :disabled="submitting" @click="requestClose">{{ t('取消') }}</button>
-        <button type="submit" class="button primary capture-submit" :disabled="!canSubmit">
-          <Icon name="plus" :size="15" />
-          <span>{{ t(submitting ? '正在保存…' : '速记任务') }}</span>
-          <kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'Enter')">{{ shortcutLabel('CmdOrCtrl', 'Enter') }}</kbd>
-        </button>
-      </footer>
-    </form>
-  </div>
+        <footer class="capture-footer">
+          <button type="button" class="button ghost" :disabled="submitting" @click="requestClose">{{ t('取消') }}</button>
+          <button type="submit" class="button primary capture-submit" :disabled="!canSubmit">
+            <Icon name="plus" :size="15" />
+            <span>{{ t(submitting ? '正在保存…' : '速记任务') }}</span>
+            <kbd aria-hidden="true" :title="shortcutName('CmdOrCtrl', 'Enter')">{{ shortcutLabel('CmdOrCtrl', 'Enter') }}</kbd>
+          </button>
+        </footer>
+      </form>
+    </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -146,10 +156,10 @@ onMounted(() => {
   align-items: flex-start;
   padding: min(14vh, 96px) 16px 24px;
   background: var(--ui-scrim);
-  animation: capture-scrim-in var(--panel-enter-time) ease both;
 }
 .capture-dialog {
   width: min(500px, 100%);
+  max-height: min(86vh, 620px);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--ui-line);
@@ -157,14 +167,36 @@ onMounted(() => {
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
-  animation: capture-dialog-appear var(--panel-enter-time) var(--motion-ease) both;
 }
-:global([data-motion="reduced"]) .capture-scrim,
-:global([data-motion="reduced"]) .capture-dialog { animation: none; }
-@keyframes capture-scrim-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes capture-dialog-appear {
-  from { opacity: 0; transform: translateY(9px) scale(.99); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+.capture-fade-enter-active {
+  transition: opacity var(--panel-enter-time) ease;
+}
+.capture-fade-leave-active {
+  transition: opacity var(--panel-exit-time) ease;
+}
+.capture-fade-enter-active .capture-dialog {
+  transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
+}
+.capture-fade-leave-active .capture-dialog {
+  transition: opacity var(--panel-exit-time) var(--motion-ease), transform var(--panel-exit-time) var(--motion-ease);
+}
+.capture-fade-enter-from,
+.capture-fade-leave-to {
+  opacity: 0;
+}
+.capture-fade-enter-from .capture-dialog {
+  opacity: 0;
+  transform: translateY(9px) scale(.99);
+}
+.capture-fade-leave-to .capture-dialog {
+  opacity: 0;
+  transform: translateY(4px) scale(.99);
+}
+:global([data-motion="reduced"]) .capture-fade-enter-active,
+:global([data-motion="reduced"]) .capture-fade-leave-active,
+:global([data-motion="reduced"]) .capture-fade-enter-active .capture-dialog,
+:global([data-motion="reduced"]) .capture-fade-leave-active .capture-dialog {
+  transition: none;
 }
 .capture-header {
   display: flex;
@@ -176,6 +208,10 @@ onMounted(() => {
 }
 .capture-header h2 { margin: 0; font-size: 15.5px; font-weight: 650; }
 .capture-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -257,6 +293,12 @@ onMounted(() => {
 }
 @media (pointer: coarse) {
   .capture-submit kbd { display: none; }
+}
+@media (max-width: 760px) {
+  .capture-title,
+  .capture-notes,
+  .capture-field select,
+  .capture-field input { font-size: 16px; }
 }
 @media (max-width: 480px) {
   .capture-meta-grid { grid-template-columns: 1fr; }

@@ -10,6 +10,8 @@ import type { Project, Task, TaskIndex } from './model'
 import { layoutOutline, scopedOutline } from './outline'
 import type { MindLayout } from './preferences'
 import { announceWorkspaceImport } from './useWorkspaceBackup'
+import { isComposing } from './shortcuts'
+import { handleTablistKeydown, prefersReducedMotion, trapFocusKeydown } from './focusTrap'
 
 const props = defineProps<{
   projects: readonly Project[]
@@ -28,6 +30,9 @@ const emit = defineEmits<{
   imported: [result: InteropImportResult]
 }>()
 
+const visible = ref(true)
+let closing = false
+const interopTabs = ['export', 'import'] as const
 const tab = ref<'export' | 'import'>(props.initialTab ?? 'export')
 const activeProjects = computed(() => props.projects.filter(p => !p.archived))
 const selectedProjectId = ref<number>(
@@ -174,10 +179,28 @@ async function submitImport() {
   }
 }
 const dialogEl = ref<HTMLElement>()
+const tablistEl = ref<HTMLElement>()
 const busy = computed(() => importing.value || Boolean(exportingVisual.value))
 
 function requestClose() {
-  if (!busy.value) emit('close')
+  if (busy.value || closing) return
+  closing = true
+  if (prefersReducedMotion()) emit('close')
+  else visible.value = false
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (isComposing(event)) return
+  if (trapFocusKeydown(event, dialogEl.value)) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    requestClose()
+  }
+}
+
+function onTablistKeydown(event: KeyboardEvent) {
+  handleTablistKeydown(event, interopTabs, tab.value, next => { tab.value = next }, tablistEl.value)
 }
 
 onMounted(() => {
@@ -186,140 +209,146 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="interop-scrim" role="presentation" @pointerdown.self="requestClose">
-    <div ref="dialogEl" class="interop-dialog" role="dialog" aria-modal="true" tabindex="-1"
-      :aria-label="t('开放格式导入与导出')"
-      data-testid="interop-dialog" @keydown.esc.stop.prevent="requestClose">
-      <header class="interop-header">
-        <h2>{{ t('导入与导出') }}</h2>
-        <div class="interop-tabs" role="tablist" :aria-label="t('操作类型')">
-          <button type="button" role="tab" :aria-selected="tab === 'export'" @click="tab = 'export'">{{ t('导出') }}</button>
-          <button type="button" role="tab" :aria-selected="tab === 'import'" @click="tab = 'import'">{{ t('导入') }}</button>
-        </div>
-        <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'"
-          :disabled="busy" @click="requestClose">
-          <Icon name="close" :size="16" />
-        </button>
-      </header>
-
-      <div v-if="tab === 'export'" class="interop-body" role="tabpanel" :aria-label="t('导出')">
-        <label class="interop-field">
-          <span>{{ t('目标项目') }}</span>
-          <select v-model.number="selectedProjectId" :aria-label="t('导出项目')">
-            <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
-          </select>
-        </label>
-
-        <div class="interop-section">
-          <h3>{{ t('文档格式') }}</h3>
-          <div class="interop-grid">
-            <a v-if="selectedProjectId" :href="exportFormatURL('markdown', selectedProjectId)" class="interop-card" download>
-              <strong>Markdown</strong>
-              <small>.md</small>
-            </a>
-            <a v-if="selectedProjectId" :href="exportFormatURL('xmind', selectedProjectId)" class="interop-card" download>
-              <strong>XMind</strong>
-              <small>.xmind</small>
-            </a>
-            <a v-if="selectedProjectId" :href="exportFormatURL('opml', selectedProjectId)" class="interop-card" download>
-              <strong>OPML</strong>
-              <small>.opml</small>
-            </a>
-            <div v-if="selectedProjectId" class="interop-card interop-mermaid-card">
-              <div class="interop-mermaid-head">
-                <strong>Mermaid</strong>
-                <select v-model="mermaidStyle" :aria-label="t('Mermaid 图表类型')">
-                  <option value="mindmap">{{ t('思维导图') }}</option>
-                  <option value="flowchart">{{ t('流程图') }}</option>
-                </select>
-              </div>
-              <a :href="exportFormatURL('mermaid', selectedProjectId, mermaidStyle)" class="button quiet" download>
-                <Icon name="export" :size="14" />{{ t('下载 .mmd') }}
-              </a>
-            </div>
+  <Transition name="interop-fade" appear @after-leave="emit('close')">
+    <div v-if="visible" class="interop-scrim" role="presentation" @pointerdown.self="requestClose">
+      <div ref="dialogEl" class="interop-dialog" role="dialog" aria-modal="true" tabindex="-1"
+        :aria-label="t('开放格式导入与导出')"
+        data-testid="interop-dialog" @keydown="onKeydown">
+        <header class="interop-header">
+          <h2>{{ t('导入与导出') }}</h2>
+          <div ref="tablistEl" class="interop-tabs" role="tablist" :aria-label="t('操作类型')" @keydown="onTablistKeydown">
+            <button id="interop-tab-export" type="button" role="tab" :aria-selected="tab === 'export'"
+              :tabindex="tab === 'export' ? 0 : -1" aria-controls="interop-panel-export" @click="tab = 'export'">{{ t('导出') }}</button>
+            <button id="interop-tab-import" type="button" role="tab" :aria-selected="tab === 'import'"
+              :tabindex="tab === 'import' ? 0 : -1" aria-controls="interop-panel-import" @click="tab = 'import'">{{ t('导入') }}</button>
           </div>
-        </div>
+          <button type="button" class="icon-button" :aria-label="t('关闭')" :title="t('关闭') + ' (Esc)'"
+            :disabled="busy" @click="requestClose">
+            <Icon name="close" :size="16" />
+          </button>
+        </header>
 
-        <div class="interop-section">
-          <h3>{{ t('画布图像（跟随当前主题）') }}</h3>
-          <div class="interop-visual-actions">
-            <button type="button" class="button quiet" :disabled="!!exportingVisual || !selectedProjectId"
-              @click="exportVisual('svg')">
-              <Icon name="export" :size="15" />{{ t(exportingVisual === 'svg' ? '正在导出 SVG…' : '导出 SVG 矢量图') }}
-            </button>
-            <button type="button" class="button quiet" :disabled="!!exportingVisual || !selectedProjectId"
-              @click="exportVisual('png')">
-              <Icon name="image" :size="15" />{{ t(exportingVisual === 'png' ? '正在导出 PNG…' : '导出高清 PNG 图片') }}
-            </button>
-            <button type="button" class="button quiet" data-testid="export-roadmap-html-btn"
-              :disabled="!!exportingVisual || !selectedProjectId" @click="exportVisual('html')">
-              <Icon name="external" :size="15" />{{ t(exportingVisual === 'html' ? '正在生成 HTML…' : '导出只读路线图网页 (.html)') }}
-            </button>
-          </div>
-        </div>
-
-        <p v-if="exportStatus" class="interop-status" role="status">{{ exportStatus }}</p>
-        <p v-if="exportError" class="interop-error" role="alert">{{ exportError }}</p>
-      </div>
-
-      <form v-else class="interop-import-form" role="tabpanel" :aria-label="t('导入')" @submit.prevent="submitImport">
-        <div class="interop-body">
-          <div class="interop-row-2">
-            <label class="interop-field">
-              <span>{{ t('文件格式') }}</span>
-              <select v-model="importFormat" :aria-label="t('导入格式')" :disabled="importing">
-                <option v-for="fmt in interopFormats" :key="fmt.id" :value="fmt.id">{{ fmt.label }} ({{ fmt.ext }})</option>
-              </select>
-            </label>
-            <label class="interop-field">
-              <span>{{ t('导入位置') }}</span>
-              <select v-model="importTarget" :aria-label="t('导入位置')" :disabled="importing">
-                <option value="new">{{ t('创建为新项目') }}</option>
-                <option v-if="projects.length" value="existing">{{ t('导入到已有项目') }}</option>
-              </select>
-            </label>
-          </div>
-
-          <label v-if="importTarget === 'new'" class="interop-field">
-            <span>{{ t('新项目名称（可选）') }}</span>
-            <input v-model="importProjectName" type="text" maxlength="60" :disabled="importing"
-              :placeholder="t('留空则自动使用文档标题')">
-          </label>
-          <label v-else class="interop-field">
+        <div v-if="tab === 'export'" id="interop-panel-export" class="interop-body" role="tabpanel"
+          aria-labelledby="interop-tab-export" :aria-label="t('导出')">
+          <label class="interop-field">
             <span>{{ t('目标项目') }}</span>
-            <select v-model.number="importProjectId" :aria-label="t('导入目标项目')" :disabled="importing">
+            <select v-model.number="selectedProjectId" :aria-label="t('导出项目')">
               <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>
           </label>
 
-          <div class="interop-file-row">
-            <button type="button" class="button quiet" :disabled="importing" @click="fileInput?.click()">
-              {{ t('选择文件…') }}
-            </button>
-            <span class="interop-file-name">{{ importFile ? importFile.name : t('支持 .md / .xmind / .opml / .mmd') }}</span>
-            <input ref="fileInput" type="file" hidden accept=".md,.markdown,.xmind,.opml,.xml,.mmd,.mermaid"
-              :aria-label="t('导入文件')" @change="onPickFile">
+          <div class="interop-section">
+            <h3>{{ t('文档格式') }}</h3>
+            <div class="interop-grid">
+              <a v-if="selectedProjectId" :href="exportFormatURL('markdown', selectedProjectId)" class="interop-card" download>
+                <strong>Markdown</strong>
+                <small>.md</small>
+              </a>
+              <a v-if="selectedProjectId" :href="exportFormatURL('xmind', selectedProjectId)" class="interop-card" download>
+                <strong>XMind</strong>
+                <small>.xmind</small>
+              </a>
+              <a v-if="selectedProjectId" :href="exportFormatURL('opml', selectedProjectId)" class="interop-card" download>
+                <strong>OPML</strong>
+                <small>.opml</small>
+              </a>
+              <div v-if="selectedProjectId" class="interop-card interop-mermaid-card">
+                <div class="interop-mermaid-head">
+                  <strong>Mermaid</strong>
+                  <select v-model="mermaidStyle" :aria-label="t('Mermaid 图表类型')">
+                    <option value="mindmap">{{ t('思维导图') }}</option>
+                    <option value="flowchart">{{ t('流程图') }}</option>
+                  </select>
+                </div>
+                <a :href="exportFormatURL('mermaid', selectedProjectId, mermaidStyle)" class="button quiet" download>
+                  <Icon name="export" :size="14" />{{ t('下载 .mmd') }}
+                </a>
+              </div>
+            </div>
           </div>
 
-          <label v-if="importFormat !== 'xmind'" class="interop-field">
-            <span>{{ t('或直接粘贴文本内容') }}</span>
-            <textarea v-model="importText" rows="5" :disabled="importing"
-              :aria-label="t('导入文本内容')" :placeholder="t('在此粘贴 Markdown / OPML / Mermaid 内容…')"></textarea>
-          </label>
+          <div class="interop-section">
+            <h3>{{ t('画布图像（跟随当前主题）') }}</h3>
+            <div class="interop-visual-actions">
+              <button type="button" class="button quiet" :disabled="!!exportingVisual || !selectedProjectId"
+                @click="exportVisual('svg')">
+                <Icon name="export" :size="15" />{{ t(exportingVisual === 'svg' ? '正在导出 SVG…' : '导出 SVG 矢量图') }}
+              </button>
+              <button type="button" class="button quiet" :disabled="!!exportingVisual || !selectedProjectId"
+                @click="exportVisual('png')">
+                <Icon name="image" :size="15" />{{ t(exportingVisual === 'png' ? '正在导出 PNG…' : '导出高清 PNG 图片') }}
+              </button>
+              <button type="button" class="button quiet" data-testid="export-roadmap-html-btn"
+                :disabled="!!exportingVisual || !selectedProjectId" @click="exportVisual('html')">
+                <Icon name="external" :size="15" />{{ t(exportingVisual === 'html' ? '正在生成 HTML…' : '导出只读路线图网页 (.html)') }}
+              </button>
+            </div>
+          </div>
 
-          <p v-if="importNotice" class="interop-status" role="status">{{ importNotice }}</p>
-          <p v-if="importError" class="interop-error" role="alert">{{ importError }}</p>
+          <p v-if="exportStatus" class="interop-status" role="status">{{ exportStatus }}</p>
+          <p v-if="exportError" class="interop-error" role="alert">{{ exportError }}</p>
         </div>
 
-        <footer class="interop-footer">
-          <button type="button" class="button ghost" :disabled="busy" @click="requestClose">{{ t('关闭') }}</button>
-          <button type="submit" class="button primary" :disabled="!canSubmitImport">
-            {{ t(importing ? '正在导入…' : '开始导入') }}
-          </button>
-        </footer>
-      </form>
+        <form v-else id="interop-panel-import" class="interop-import-form" role="tabpanel"
+          aria-labelledby="interop-tab-import" :aria-label="t('导入')" @submit.prevent="submitImport">
+          <div class="interop-body">
+            <div class="interop-row-2">
+              <label class="interop-field">
+                <span>{{ t('文件格式') }}</span>
+                <select v-model="importFormat" :aria-label="t('导入格式')" :disabled="importing">
+                  <option v-for="fmt in interopFormats" :key="fmt.id" :value="fmt.id">{{ fmt.label }} ({{ fmt.ext }})</option>
+                </select>
+              </label>
+              <label class="interop-field">
+                <span>{{ t('导入位置') }}</span>
+                <select v-model="importTarget" :aria-label="t('导入位置')" :disabled="importing">
+                  <option value="new">{{ t('创建为新项目') }}</option>
+                  <option v-if="projects.length" value="existing">{{ t('导入到已有项目') }}</option>
+                </select>
+              </label>
+            </div>
+
+            <label v-if="importTarget === 'new'" class="interop-field">
+              <span>{{ t('新项目名称（可选）') }}</span>
+              <input v-model="importProjectName" type="text" maxlength="60" :disabled="importing"
+                :placeholder="t('留空则自动使用文档标题')">
+            </label>
+            <label v-else class="interop-field">
+              <span>{{ t('目标项目') }}</span>
+              <select v-model.number="importProjectId" :aria-label="t('导入目标项目')" :disabled="importing">
+                <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+              </select>
+            </label>
+
+            <div class="interop-file-row">
+              <button type="button" class="button quiet" :disabled="importing" @click="fileInput?.click()">
+                {{ t('选择文件…') }}
+              </button>
+              <span class="interop-file-name">{{ importFile ? importFile.name : t('支持 .md / .xmind / .opml / .mmd') }}</span>
+              <input ref="fileInput" type="file" hidden accept=".md,.markdown,.xmind,.opml,.xml,.mmd,.mermaid"
+                :aria-label="t('导入文件')" @change="onPickFile">
+            </div>
+
+            <label v-if="importFormat !== 'xmind'" class="interop-field">
+              <span>{{ t('或直接粘贴文本内容') }}</span>
+              <textarea v-model="importText" rows="5" :disabled="importing"
+                :aria-label="t('导入文本内容')" :placeholder="t('在此粘贴 Markdown / OPML / Mermaid 内容…')"></textarea>
+            </label>
+
+            <p v-if="importNotice" class="interop-status" role="status">{{ importNotice }}</p>
+            <p v-if="importError" class="interop-error" role="alert">{{ importError }}</p>
+          </div>
+
+          <footer class="interop-footer">
+            <button type="button" class="button ghost" :disabled="busy" @click="requestClose">{{ t('关闭') }}</button>
+            <button type="submit" class="button primary" :disabled="!canSubmitImport">
+              {{ t(importing ? '正在导入…' : '开始导入') }}
+            </button>
+          </footer>
+        </form>
+      </div>
     </div>
-  </div>
+  </Transition>
 </template>
 
 <style>
@@ -332,7 +361,6 @@ onMounted(() => {
   justify-content: center;
   padding: 20px;
   background: var(--ui-scrim);
-  animation: interop-scrim-in var(--panel-enter-time) ease both;
 }
 .interop-dialog {
   width: min(540px, 100%);
@@ -345,14 +373,36 @@ onMounted(() => {
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
   outline: none;
-  animation: interop-dialog-appear var(--panel-enter-time) var(--motion-ease) both;
 }
-[data-motion="reduced"] .interop-scrim,
-[data-motion="reduced"] .interop-dialog { animation: none; }
-@keyframes interop-scrim-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes interop-dialog-appear {
-  from { opacity: 0; transform: translateY(9px) scale(.99); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+.interop-fade-enter-active {
+  transition: opacity var(--panel-enter-time) ease;
+}
+.interop-fade-leave-active {
+  transition: opacity var(--panel-exit-time) ease;
+}
+.interop-fade-enter-active .interop-dialog {
+  transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
+}
+.interop-fade-leave-active .interop-dialog {
+  transition: opacity var(--panel-exit-time) var(--motion-ease), transform var(--panel-exit-time) var(--motion-ease);
+}
+.interop-fade-enter-from,
+.interop-fade-leave-to {
+  opacity: 0;
+}
+.interop-fade-enter-from .interop-dialog {
+  opacity: 0;
+  transform: translateY(9px) scale(.99);
+}
+.interop-fade-leave-to .interop-dialog {
+  opacity: 0;
+  transform: translateY(4px) scale(.99);
+}
+[data-motion="reduced"] .interop-fade-enter-active,
+[data-motion="reduced"] .interop-fade-leave-active,
+[data-motion="reduced"] .interop-fade-enter-active .interop-dialog,
+[data-motion="reduced"] .interop-fade-leave-active .interop-dialog {
+  transition: none;
 }
 .interop-header {
   display: flex;
@@ -397,6 +447,7 @@ onMounted(() => {
   gap: 14px;
   padding: 16px 18px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 .interop-row-2 {
@@ -483,5 +534,19 @@ onMounted(() => {
   gap: 8px;
   padding: 11px 18px 14px;
   border-top: 1px solid var(--ui-line-subtle);
+}
+@media (max-width: 760px) {
+  .interop-field select,
+  .interop-field input,
+  .interop-field textarea,
+  .interop-mermaid-head select { font-size: 16px; }
+}
+@media (max-width: 520px) {
+  .interop-scrim { padding: 12px; }
+  .interop-header { flex-wrap: wrap; gap: 8px; padding: 11px 14px 10px; }
+  .interop-body { padding: 14px; }
+  .interop-row-2,
+  .interop-grid { grid-template-columns: 1fr; }
+  .interop-mermaid-card { flex-direction: column; align-items: stretch; }
 }
 </style>

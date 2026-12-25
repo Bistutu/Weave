@@ -85,9 +85,47 @@ function placePopover() {
   const left = bounds.left
   const below = bounds.bottom + 6
   const above = bounds.top - height - 6
-  const top = below + height <= vh - 8 ? below : above
-  el.style.left = Math.max(8, Math.min(left, vw - width - 8)) + 'px'
-  el.style.top = Math.max(8, Math.min(top, vh - height - 8)) + 'px'
+  const openDown = below + height <= vh - 8
+  const top = openDown ? below : above
+  const clampedLeft = Math.max(8, Math.min(left, vw - width - 8))
+  const clampedTop = Math.max(8, Math.min(top, vh - height - 8))
+  el.style.left = clampedLeft + 'px'
+  el.style.top = clampedTop + 'px'
+  const originX = Math.max(12, Math.min(width - 12, bounds.left + bounds.width / 2 - clampedLeft))
+  el.style.transformOrigin = `${Math.round(originX)}px ${openDown ? 'top' : 'bottom'}`
+  el.style.setProperty('--menu-enter-y', openDown ? '-4px' : '4px')
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('close')
+    return
+  }
+  if (event.key === 'Tab') {
+    const focusables = [...(panel.value?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    ) ?? [])]
+    if (!focusables.length) {
+      event.preventDefault()
+      emit('close')
+      return
+    }
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    const active = document.activeElement
+    if (event.shiftKey) {
+      if (active === first || !panel.value?.contains(active)) {
+        event.preventDefault()
+        last.focus({ preventScroll: true })
+      }
+    } else if (active === last || !panel.value?.contains(active)) {
+      event.preventDefault()
+      first.focus({ preventScroll: true })
+    }
+  }
 }
 
 onMounted(() => {
@@ -136,49 +174,51 @@ function submitCustom() {
 <template>
   <div class="ui-menu-host">
     <Teleport to="body">
-      <div ref="panel" class="mark-popover" role="dialog" :aria-label="t('重要等级与表情标记')"
-        @contextmenu.prevent @keydown.esc.stop.prevent="emit('close')">
-        <div class="mark-quick-bar" role="group" :aria-label="t('快捷表情标记')">
-          <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="mark-emoji-btn"
-            :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
-            :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
-            @click="pickMarker(emoji)">{{ emoji }}</button>
-          <button type="button" class="mark-expand-btn" :aria-expanded="expanded"
-            :title="t(expanded ? '收起更多表情' : '更多表情')" :aria-label="t(expanded ? '收起更多表情' : '更多表情')"
-            @click="expanded = !expanded">
-            <Icon name="down" :size="13" :class="{ rotated: expanded }" />
-          </button>
-        </div>
-
-        <div class="mark-priority-row" role="group" :aria-label="t('重要等级')">
-          <span class="mark-section-label">{{ t('重要等级') }}</span>
-          <div class="mark-priority-pills">
-            <button type="button" class="mark-prio-btn" data-priority="none"
-              :aria-pressed="!task.priority" :disabled="changing" @click="pickPriority('')">{{ t('无') }}</button>
-            <button v-for="level in priorities" :key="level" type="button" class="mark-prio-btn"
-              :data-priority="level" :aria-pressed="task.priority === level" :disabled="changing"
-              @click="pickPriority(level)">{{ t(priorityLabels[level]) }}</button>
+      <Transition name="task-menu" appear>
+        <div ref="panel" class="mark-popover" role="dialog" :aria-label="t('重要等级与表情标记')"
+          @contextmenu.prevent @keydown="onKeydown">
+          <div class="mark-quick-bar" role="group" :aria-label="t('快捷表情标记')">
+            <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="mark-emoji-btn"
+              :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
+              :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
+              @click="pickMarker(emoji)">{{ emoji }}</button>
+            <button type="button" class="mark-expand-btn" :aria-expanded="expanded"
+              :title="t(expanded ? '收起更多表情' : '更多表情')" :aria-label="t(expanded ? '收起更多表情' : '更多表情')"
+              @click="expanded = !expanded">
+              <Icon name="down" :size="13" :class="{ rotated: expanded }" />
+            </button>
           </div>
-        </div>
 
-        <div v-if="expanded" class="mark-catalog">
-          <div v-for="group in markerGroups" :key="group.label" class="mark-group">
-            <span class="mark-group-label">{{ t(group.label) }}</span>
-            <div class="mark-grid">
-              <button v-for="emoji in group.items" :key="emoji" type="button" class="mark-emoji-btn"
-                :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
-                :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
-                @click="pickMarker(emoji)">{{ emoji }}</button>
+          <div class="mark-priority-row" role="group" :aria-label="t('重要等级')">
+            <span class="mark-section-label">{{ t('重要等级') }}</span>
+            <div class="mark-priority-pills">
+              <button type="button" class="mark-prio-btn" data-priority="none"
+                :aria-pressed="!task.priority" :disabled="changing" @click="pickPriority('')">{{ t('无') }}</button>
+              <button v-for="level in priorities" :key="level" type="button" class="mark-prio-btn"
+                :data-priority="level" :aria-pressed="task.priority === level" :disabled="changing"
+                @click="pickPriority(level)">{{ t(priorityLabels[level]) }}</button>
             </div>
           </div>
-          <form class="mark-custom-form" @submit.prevent="submitCustom">
-            <input v-model="customInput" type="text" maxlength="16" :aria-label="t('自定义表情')"
-              :placeholder="t('输入或粘贴自定义表情…')" :disabled="changing">
-            <button type="submit" class="button quiet" :disabled="!canAddCustom">{{ t('添加') }}</button>
-          </form>
-          <p v-if="atLimit" class="mark-limit-hint" role="status">{{ t('已达上限（{max} 个），点击已选表情可移除', { max: maxTaskMarkers }) }}</p>
+
+          <div v-if="expanded" class="mark-catalog">
+            <div v-for="group in markerGroups" :key="group.label" class="mark-group">
+              <span class="mark-group-label">{{ t(group.label) }}</span>
+              <div class="mark-grid">
+                <button v-for="emoji in group.items" :key="emoji" type="button" class="mark-emoji-btn"
+                  :aria-pressed="markerSet.has(emoji)" :disabled="changing || (!markerSet.has(emoji) && atLimit)"
+                  :title="t(markerSet.has(emoji) ? '移除' : '添加') + ' ' + emoji"
+                  @click="pickMarker(emoji)">{{ emoji }}</button>
+              </div>
+            </div>
+            <form class="mark-custom-form" @submit.prevent="submitCustom">
+              <input v-model="customInput" type="text" maxlength="16" :aria-label="t('自定义表情')"
+                :placeholder="t('输入或粘贴自定义表情…')" :disabled="changing">
+              <button type="submit" class="button quiet" :disabled="!canAddCustom">{{ t('添加') }}</button>
+            </form>
+            <p v-if="atLimit" class="mark-limit-hint" role="status">{{ t('已达上限（{max} 个），点击已选表情可移除', { max: maxTaskMarkers }) }}</p>
+          </div>
         </div>
-      </div>
+      </Transition>
     </Teleport>
   </div>
 </template>
@@ -190,14 +230,28 @@ function submitCustom() {
   width: min(286px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
   overflow: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: var(--ui-scrollbar) transparent;
   padding: 8px;
   border: 1px solid var(--ui-line);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-menu);
   display: grid;
   gap: 8px;
+}
+.mark-popover.task-menu-enter-active {
+  transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease);
+}
+.mark-popover.task-menu-leave-active {
+  transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease;
+  pointer-events: none;
+}
+.mark-popover.task-menu-enter-from,
+.mark-popover.task-menu-leave-to {
+  opacity: 0;
+  transform: translate3d(0, var(--menu-enter-y, -4px), 0) scale(.97);
 }
 .mark-quick-bar {
   display: flex;
@@ -224,6 +278,7 @@ function submitCustom() {
 .mark-emoji-btn:active:not(:disabled) { transform: scale(.92); }
 .mark-emoji-btn[aria-pressed="true"] {
   background: var(--ui-selection);
+  border-color: var(--ui-brand);
   border-color: color-mix(in srgb, var(--ui-brand) 36%, transparent);
 }
 .mark-emoji-btn:disabled { opacity: .42; cursor: not-allowed; }
@@ -255,9 +310,10 @@ function submitCustom() {
   color: var(--ui-muted);
   font-size: 11.5px;
   font-weight: 600;
-  transition: background-color var(--status-time) ease, border-color var(--status-time) ease;
+  transition: background-color var(--status-time) ease, border-color var(--status-time) ease, transform .12s var(--motion-ease);
 }
 .mark-prio-btn:hover:not(:disabled) { background: var(--ui-hover); color: var(--ui-ink); }
+.mark-prio-btn:active:not(:disabled) { transform: scale(.96); }
 .mark-prio-btn[data-priority="urgent"] { color: var(--ui-prio-urgent); background: var(--ui-prio-urgent-bg); }
 .mark-prio-btn[data-priority="high"] { color: var(--ui-prio-high); background: var(--ui-prio-high-bg); }
 .mark-prio-btn[data-priority="medium"] { color: var(--ui-prio-medium); background: var(--ui-prio-medium-bg); }
@@ -269,6 +325,7 @@ function submitCustom() {
 .mark-prio-btn[data-priority="none"][aria-pressed="true"] {
   background: var(--ui-selection);
   color: var(--ui-brand);
+  border-color: var(--ui-brand);
   border-color: color-mix(in srgb, var(--ui-brand) 42%, transparent);
 }
 .mark-catalog {
@@ -302,4 +359,19 @@ function submitCustom() {
 }
 .mark-custom-form .button { min-height: 29px; padding: 0 9px; font-size: 12px; flex: none; }
 .mark-limit-hint { margin: 0; color: var(--ui-muted); font-size: 11px; }
+[data-motion="reduced"] .mark-popover,
+[data-motion="reduced"] .mark-emoji-btn,
+[data-motion="reduced"] .mark-expand-btn,
+[data-motion="reduced"] .mark-expand-btn svg,
+[data-motion="reduced"] .mark-prio-btn {
+  animation: none;
+  transition: none;
+}
+[data-motion="reduced"] .mark-emoji-btn:active:not(:disabled),
+[data-motion="reduced"] .mark-prio-btn:active:not(:disabled) {
+  transform: none;
+}
+@media (max-width: 760px) {
+  .mark-custom-form input { font-size: 16px; }
+}
 </style>

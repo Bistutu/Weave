@@ -182,7 +182,7 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
   margin: 0;
   padding: 10px 12px;
   border: 1px solid var(--ui-line-subtle);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-surface-subtle);
   text-align: center;
 }
@@ -203,6 +203,7 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
 }
 .shortcut-map strong {
   grid-area: 2 / 2;
+  border-color: var(--ui-brand);
   border-color: color-mix(in srgb, var(--ui-brand) 28%, transparent);
   background: var(--ui-selection);
   color: var(--ui-brand);
@@ -223,7 +224,7 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
   display: grid;
   margin: 0;
   border: 1px solid var(--ui-line-subtle);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-surface-subtle);
   overflow: hidden;
 }
@@ -257,8 +258,9 @@ const groups: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
   min-width: 22px;
   padding: 2px 6px;
   border: 1px solid var(--ui-line);
-  border-radius: 5px;
+  border-radius: var(--ui-radius-xs);
   background: var(--ui-paper);
+  box-shadow: 0 1px 0 var(--ui-line-subtle);
   color: var(--ui-ink);
   font-size: 11px;
   font-weight: 560;

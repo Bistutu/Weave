@@ -105,7 +105,7 @@ export function tryPulseLinks(
 <script setup lang="ts">
 import Icon from './Icon.vue'
 import { taskState } from './completion.ts'
-import { statusLabels } from './model.ts'
+import { priorityLabels, statusLabels } from './model.ts'
 import { t } from './locale'
 import type { TaskIndex } from './model.ts'
 
@@ -118,16 +118,27 @@ function stateFor(ghost: Ghost) {
 
 <template>
   <div v-for="ghost in ghosts" :key="ghost.node.topic.key" class="mind-mark mind-ghost" aria-hidden="true"
-    :class="{ 'mind-lane': ghost.node.progress }" :data-color="ghost.node.topic.project?.color"
+    :class="{ 'mind-lane': ghost.node.progress }" :data-color="ghost.node.topic.project?.color" :data-side="ghost.node.side"
     :style="{ width: ghost.node.width+'px', height: ghost.node.height+'px',
       opacity: ghost.opacity, transform: 'translate('+ghost.x+'px,'+ghost.y+'px)' }">
     <div class="mind-node" :class="{ group: ghost.node.progress }" :data-state="stateFor(ghost)">
-      <span v-if="ghost.node.topic.task" class="mind-meta">
-        <span class="mind-state"><Icon :name="stateFor(ghost) || 'todo'" :size="14" />{{ t(statusLabels[stateFor(ghost)!]) }}</span>
-        <span v-if="ghost.node.topic.task.owner" class="node-owner">{{ ghost.node.topic.task.owner }}</span>
-      </span>
-      <span v-else class="project-glyph"><Icon name="project" :size="14" /></span>
-      <span class="mind-label">{{ ghost.node.topic.title }}</span>
+      <template v-if="ghost.node.topic.task">
+        <div class="mind-card-body" :class="{ 'has-sub': Boolean(ghost.node.topic.task.priority || ghost.node.topic.task.owner) }">
+          <span class="mind-check"><Icon :name="stateFor(ghost) || 'todo'" :size="14" /></span>
+          <span class="mind-meta">
+            <span class="mind-complete"><span class="mind-state">{{ t(statusLabels[stateFor(ghost)!]) }}</span></span>
+            <span v-if="ghost.node.topic.task.priority" class="mind-priority" :data-priority="ghost.node.topic.task.priority">{{ t(priorityLabels[ghost.node.topic.task.priority]) }}</span>
+            <span class="mind-meta-end">
+              <span v-if="ghost.node.topic.task.owner" class="node-owner">{{ ghost.node.topic.task.owner }}</span>
+            </span>
+          </span>
+          <span class="mind-label">{{ ghost.node.topic.title }}</span>
+        </div>
+      </template>
+      <template v-else>
+        <span class="project-glyph"><Icon name="project" :size="14" /></span>
+        <span class="mind-label">{{ ghost.node.topic.title }}</span>
+      </template>
     </div>
   </div>
 </template>

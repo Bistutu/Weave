@@ -81,7 +81,7 @@ func NewS3Adapter(opts S3Options) (*S3Adapter, error) {
 	}
 	client := opts.Client
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = newSyncHTTPClient()
 	}
 	nowFn := opts.Now
 	if nowFn == nil {

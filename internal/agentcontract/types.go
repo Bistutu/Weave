@@ -140,7 +140,7 @@ func DefaultLimits() Limits {
 		MaxImageBytes:               10 * 1024 * 1024,
 		MaxImagesPerTask:            8,
 		MaxImagePixels:              25_000_000,
-		SSERingSize:                 256,
+		SSERingSize:                 4096,
 		MaxHTTPJSONBytes:            512 * 1024,
 		MaxMCPResponseBytes:         32 * 1024 * 1024,
 	}

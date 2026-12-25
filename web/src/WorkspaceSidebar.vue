@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import Icon from './Icon.vue'
 import { filterLabels } from './model'
 import type { Project, ViewState } from './model'
@@ -17,6 +17,7 @@ const props = defineProps<{
   hasSnapshot: boolean
   hasMind: boolean
   inert: boolean
+  focusOnMount?: boolean
   project?: Project
   activeProjects: Project[]
   archivedProjects: Project[]
@@ -28,6 +29,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   toggleNavigation: []
+  focused: []
   switchView: [view: WorkspaceView]
   navigateScope: [filter: 'all' | 'ready' | 'blocked', projectId: number | null]
   editProject: []
@@ -38,12 +40,21 @@ const emit = defineEmits<{
   openHelp: []
 }>()
 
+const asideEl = ref<HTMLElement>()
 const archivedExpanded = ref(false)
 const sidebarToggleLabel = computed(() => t(props.sidebarDocked ? '取消固定侧栏' : '关闭工作区导航'))
+
+onMounted(() => {
+  if (!props.focusOnMount) return
+  emit('focused')
+  void nextTick(() => {
+    asideEl.value?.querySelector<HTMLElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true })
+  })
+})
 </script>
 
 <template>
-  <aside class="sidebar" id="workspace-navigation" :aria-label="t('工作区导航')" :inert="inert || undefined">
+  <aside ref="asideEl" class="sidebar" id="workspace-navigation" :aria-label="t('工作区导航')" :inert="inert || undefined">
     <div class="brand">
       <img src="/brand.svg" alt="" width="39" height="39">
       <strong>Weave</strong>
@@ -106,8 +117,9 @@ const sidebarToggleLabel = computed(() => t(props.sidebarDocked ? '取消固定�
           <div v-if="archivedExpanded" class="archived-projects-list">
             <div v-for="p in archivedProjects" :key="p.id" class="project-row">
               <button class="nav-item project-item archived-project-item" type="button"
+                aria-keyshortcuts="F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown"
                 :aria-current="project?.id === p.id ? 'page' : undefined" @click="emit('navigateScope', 'all', p.id)"
-                @contextmenu.prevent="emit('projectMenu', { project: p, e: $event })">
+                @contextmenu.prevent="emit('projectMenu', { project: p, e: $event })" @keydown="ctrl?.projectKey($event, p)">
                 <span class="project-glyph" :data-color="p.color"><Icon name="project" :size="13" /></span>
                 <span :title="p.name">{{ p.name }}</span>
                 <small>{{ counts.projects.get(p.id) ?? 0 }}</small>
@@ -123,7 +135,7 @@ const sidebarToggleLabel = computed(() => t(props.sidebarDocked ? '取消固定�
       <button type="button" class="nav-item" :title="t('设置') + ' · ' + shortcutLabel('CmdOrCtrl', ',')" @click="emit('openSettings')">
         <Icon name="settings" :size="16" /><span>{{ t('设置') }}</span>
       </button>
-      <button type="button" class="icon-button sidebar-help" :aria-label="t('导图快捷键')" :title="t('导图快捷键') + ' · ?'"
+      <button type="button" class="icon-button sidebar-help" :aria-label="t('快捷键指南')" :title="t('快捷键指南') + ' · ?'"
         @click="emit('openHelp')"><Icon name="keys" :size="16" /></button>
     </div>
   </aside>

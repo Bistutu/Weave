@@ -1,0 +1,41 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: "✨ Features"
+      labels:
+        - feature
+        - enhancement
+        - feat
+    - title: "🎨 UX & Motion"
+      labels:
+        - ux
+        - ui
+        - design
+        - motion
+        - accessibility
+        - a11y
+    - title: "⚡ Performance"
+      labels:
+        - performance
+        - perf
+    - title: "🐛 Bug Fixes"
+      labels:
+        - bug
+        - fix
+        - bugfix
+        - security
+    - title: "🧪 Testing & CI"
+      labels:
+        - test
+        - testing
+        - ci
+        - qa
+        - release
+    - title: "🔧 Maintenance"
+      labels:
+        - "*"

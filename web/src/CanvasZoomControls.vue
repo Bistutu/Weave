@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { maximumCanvasZoom, minimumCanvasZoom } from './canvasZoom'
-import { shortcutLabel } from './shortcuts'
+import { isComposing, shortcutLabel } from './shortcuts'
 import { t } from './locale'
 
 const props = defineProps<{ zoom: number; request?: { focus?: () => boolean }; overviewOpen?: boolean }>()
@@ -22,6 +22,12 @@ function dismiss() {
   if (choosing.value) { closePresets(); return }
   emit('dismiss')
 }
+function onPanelKeydown(event: KeyboardEvent) {
+  if (isComposing(event) || event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  dismiss()
+}
 function selectPreset(value: number) {
   closePresets()
   emit('set', value / 100)
@@ -31,7 +37,7 @@ function fit() {
   emit('fit')
 }
 function onPresetsKeydown(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return
+  if (isComposing(event)) return
   const k = event.key
   if (k === 'Tab') {
     event.preventDefault()
@@ -72,7 +78,7 @@ watch(() => props.request, req => {
 
 <template>
   <div ref="panel" class="mind-zoom" :class="{ active: choosing }" role="group" :aria-label="t('画布缩放')"
-    @keydown.esc.stop.prevent="dismiss">
+    @keydown="onPanelKeydown">
     <button class="icon-button" type="button" :aria-label="t('缩小导图')" :title="t('缩小') + ' · ' + shortcutLabel('CmdOrCtrl', '-')"
       :disabled="zoom <= minimumCanvasZoom" @click="emit('step', -.15)"><Icon name="minus" :size="14" /></button>
     <button ref="picker" class="zoom-picker" type="button" :aria-label="t('选择缩放比例')" aria-describedby="canvas-zoom-percent"
@@ -114,14 +120,20 @@ watch(() => props.request, req => {
   gap: 1px;
   padding: 2px 3px;
   border: 1px solid var(--ui-line-subtle);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--ui-paper) 86%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--ui-ink) 5%, transparent);
+  border-radius: var(--ui-radius-menu, var(--ui-radius-control));
+  background: var(--ui-paper);
+  box-shadow: var(--ui-shadow-menu);
   color: var(--ui-muted);
   opacity: .92;
   transition: opacity var(--status-time) ease, border-color var(--status-time) ease;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mind-zoom {
+    background: color-mix(in srgb, var(--ui-paper) 86%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--ui-ink) 5%, transparent);
+  }
 }
 .mind-zoom:hover, .mind-zoom:focus-within, .mind-zoom.active {
   opacity: 1;
@@ -134,7 +146,7 @@ watch(() => props.request, req => {
 .mind-zoom > button {
   min-height: 27px;
   min-width: 27px;
-  border-radius: 7px;
+  border-radius: var(--ui-radius-sm);
   color: inherit;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
@@ -157,7 +169,7 @@ watch(() => props.request, req => {
   gap: 4px;
   padding: 0 6px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--ui-radius-sm);
   background: transparent;
 }
 .mind-zoom .zoom-picker { min-width: 56px; color: var(--ui-ink-secondary); font-weight: 560; }

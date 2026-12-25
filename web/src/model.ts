@@ -176,6 +176,7 @@ export interface TaskIndex {
   dependents: Map<number, Task[]>
   pending: Map<number, Task[]>
   structureRev?: number
+  geometryRev?: number
   completionRev?: number
   depsRev?: number
   metaRev?: number
@@ -241,7 +242,7 @@ export function activeAgentCountFromIndex(index: TaskIndex, projectIndex: Readon
   return count
 }
 
-export function indexTasksWithRevs(tasks: Task[], revs: { structureRev: number; completionRev: number; depsRev: number; metaRev: number; contentRev: number }): TaskIndex {
+export function indexTasksWithRevs(tasks: Task[], revs: { structureRev: number; geometryRev?: number; completionRev: number; depsRev: number; metaRev: number; contentRev: number }): TaskIndex {
   const byId = new Map<number, Task>(), completed = new Map<number, number>(), activeAgentIds = new Set<number>()
   for (const task of tasks) {
     byId.set(task.id, task)
@@ -271,7 +272,7 @@ export function indexTasksWithRevs(tasks: Task[], revs: { structureRev: number; 
     if (unfinished) { pending.set(task.id, unfinished); blocked++ }
     else if (!complete && task.status === 'todo') ready++
   }
-  const result: TaskIndex = { tasks: byId, completed, dependents, pending, ...revs }
+  const result: TaskIndex = { tasks: byId, completed, dependents, pending, ...revs, geometryRev: revs.geometryRev ?? revs.structureRev }
   indexInternals.set(result, { branches, activeAgentIds, counts: { all: tasks.length, ready, blocked, projects: projectCounts }, tasksRef: tasks })
   return result
 }
@@ -280,7 +281,7 @@ let nextFullRev = 0
 
 export function indexTasks(tasks: Task[]): TaskIndex {
   const rev = ++nextFullRev
-  return indexTasksWithRevs(tasks, { structureRev: rev, completionRev: rev, depsRev: rev, metaRev: rev, contentRev: rev })
+  return indexTasksWithRevs(tasks, { structureRev: rev, geometryRev: rev, completionRev: rev, depsRev: rev, metaRev: rev, contentRev: rev })
 }
 
 export const filters = ['all', 'ready', 'doing', 'waiting', 'review', 'blocked', 'done'] as const

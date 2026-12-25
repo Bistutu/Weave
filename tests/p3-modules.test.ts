@@ -360,6 +360,23 @@ test('roadmapShareExport builds self-contained offline HTML with strict escaping
   assert.match(htmlEn, /lang="en" data-theme="dark"/)
   assert.match(htmlEn, /Read-Only Roadmap Snapshot/)
   assert.match(htmlEn, /data-show="true"/)
+  assert.match(htmlEn, /--ui-done-title:#385445/)
+  assert.match(htmlEn, /--ui-done-title:#9ad6b6/)
+  assert.match(htmlEn, /--ui-on-brand:#0e131b/)
+  assert.match(htmlEn, /\.task-row\[data-state="done"\] \.task-title\{color:var\(--ui-done-title\)\}/)
+
+  // CSS-injection values in ExportPalette safely fall back to canonical ui-tokens.css values
+  const htmlSafe = renderRoadmapShareHtml({
+    title: 'Sanitized',
+    tasks: [],
+    graph: outline([], []),
+    scene: layoutOutline(outline([], []), new Set()),
+    index: indexTasks([]),
+    palette: { ...testPalette, brand: '#fff;}body{display:none' },
+    theme: 'light',
+  })
+  assert.equal(htmlSafe.includes('body{display:none'), false)
+  assert.match(htmlSafe, /--ui-brand:#324e78/)
 
   // Branch-focused graph where root is a task
   const branchGraph = outline([sampleProjects[0]], sampleTasks, { branch: 1 })

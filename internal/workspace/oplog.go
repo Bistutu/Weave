@@ -448,6 +448,85 @@ func (s *Store) ListOpLog(ctx context.Context, afterSeq int64, limit int) ([]OpL
 	return out, rows.Err()
 }
 
+// ListClientOpLogAfter returns op_log entries authored by clientID with seq > afterSeq
+// using the op_log_by_client(client_id, seq) index.
+func (s *Store) ListClientOpLogAfter(ctx context.Context, clientID string, afterSeq int64) ([]OpLogEntry, error) {
+	rows, err := s.reader().QueryContext(ctx, `SELECT seq, op_id, client_id, entity_type, entity_id, action, payload, vclock, created_at
+		FROM op_log WHERE client_id = ? AND seq > ? ORDER BY seq ASC`, clientID, afterSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]OpLogEntry, 0)
+	for rows.Next() {
+		var e OpLogEntry
+		if err := rows.Scan(&e.Seq, &e.OpID, &e.ClientID, &e.EntityType, &e.EntityID, &e.Action, &e.Payload, &e.VClock, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// SyncLocalOpSummary returns total op count, max seq, and pending own-client op count
+// in one read-only transaction without scanning payloads.
+func (s *Store) SyncLocalOpSummary(ctx context.Context, clientID string, syncedSeq int64) (totalOps, maxSeq, pendingOps int64, err error) {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, "SELECT count(*), COALESCE(MAX(seq), 0) FROM op_log").Scan(&totalOps, &maxSeq); err != nil {
+		return 0, 0, 0, err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM op_log WHERE client_id = ? AND seq > ?", clientID, syncedSeq).Scan(&pendingOps); err != nil {
+		return 0, 0, 0, err
+	}
+	return totalOps, maxSeq, pendingOps, tx.Commit()
+}
+
+// FilterExistingOpIDs checks which opIDs already exist in op_log using the UNIQUE op_id index.
+func (s *Store) FilterExistingOpIDs(ctx context.Context, opIDs []string) (map[string]bool, error) {
+	existing := make(map[string]bool)
+	if len(opIDs) == 0 {
+		return existing, nil
+	}
+	for start := 0; start < len(opIDs); start += depQueryChunkSize {
+		end := min(start+depQueryChunkSize, len(opIDs))
+		chunk := opIDs[start:end]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		rows, err := s.reader().QueryContext(ctx, "SELECT op_id FROM op_log WHERE op_id IN ("+ph+")", args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			existing[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return existing, nil
+}
+
+// WorkspaceRevision returns the current global workspace revision from workspace_meta.
+func (s *Store) WorkspaceRevision(ctx context.Context) (int64, error) {
+	var rev int64
+	err := s.reader().QueryRowContext(ctx, "SELECT revision FROM workspace_meta").Scan(&rev)
+	return rev, err
+}
+
 // CountOpLog returns the total number of op_log entries and the highest seq.
 func (s *Store) CountOpLog(ctx context.Context) (total int64, maxSeq int64, err error) {
 	err = s.reader().QueryRowContext(ctx, "SELECT count(*), COALESCE(MAX(seq), 0) FROM op_log").Scan(&total, &maxSeq)
@@ -461,8 +540,61 @@ func (s *Store) CountPendingLocalOps(ctx context.Context, clientID string, synce
 	return count, err
 }
 
+type opProjectUpsertPayload struct {
+	UID      string `json:"uid"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Color    string `json:"color"`
+	Archived bool   `json:"archived"`
+	Position int64  `json:"position"`
+}
+
+type opProjectDeletePayload struct {
+	UID string `json:"uid"`
+	ID  int64  `json:"id"`
+}
+
+type opTaskUpsertPayload struct {
+	UID                string                `json:"uid"`
+	ID                 int64                 `json:"id"`
+	ProjectUID         string                `json:"projectUid"`
+	ParentUID          string                `json:"parentUid"`
+	SortKey            string                `json:"sortKey"`
+	Position           int64                 `json:"position"`
+	Title              string                `json:"title"`
+	Status             string                `json:"status"`
+	Priority           string                `json:"priority"`
+	Markers            []string              `json:"markers"`
+	Owner              string                `json:"owner"`
+	Notes              string                `json:"notes"`
+	Link               string                `json:"link"`
+	Links              []TaskLink            `json:"links"`
+	Tags               []string              `json:"tags"`
+	AcceptanceCriteria []AcceptanceCriterion `json:"acceptanceCriteria"`
+	FocusSeconds       int64                 `json:"focusSeconds"`
+	CreatedAt          string                `json:"createdAt"`
+	UpdatedAt          string                `json:"updatedAt"`
+	CompletedAt        string                `json:"completedAt"`
+	DueAt              string                `json:"dueAt"`
+	DeferUntil         string                `json:"deferUntil"`
+	RecurrenceRule     string                `json:"recurrenceRule"`
+	Dependencies       []DepSyncRef          `json:"dependencies"`
+	Images             []ImageSyncRef        `json:"images"`
+}
+
+type opTaskDeletePayload struct {
+	UID       string `json:"uid"`
+	ID        int64  `json:"id"`
+	ParentUID string `json:"parentUid"`
+}
+
+type entityUIDKey struct {
+	typ string
+	id  int64
+}
+
 // recordChangeOpsTx writes compact op_log entries for committed workspace changes
-// inside the same SQLite transaction.
+// inside the same SQLite transaction using typed structs and prepared statements.
 func (s *Store) recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change) error {
 	if change.Replayed {
 		return nil
@@ -479,23 +611,57 @@ func (s *Store) recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change
 	if err != nil {
 		return err
 	}
-	uidCache := make(map[string]string, len(change.Tasks)*2+len(change.Projects)+2)
+
+	uidSelStmt, err := tx.PrepareContext(ctx, "SELECT value FROM sync_state WHERE key = ?")
+	if err != nil {
+		return err
+	}
+	defer uidSelStmt.Close()
+	uidSetStmt, err := tx.PrepareContext(ctx, "INSERT OR REPLACE INTO sync_state(key, value) VALUES (?, ?)")
+	if err != nil {
+		return err
+	}
+	defer uidSetStmt.Close()
+	opInsStmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO op_log
+		(op_id, client_id, entity_type, entity_id, action, payload, vclock, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer opInsStmt.Close()
+
+	uidCache := make(map[entityUIDKey]string, len(change.Tasks)*2+len(change.Projects)+2)
 	getUID := func(entityType string, localID int64) (string, error) {
-		k := entityType + ":" + strconv.FormatInt(localID, 10)
+		k := entityUIDKey{typ: entityType, id: localID}
 		if u, ok := uidCache[k]; ok {
 			return u, nil
 		}
-		u, err := ensureEntityUIDTx(ctx, tx, clientID, entityType, localID)
-		if err != nil {
+		idStr := strconv.FormatInt(localID, 10)
+		uidKey := "uid:" + entityType + ":" + idStr
+		var uid string
+		err := uidSelStmt.QueryRowContext(ctx, uidKey).Scan(&uid)
+		if err == nil && uid != "" {
+			uidCache[k] = uid
+			return uid, nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-		uidCache[k] = u
-		return u, nil
+		uid = clientID + ":" + entityType + ":" + idStr
+		if _, err := uidSetStmt.ExecContext(ctx, uidKey, uid); err != nil {
+			return "", err
+		}
+		if _, err := uidSetStmt.ExecContext(ctx, "local:"+entityType+":"+uid, idStr); err != nil {
+			return "", err
+		}
+		uidCache[k] = uid
+		return uid, nil
 	}
+
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	writeOp := func(entityType string, entityID int64, action string, payload any) error {
 		vc[clientID]++
-		opID := fmt.Sprintf("%s:%d", clientID, vc[clientID])
+		opID := clientID + ":" + strconv.FormatUint(vc[clientID], 10)
 		rawPayload, err := json.Marshal(payload)
 		if err != nil {
 			return err
@@ -510,10 +676,7 @@ func (s *Store) recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change
 			}
 			rawVC = string(b)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO op_log
-			(op_id, client_id, entity_type, entity_id, action, payload, vclock, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			opID, clientID, entityType, entityID, action, string(rawPayload), rawVC, now)
+		_, err = opInsStmt.ExecContext(ctx, opID, clientID, entityType, entityID, action, string(rawPayload), rawVC, now)
 		return err
 	}
 
@@ -522,13 +685,13 @@ func (s *Store) recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change
 		if err != nil {
 			return err
 		}
-		if err := writeOp("project", p.ID, "upsert", map[string]any{
-			"uid":      uid,
-			"id":       p.ID,
-			"name":     p.Name,
-			"color":    p.Color,
-			"archived": p.Archived,
-			"position": p.Position,
+		if err := writeOp("project", p.ID, "upsert", opProjectUpsertPayload{
+			UID:      uid,
+			ID:       p.ID,
+			Name:     p.Name,
+			Color:    p.Color,
+			Archived: p.Archived,
+			Position: p.Position,
 		}); err != nil {
 			return err
 		}
@@ -538,9 +701,9 @@ func (s *Store) recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change
 		if err != nil {
 			return err
 		}
-		if err := writeOp("project", change.RemovedProject, "delete", map[string]any{
-			"uid": uid,
-			"id":  change.RemovedProject,
+		if err := writeOp("project", change.RemovedProject, "delete", opProjectDeletePayload{
+			UID: uid,
+			ID:  change.RemovedProject,
 		}); err != nil {
 			return err
 		}
@@ -608,32 +771,32 @@ func (s *Store) recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change
 		if change.PreviousPlacement != nil || len(change.PreviousMoves) > 0 {
 			action = "move"
 		}
-		if err := writeOp("task", fullTask.ID, action, map[string]any{
-			"uid":                uid,
-			"id":                 fullTask.ID,
-			"projectUid":         projUID,
-			"parentUid":          parentUID,
-			"sortKey":            fullTask.SortKey,
-			"position":           fullTask.Position,
-			"title":              fullTask.Title,
-			"status":             fullTask.Status,
-			"priority":           fullTask.Priority,
-			"markers":            fullTask.Markers,
-			"owner":              fullTask.Owner,
-			"notes":              fullTask.Notes,
-			"link":               fullTask.Link,
-			"links":              fullTask.Links,
-			"tags":               fullTask.Tags,
-			"acceptanceCriteria": fullTask.AcceptanceCriteria,
-			"focusSeconds":       fullTask.FocusSeconds,
-			"createdAt":          fullTask.CreatedAt,
-			"updatedAt":          fullTask.UpdatedAt,
-			"completedAt":        fullTask.CompletedAt,
-			"dueAt":              fullTask.DueAt,
-			"deferUntil":         fullTask.DeferUntil,
-			"recurrenceRule":     fullTask.RecurrenceRule,
-			"dependencies":       depRefs,
-			"images":             imgRefs,
+		if err := writeOp("task", fullTask.ID, action, opTaskUpsertPayload{
+			UID:                uid,
+			ID:                 fullTask.ID,
+			ProjectUID:         projUID,
+			ParentUID:          parentUID,
+			SortKey:            fullTask.SortKey,
+			Position:           fullTask.Position,
+			Title:              fullTask.Title,
+			Status:             fullTask.Status,
+			Priority:           fullTask.Priority,
+			Markers:            fullTask.Markers,
+			Owner:              fullTask.Owner,
+			Notes:              fullTask.Notes,
+			Link:               fullTask.Link,
+			Links:              fullTask.Links,
+			Tags:               fullTask.Tags,
+			AcceptanceCriteria: fullTask.AcceptanceCriteria,
+			FocusSeconds:       fullTask.FocusSeconds,
+			CreatedAt:          fullTask.CreatedAt,
+			UpdatedAt:          fullTask.UpdatedAt,
+			CompletedAt:        fullTask.CompletedAt,
+			DueAt:              fullTask.DueAt,
+			DeferUntil:         fullTask.DeferUntil,
+			RecurrenceRule:     fullTask.RecurrenceRule,
+			Dependencies:       depRefs,
+			Images:             imgRefs,
 		}); err != nil {
 			return err
 		}
@@ -647,10 +810,10 @@ func (s *Store) recordChangeOpsTx(ctx context.Context, tx *sql.Tx, change Change
 		if err != nil {
 			return err
 		}
-		if err := writeOp("task", tid, "delete", map[string]any{
-			"uid":       uid,
-			"id":        tid,
-			"parentUid": "__DELETED__",
+		if err := writeOp("task", tid, "delete", opTaskDeletePayload{
+			UID:       uid,
+			ID:        tid,
+			ParentUID: "__DELETED__",
 		}); err != nil {
 			return err
 		}
@@ -829,9 +992,120 @@ func (s *Store) ReadAllTaskImagesRaw(ctx context.Context) ([]RawTaskImage, error
 	return out, rows.Err()
 }
 
+type queryRower interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func readBootstrapWatermark(ctx context.Context, q queryRower) (string, error) {
+	var rev, maxProj, maxTask, maxImg, imgCnt int64
+	err := q.QueryRowContext(ctx, `SELECT
+		(SELECT revision FROM workspace_meta),
+		(SELECT COALESCE(MAX(id), 0) FROM projects),
+		(SELECT COALESCE(MAX(id), 0) FROM tasks),
+		(SELECT COALESCE(MAX(id), 0) FROM task_images),
+		(SELECT count(*) FROM task_images)`).Scan(&rev, &maxProj, &maxTask, &maxImg, &imgCnt)
+	if err != nil {
+		return "", err
+	}
+	return strconv.FormatInt(rev, 10) + ":" +
+		strconv.FormatInt(maxProj, 10) + ":" +
+		strconv.FormatInt(maxTask, 10) + ":" +
+		strconv.FormatInt(maxImg, 10) + ":" +
+		strconv.FormatInt(imgCnt, 10), nil
+}
+
 // BootstrapOpLog ensures every existing project, task, and image in the store
 // has at least one op_log entry with stable UIDs before syncing.
+// In steady state, it verifies a 5-integer watermark in O(1) read-only time.
 func (s *Store) BootstrapOpLog(ctx context.Context) error {
+	// Fast path: check cached watermark + read-only anti-join before taking a write lock.
+	rtx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	mark, err := readBootstrapWatermark(ctx, rtx)
+	if err != nil {
+		rtx.Rollback()
+		return err
+	}
+	var savedMark string
+	err = rtx.QueryRowContext(ctx, "SELECT value FROM sync_state WHERE key = 'bootstrap_mark'").Scan(&savedMark)
+	if err == nil && savedMark == mark {
+		rtx.Rollback()
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		rtx.Rollback()
+		return err
+	}
+
+	var hasMissingProj, hasMissingTask bool
+	if err := rtx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM projects AS p
+		WHERE NOT EXISTS (SELECT 1 FROM op_log AS o WHERE o.entity_type = 'project' AND o.entity_id = p.id)
+	)`).Scan(&hasMissingProj); err != nil {
+		rtx.Rollback()
+		return err
+	}
+	if !hasMissingProj {
+		if err := rtx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM tasks AS t
+			WHERE NOT EXISTS (SELECT 1 FROM op_log AS o WHERE o.entity_type = 'task' AND o.entity_id = t.id)
+		)`).Scan(&hasMissingTask); err != nil {
+			rtx.Rollback()
+			return err
+		}
+	}
+	var imgRefreshTaskIDs []int64
+	if !hasMissingProj && !hasMissingTask {
+		// Only inspect tasks that actually carry images (0 rows when workspace has no images).
+		imgRows, err := rtx.QueryContext(ctx, "SELECT task_id, sha256 FROM task_images ORDER BY task_id, id")
+		if err != nil {
+			rtx.Rollback()
+			return err
+		}
+		byTask := make(map[int64][]string)
+		var taskOrder []int64
+		for imgRows.Next() {
+			var tid int64
+			var sha string
+			if err := imgRows.Scan(&tid, &sha); err != nil {
+				imgRows.Close()
+				rtx.Rollback()
+				return err
+			}
+			if _, ok := byTask[tid]; !ok {
+				taskOrder = append(taskOrder, tid)
+			}
+			byTask[tid] = append(byTask[tid], sha)
+		}
+		if err := imgRows.Err(); err != nil {
+			imgRows.Close()
+			rtx.Rollback()
+			return err
+		}
+		imgRows.Close()
+		for _, tid := range taskOrder {
+			var lastPayload string
+			err := rtx.QueryRowContext(ctx, "SELECT payload FROM op_log WHERE entity_type = 'task' AND entity_id = ? ORDER BY seq DESC LIMIT 1", tid).Scan(&lastPayload)
+			if err != nil {
+				imgRefreshTaskIDs = append(imgRefreshTaskIDs, tid)
+				continue
+			}
+			for _, sha := range byTask[tid] {
+				if sha == "" || !strings.Contains(lastPayload, sha) {
+					imgRefreshTaskIDs = append(imgRefreshTaskIDs, tid)
+					break
+				}
+			}
+		}
+	}
+	rtx.Rollback()
+
+	if !hasMissingProj && !hasMissingTask && len(imgRefreshTaskIDs) == 0 {
+		return s.SetSyncState(ctx, "bootstrap_mark", mark)
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -846,15 +1120,18 @@ func (s *Store) BootstrapOpLog(ctx context.Context) error {
 		return err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-
-	hasOp := func(entityType string, entityID int64) (bool, error) {
-		var exists bool
-		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM op_log WHERE entity_type = ? AND entity_id = ?)", entityType, entityID).Scan(&exists)
-		return exists, err
+	opStmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO op_log
+		(op_id, client_id, entity_type, entity_id, action, payload, vclock, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
 	}
+	defer opStmt.Close()
+
+	wroteAny := false
 	writeOp := func(entityType string, entityID int64, action string, payload any) error {
 		vc[clientID]++
-		opID := fmt.Sprintf("%s:%d", clientID, vc[clientID])
+		opID := clientID + ":" + strconv.FormatUint(vc[clientID], 10)
 		rawPayload, err := json.Marshal(payload)
 		if err != nil {
 			return err
@@ -869,78 +1146,88 @@ func (s *Store) BootstrapOpLog(ctx context.Context) error {
 			}
 			rawVC = string(b)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO op_log
-			(op_id, client_id, entity_type, entity_id, action, payload, vclock, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			opID, clientID, entityType, entityID, action, string(rawPayload), rawVC, now)
-		return err
+		if _, err := opStmt.ExecContext(ctx, opID, clientID, entityType, entityID, action, string(rawPayload), rawVC, now); err != nil {
+			return err
+		}
+		wroteAny = true
+		return nil
 	}
 
-	projects, err := readProjects(ctx, tx, false)
+	// 1. Bootstrap ONLY projects missing from op_log.
+	pRows, err := tx.QueryContext(ctx, `SELECT id, name, color, archived, version, position FROM projects AS p
+		WHERE NOT EXISTS (SELECT 1 FROM op_log AS o WHERE o.entity_type = 'project' AND o.entity_id = p.id)
+		ORDER BY p.position, p.id`)
 	if err != nil {
 		return err
 	}
-	for _, p := range projects {
-		exists, err := hasOp("project", p.ID)
-		if err != nil {
+	var missingProjs []Project
+	for pRows.Next() {
+		var p Project
+		var archivedInt int
+		if err := pRows.Scan(&p.ID, &p.Name, &p.Color, &archivedInt, &p.Version, &p.Position); err != nil {
+			pRows.Close()
 			return err
 		}
-		if exists {
-			continue
-		}
+		p.Archived = archivedInt != 0
+		missingProjs = append(missingProjs, p)
+	}
+	if err := pRows.Err(); err != nil {
+		pRows.Close()
+		return err
+	}
+	pRows.Close()
+	for _, p := range missingProjs {
 		uid, err := ensureEntityUIDTx(ctx, tx, clientID, "project", p.ID)
 		if err != nil {
 			return err
 		}
-		if err := writeOp("project", p.ID, "upsert", map[string]any{
-			"uid":      uid,
-			"id":       p.ID,
-			"name":     p.Name,
-			"color":    p.Color,
-			"archived": p.Archived,
-			"position": p.Position,
+		if err := writeOp("project", p.ID, "upsert", opProjectUpsertPayload{
+			UID:      uid,
+			ID:       p.ID,
+			Name:     p.Name,
+			Color:    p.Color,
+			Archived: p.Archived,
+			Position: p.Position,
 		}); err != nil {
 			return err
 		}
 	}
 
-	taskRows, err := tx.QueryContext(ctx, "SELECT "+taskDetailColumns+" FROM "+taskDetailJoin+" ORDER BY t.id")
+	// 2. Collect missing tasks + image-bearing tasks whose latest op_log entry lacks an attached image.
+	taskRows, err := tx.QueryContext(ctx, "SELECT "+taskDetailColumns+" FROM "+taskDetailJoin+`
+		WHERE NOT EXISTS (SELECT 1 FROM op_log AS o WHERE o.entity_type = 'task' AND o.entity_id = t.id)
+		   OR t.image_count > 0
+		ORDER BY t.id`)
 	if err != nil {
 		return err
 	}
-	var allTasks []Task
+	var candTasks []Task
 	for taskRows.Next() {
 		var t Task
 		if err := scanTaskV14(taskRows, &t, true); err != nil {
 			taskRows.Close()
 			return err
 		}
-		allTasks = append(allTasks, t)
+		candTasks = append(candTasks, t)
 	}
 	if err := taskRows.Err(); err != nil {
+		taskRows.Close()
 		return err
 	}
 	taskRows.Close()
 
-	for _, t := range allTasks {
-		exists, err := hasOp("task", t.ID)
-		if err != nil {
-			return err
-		}
-		if exists {
-			// Check if task has images added after its last op_log entry.
-			imgRefs, err := readTaskImageSyncRefsTx(ctx, tx, t.ID)
+	for _, t := range candTasks {
+		var imgRefs []ImageSyncRef
+		if t.ImageCount > 0 {
+			imgRefs, err = readTaskImageSyncRefsTx(ctx, tx, t.ID)
 			if err != nil {
 				return err
-			}
-			if len(imgRefs) == 0 {
-				continue
 			}
 			var lastPayload string
 			if err := tx.QueryRowContext(ctx, "SELECT payload FROM op_log WHERE entity_type = 'task' AND entity_id = ? ORDER BY seq DESC LIMIT 1", t.ID).Scan(&lastPayload); err == nil {
 				allPresent := true
 				for _, ir := range imgRefs {
-					if !strings.Contains(lastPayload, ir.SHA256) {
+					if ir.SHA256 == "" || !strings.Contains(lastPayload, ir.SHA256) {
 						allPresent = false
 						break
 					}
@@ -965,45 +1252,50 @@ func (s *Store) BootstrapOpLog(ctx context.Context) error {
 				return err
 			}
 		}
-		imgRefs, err := readTaskImageSyncRefsTx(ctx, tx, t.ID)
-		if err != nil {
-			return err
-		}
 		depRefs, err := readTaskDepSyncRefsTx(ctx, tx, clientID, t.ID)
 		if err != nil {
 			return err
 		}
-		if err := writeOp("task", t.ID, "upsert", map[string]any{
-			"uid":            uid,
-			"id":             t.ID,
-			"projectUid":     projUID,
-			"parentUid":      parentUID,
-			"sortKey":        t.SortKey,
-			"position":       t.Position,
-			"title":          t.Title,
-			"status":         t.Status,
-			"priority":       t.Priority,
-			"markers":        t.Markers,
-			"owner":          t.Owner,
-			"notes":          t.Notes,
-			"link":           t.Link,
-			"links":          t.Links,
-			"tags":               t.Tags,
-			"acceptanceCriteria": t.AcceptanceCriteria,
-			"focusSeconds":       t.FocusSeconds,
-			"createdAt":          t.CreatedAt,
-			"updatedAt":      t.UpdatedAt,
-			"completedAt":    t.CompletedAt,
-			"dueAt":          t.DueAt,
-			"deferUntil":     t.DeferUntil,
-			"recurrenceRule": t.RecurrenceRule,
-			"dependencies":   depRefs,
-			"images":         imgRefs,
+		if err := writeOp("task", t.ID, "upsert", opTaskUpsertPayload{
+			UID:                uid,
+			ID:                 t.ID,
+			ProjectUID:         projUID,
+			ParentUID:          parentUID,
+			SortKey:            t.SortKey,
+			Position:           t.Position,
+			Title:              t.Title,
+			Status:             t.Status,
+			Priority:           t.Priority,
+			Markers:            t.Markers,
+			Owner:              t.Owner,
+			Notes:              t.Notes,
+			Link:               t.Link,
+			Links:              t.Links,
+			Tags:               t.Tags,
+			AcceptanceCriteria: t.AcceptanceCriteria,
+			FocusSeconds:       t.FocusSeconds,
+			CreatedAt:          t.CreatedAt,
+			UpdatedAt:          t.UpdatedAt,
+			CompletedAt:        t.CompletedAt,
+			DueAt:              t.DueAt,
+			DeferUntil:         t.DeferUntil,
+			RecurrenceRule:     t.RecurrenceRule,
+			Dependencies:       depRefs,
+			Images:             imgRefs,
 		}); err != nil {
 			return err
 		}
 	}
-	if err := saveVClockTx(ctx, tx, vc); err != nil {
+	if wroteAny {
+		if err := saveVClockTx(ctx, tx, vc); err != nil {
+			return err
+		}
+	}
+	finalMark, err := readBootstrapWatermark(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO sync_state(key, value) VALUES ('bootstrap_mark', ?)", finalMark); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -1021,31 +1313,31 @@ type SyncedProject struct {
 
 // SyncedTask is the converged state of a task produced by internal/sync.
 type SyncedTask struct {
-	UID            string
-	ProjectUID     string
-	ParentUID      string
-	SortKey        string
-	Position       int64
-	Title          string
-	Status         string
-	Priority       string
-	Markers        []string
-	Owner          string
-	Notes          string
-	Link           string
+	UID                string
+	ProjectUID         string
+	ParentUID          string
+	SortKey            string
+	Position           int64
+	Title              string
+	Status             string
+	Priority           string
+	Markers            []string
+	Owner              string
+	Notes              string
+	Link               string
 	Links              []TaskLink
 	Tags               []string
 	AcceptanceCriteria []AcceptanceCriterion
 	FocusSeconds       int64
 	CreatedAt          string
-	UpdatedAt      string
-	CompletedAt    string
-	DueAt          string
-	DeferUntil     string
-	RecurrenceRule string
-	Dependencies   []DepSyncRef
-	Images         []SyncedImageBlob
-	Deleted        bool
+	UpdatedAt          string
+	CompletedAt        string
+	DueAt              string
+	DeferUntil         string
+	RecurrenceRule     string
+	Dependencies       []DepSyncRef
+	Images             []SyncedImageBlob
+	Deleted            bool
 }
 
 // SyncedImageBlob carries verified image bytes ready to attach locally.
@@ -1058,11 +1350,12 @@ type SyncedImageBlob struct {
 
 // SyncApplyPayload bundles all converged entities and remote ops to commit atomically.
 type SyncApplyPayload struct {
-	Projects   []SyncedProject
-	Tasks      []SyncedTask
-	RemoteOps  []OpLogEntry
-	MergedVC   map[string]uint64
-	SyncedSeq  int64
+	Projects        []SyncedProject
+	Tasks           []SyncedTask
+	RemoteOps       []OpLogEntry
+	MergedVC        map[string]uint64
+	SyncedSeq       int64
+	ExtraSyncStates map[string]string
 }
 
 // SyncApplyResult summarizes what changed locally during sync apply.
@@ -1664,15 +1957,19 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 		}
 	}
 
-	// 8. Save merged vclock & synced seq.
+	// 8. Save merged vclock, synced seq, extra sync markers, and updated bootstrap watermark.
 	if payload.MergedVC != nil {
 		if err := saveVClockTx(ctx, tx, payload.MergedVC); err != nil {
 			return SyncApplyResult{}, err
 		}
 	}
 	if payload.SyncedSeq > 0 {
-		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO sync_state(key, value) VALUES ('synced_seq', ?)",
-			strconv.FormatInt(payload.SyncedSeq, 10)); err != nil {
+		if _, err := syncBindStmt.ExecContext(ctx, "synced_seq", strconv.FormatInt(payload.SyncedSeq, 10)); err != nil {
+			return SyncApplyResult{}, err
+		}
+	}
+	for k, v := range payload.ExtraSyncStates {
+		if _, err := syncBindStmt.ExecContext(ctx, k, v); err != nil {
 			return SyncApplyResult{}, err
 		}
 	}
@@ -1689,7 +1986,336 @@ func (s *Store) ApplySyncedState(ctx context.Context, payload SyncApplyPayload) 
 			return SyncApplyResult{}, err
 		}
 	}
+	if mark, merr := readBootstrapWatermark(ctx, tx); merr == nil {
+		if _, err := syncBindStmt.ExecContext(ctx, "bootstrap_mark", mark); err != nil {
+			return SyncApplyResult{}, err
+		}
+	}
 	return res, tx.Commit()
+}
+
+// ApplySyncedTaskDeltas applies a small set of causally-dominating, non-structural
+// task updates in O(K) time without scanning the entire tasks table or dependencies table.
+// If any task is new, deleted, reparented, moved across projects, reordered, or carries
+// new images or unknown prerequisites, it rolls back cleanly and returns applied=false
+// so the caller falls back to full ApplySyncedState.
+func (s *Store) ApplySyncedTaskDeltas(ctx context.Context, tasks []SyncedTask, remoteOps []OpLogEntry, mergedVC map[string]uint64, syncedSeq int64, extraSyncStates map[string]string) (SyncApplyResult, bool, error) {
+	if len(tasks) == 0 {
+		return SyncApplyResult{}, false, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return SyncApplyResult{}, false, err
+	}
+	defer tx.Rollback()
+
+	lookupLocal := func(entityType, uid string) (int64, bool, error) {
+		var raw string
+		err := tx.QueryRowContext(ctx, "SELECT value FROM sync_state WHERE key = ?", "local:"+entityType+":"+uid).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, false, nil
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		id, perr := strconv.ParseInt(raw, 10, 64)
+		if perr != nil || id <= 0 {
+			return 0, false, nil
+		}
+		return id, true, nil
+	}
+
+	type curTaskRow struct {
+		projectID, parentID, position, focusSeconds int64
+		title, status, priority, rawMarkers, owner  string
+		rawTags, sortKey, createdAt, updatedAt      string
+		completedAt, dueAt, deferUntil, recRule     string
+		notes, link, rawLinks, rawCriteria          string
+	}
+	type plannedUpdate struct {
+		st          SyncedTask
+		localID     int64
+		projID      int64
+		cur         curTaskRow
+		desiredDeps map[int64]string
+	}
+
+	// Phase 1: validate ALL preconditions before mutating anything.
+	plans := make([]plannedUpdate, 0, len(tasks))
+	for _, st := range tasks {
+		if st.Deleted || len(st.Images) > 0 || st.ParentUID == "__DELETED__" {
+			return SyncApplyResult{}, false, nil
+		}
+		localID, ok, err := lookupLocal("task", st.UID)
+		if err != nil {
+			return SyncApplyResult{}, false, err
+		}
+		if !ok {
+			return SyncApplyResult{}, false, nil
+		}
+		projID, ok, err := lookupLocal("project", st.ProjectUID)
+		if err != nil {
+			return SyncApplyResult{}, false, err
+		}
+		if !ok {
+			return SyncApplyResult{}, false, nil
+		}
+		var cur curTaskRow
+		err = tx.QueryRowContext(ctx, `SELECT t.project_id, COALESCE(t.parent_id, 0), t.position, t.focus_seconds,
+			t.title, t.status, t.priority, t.markers, t.owner, t.tags, t.sort_key,
+			t.created_at, t.updated_at, t.completed_at, t.due_at, t.defer_until, t.recurrence_rule,
+			COALESCE(b.notes, ''), COALESCE(b.link, ''), COALESCE(b.links, '[]'), COALESCE(b.acceptance_criteria, '[]')
+			FROM tasks AS t LEFT JOIN task_bodies AS b ON b.task_id = t.id WHERE t.id = ?`, localID).
+			Scan(&cur.projectID, &cur.parentID, &cur.position, &cur.focusSeconds,
+				&cur.title, &cur.status, &cur.priority, &cur.rawMarkers, &cur.owner, &cur.rawTags, &cur.sortKey,
+				&cur.createdAt, &cur.updatedAt, &cur.completedAt, &cur.dueAt, &cur.deferUntil, &cur.recRule,
+				&cur.notes, &cur.link, &cur.rawLinks, &cur.rawCriteria)
+		if errors.Is(err, sql.ErrNoRows) {
+			return SyncApplyResult{}, false, nil
+		}
+		if err != nil {
+			return SyncApplyResult{}, false, err
+		}
+		if cur.projectID != projID {
+			return SyncApplyResult{}, false, nil
+		}
+		var expectedParent int64
+		if st.ParentUID != "" {
+			pid, pok, perr := lookupLocal("task", st.ParentUID)
+			if perr != nil {
+				return SyncApplyResult{}, false, perr
+			}
+			if !pok {
+				return SyncApplyResult{}, false, nil
+			}
+			expectedParent = pid
+		}
+		if cur.parentID != expectedParent {
+			return SyncApplyResult{}, false, nil
+		}
+		sortKey := st.SortKey
+		if sortKey == "" || ValidateSortKey(sortKey) != nil {
+			sortKey = "a0"
+		}
+		if cur.sortKey != sortKey {
+			return SyncApplyResult{}, false, nil
+		}
+		desiredDeps := make(map[int64]string, len(st.Dependencies))
+		for _, dep := range st.Dependencies {
+			prereqID, dok, derr := lookupLocal("task", dep.PrerequisiteUID)
+			if derr != nil {
+				return SyncApplyResult{}, false, derr
+			}
+			if !dok {
+				return SyncApplyResult{}, false, nil
+			}
+			if prereqID == localID {
+				continue
+			}
+			var prereqExists bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?)", prereqID).Scan(&prereqExists); err != nil {
+				return SyncApplyResult{}, false, err
+			}
+			if !prereqExists {
+				return SyncApplyResult{}, false, nil
+			}
+			k := dep.Kind
+			if validateDependencyKind(k) != nil {
+				k = DepKindBlocks
+			}
+			desiredDeps[prereqID] = k
+		}
+		plans = append(plans, plannedUpdate{
+			st:          st,
+			localID:     localID,
+			projID:      projID,
+			cur:         cur,
+			desiredDeps: desiredDeps,
+		})
+	}
+
+	// Phase 2: apply remote ops and O(K) task updates atomically.
+	var res SyncApplyResult
+	changed := false
+	touchedProjects := make(map[int64]struct{}, len(plans))
+
+	if len(remoteOps) > 0 {
+		opStmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO op_log
+			(op_id, client_id, entity_type, entity_id, action, payload, vclock, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return SyncApplyResult{}, false, err
+		}
+		for _, op := range remoteOps {
+			if _, err := opStmt.ExecContext(ctx,
+				op.OpID, op.ClientID, op.EntityType, op.EntityID, op.Action, op.Payload, op.VClock, op.CreatedAt); err != nil {
+				opStmt.Close()
+				return SyncApplyResult{}, false, err
+			}
+		}
+		opStmt.Close()
+	}
+
+	for _, p := range plans {
+		st, cur, localID := p.st, p.cur, p.localID
+		status := st.Status
+		if validateStatus(status) != nil {
+			status = "todo"
+		}
+		priority := st.Priority
+		if validatePriority(priority) != nil {
+			priority = ""
+		}
+		recRule := st.RecurrenceRule
+		if validateRecurrenceRule(recRule) != nil {
+			recRule = ""
+		}
+		createdAt := st.CreatedAt
+		if createdAt == "" {
+			createdAt = cur.createdAt
+		}
+		updatedAt := st.UpdatedAt
+		if updatedAt == "" {
+			updatedAt = createdAt
+		}
+		completedAt := st.CompletedAt
+		if status != "done" {
+			completedAt = ""
+		} else if completedAt == "" {
+			completedAt = updatedAt
+		}
+		rawMarkers := encodeMarkers(st.Markers)
+		rawTags := encodeTags(st.Tags)
+		rawLinks := encodeTaskLinks(st.Links)
+		rawCriteria := encodeAcceptanceCriteria(st.AcceptanceCriteria)
+		nextFocus := max(st.FocusSeconds, cur.focusSeconds)
+		bodyChanged := cur.notes != st.Notes || cur.link != st.Link || cur.rawLinks != rawLinks || cur.rawCriteria != rawCriteria
+
+		if cur.title != st.Title || cur.status != status || cur.priority != priority ||
+			cur.rawMarkers != rawMarkers || cur.owner != st.Owner || bodyChanged ||
+			cur.rawTags != rawTags || cur.focusSeconds != nextFocus ||
+			cur.dueAt != st.DueAt || cur.deferUntil != st.DeferUntil ||
+			cur.recRule != recRule || cur.completedAt != completedAt {
+			snippet, hasLinkInt, accTotal, accDone := recomputeTaskDenorm(st.Notes, st.Link, rawLinks, rawCriteria)
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET
+				title = ?, status = ?, priority = ?, markers = ?, owner = ?,
+				tags = ?, focus_seconds = ?, note_snippet = ?, has_link = ?, acceptance_total = ?, acceptance_done = ?,
+				updated_at = ?, completed_at = ?, due_at = ?, defer_until = ?, recurrence_rule = ?,
+				version = version + 1 WHERE id = ?`,
+				st.Title, status, priority, rawMarkers, st.Owner,
+				rawTags, nextFocus, snippet, hasLinkInt, accTotal, accDone,
+				updatedAt, completedAt, st.DueAt, st.DeferUntil, recRule, localID); err != nil {
+				return SyncApplyResult{}, false, err
+			}
+			if bodyChanged {
+				if err := upsertTaskBodyTx(ctx, tx, localID, st.Notes, st.Link, rawLinks, rawCriteria); err != nil {
+					return SyncApplyResult{}, false, err
+				}
+			}
+			oldText := taskSearchText{
+				title: cur.title, notes: cur.notes, owner: cur.owner,
+				rawMarkers: cur.rawMarkers, rawTags: cur.rawTags, link: cur.link, rawLinks: cur.rawLinks,
+			}
+			newText := taskSearchText{
+				title: st.Title, notes: st.Notes, owner: st.Owner,
+				rawMarkers: rawMarkers, rawTags: rawTags, link: st.Link, rawLinks: rawLinks,
+			}
+			if err := syncTaskSearchAndRefsTx(ctx, tx, s.fts5, localID, &oldText, newText); err != nil {
+				return SyncApplyResult{}, false, err
+			}
+			res.AppliedTasks++
+			touchedProjects[p.projID] = struct{}{}
+			changed = true
+		}
+
+		// Diff dependencies for this task only.
+		curDeps := make(map[int64]string)
+		dRows, err := tx.QueryContext(ctx, "SELECT prerequisite_id, kind FROM dependencies WHERE task_id = ?", localID)
+		if err != nil {
+			return SyncApplyResult{}, false, err
+		}
+		for dRows.Next() {
+			var pid int64
+			var k string
+			if err := dRows.Scan(&pid, &k); err != nil {
+				dRows.Close()
+				return SyncApplyResult{}, false, err
+			}
+			if k == "" {
+				k = DepKindBlocks
+			}
+			curDeps[pid] = k
+		}
+		if err := dRows.Err(); err != nil {
+			dRows.Close()
+			return SyncApplyResult{}, false, err
+		}
+		dRows.Close()
+
+		depsEqual := len(curDeps) == len(p.desiredDeps)
+		if depsEqual {
+			for pid, k := range p.desiredDeps {
+				if curDeps[pid] != k {
+					depsEqual = false
+					break
+				}
+			}
+		}
+		if !depsEqual {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM dependencies WHERE task_id = ?", localID); err != nil {
+				return SyncApplyResult{}, false, err
+			}
+			for pid, k := range p.desiredDeps {
+				if err := insertTypedEdge(ctx, tx, localID, pid, k); err != nil {
+					return SyncApplyResult{}, false, err
+				}
+			}
+			touchedProjects[p.projID] = struct{}{}
+			changed = true
+		}
+	}
+
+	if mergedVC != nil {
+		if err := saveVClockTx(ctx, tx, mergedVC); err != nil {
+			return SyncApplyResult{}, false, err
+		}
+	}
+	syncStmt, err := tx.PrepareContext(ctx, "INSERT OR REPLACE INTO sync_state(key, value) VALUES (?, ?)")
+	if err != nil {
+		return SyncApplyResult{}, false, err
+	}
+	defer syncStmt.Close()
+	if syncedSeq > 0 {
+		if _, err := syncStmt.ExecContext(ctx, "synced_seq", strconv.FormatInt(syncedSeq, 10)); err != nil {
+			return SyncApplyResult{}, false, err
+		}
+	}
+	for k, v := range extraSyncStates {
+		if _, err := syncStmt.ExecContext(ctx, k, v); err != nil {
+			return SyncApplyResult{}, false, err
+		}
+	}
+
+	if changed {
+		if err := tx.QueryRowContext(ctx, "UPDATE workspace_meta SET revision = revision + 1 RETURNING revision").Scan(&res.Revision); err != nil {
+			return SyncApplyResult{}, false, err
+		}
+		for pid := range touchedProjects {
+			if err := bumpProjectRevisionTx(ctx, tx, pid); err != nil {
+				return SyncApplyResult{}, false, err
+			}
+		}
+	} else {
+		if err := tx.QueryRowContext(ctx, "SELECT revision FROM workspace_meta").Scan(&res.Revision); err != nil {
+			return SyncApplyResult{}, false, err
+		}
+	}
+	if mark, merr := readBootstrapWatermark(ctx, tx); merr == nil {
+		if _, err := syncStmt.ExecContext(ctx, "bootstrap_mark", mark); err != nil {
+			return SyncApplyResult{}, false, err
+		}
+	}
+	return res, true, tx.Commit()
 }
 
 // JSONLProjectRecord is a canonical line in projects.jsonl.
@@ -1703,28 +2329,28 @@ type JSONLProjectRecord struct {
 
 // JSONLTaskRecord is a canonical line in tasks.jsonl.
 type JSONLTaskRecord struct {
-	ID             int64      `json:"id"`
-	ProjectID      int64      `json:"projectId"`
-	ParentID       int64      `json:"parentId,omitempty"`
-	SortKey        string     `json:"sortKey"`
-	Position       int64      `json:"position"`
-	Title          string     `json:"title"`
-	Status         string     `json:"status"`
-	Priority       string     `json:"priority,omitempty"`
-	Markers        []string   `json:"markers,omitempty"`
-	Owner          string     `json:"owner,omitempty"`
-	Notes          string     `json:"notes,omitempty"`
-	Link           string     `json:"link,omitempty"`
+	ID                 int64                 `json:"id"`
+	ProjectID          int64                 `json:"projectId"`
+	ParentID           int64                 `json:"parentId,omitempty"`
+	SortKey            string                `json:"sortKey"`
+	Position           int64                 `json:"position"`
+	Title              string                `json:"title"`
+	Status             string                `json:"status"`
+	Priority           string                `json:"priority,omitempty"`
+	Markers            []string              `json:"markers,omitempty"`
+	Owner              string                `json:"owner,omitempty"`
+	Notes              string                `json:"notes,omitempty"`
+	Link               string                `json:"link,omitempty"`
 	Links              []TaskLink            `json:"links,omitempty"`
 	Tags               []string              `json:"tags,omitempty"`
 	AcceptanceCriteria []AcceptanceCriterion `json:"acceptanceCriteria,omitempty"`
 	FocusSeconds       int64                 `json:"focusSeconds,omitempty"`
 	CreatedAt          string                `json:"createdAt,omitempty"`
-	UpdatedAt      string     `json:"updatedAt,omitempty"`
-	CompletedAt    string     `json:"completedAt,omitempty"`
-	DueAt          string     `json:"dueAt,omitempty"`
-	DeferUntil     string     `json:"deferUntil,omitempty"`
-	RecurrenceRule string     `json:"recurrenceRule,omitempty"`
+	UpdatedAt          string                `json:"updatedAt,omitempty"`
+	CompletedAt        string                `json:"completedAt,omitempty"`
+	DueAt              string                `json:"dueAt,omitempty"`
+	DeferUntil         string                `json:"deferUntil,omitempty"`
+	RecurrenceRule     string                `json:"recurrenceRule,omitempty"`
 }
 
 // JSONLDependencyRecord is a canonical line in dependencies.jsonl.
@@ -1856,6 +2482,8 @@ func (s *Store) ImportJSONLRecords(ctx context.Context, projects []JSONLProjectR
 
 		taskIDMap := make(map[int64]int64, len(tasks))
 		addedTasks := make([]Task, 0, len(tasks))
+		inserter := newBatchTaskInserter(tx, s.fts5)
+		defer inserter.close()
 		for _, t := range tasks {
 			focus := t.FocusSeconds
 			fields := TaskFields{
@@ -1874,16 +2502,31 @@ func (s *Store) ImportJSONLRecords(ctx context.Context, projects []JSONLProjectR
 			if pos == 0 {
 				pos = positionStep
 			}
-			created, err := insertTaskWithTimestampsAndSortKey(ctx, tx, s.fts5, t.Title, fields, 0, pos, sk, t.CreatedAt, t.UpdatedAt, t.CompletedAt)
+			created, err := inserter.insert(ctx, t.Title, fields, 0, pos, sk, t.CreatedAt, t.UpdatedAt, t.CompletedAt)
 			if err != nil {
 				return Change{}, err
 			}
 			taskIDMap[t.ID] = created.ID
 			addedTasks = append(addedTasks, created)
 		}
+		if err := inserter.flush(ctx); err != nil {
+			return Change{}, err
+		}
+		var parentStmt *sql.Stmt
+		defer func() {
+			if parentStmt != nil {
+				parentStmt.Close()
+			}
+		}()
 		for _, t := range tasks {
 			if t.ParentID != 0 {
-				if _, err := tx.ExecContext(ctx, "UPDATE tasks SET parent_id = ? WHERE id = ?", taskIDMap[t.ParentID], taskIDMap[t.ID]); err != nil {
+				if parentStmt == nil {
+					parentStmt, err = tx.PrepareContext(ctx, "UPDATE tasks SET parent_id = ? WHERE id = ?")
+					if err != nil {
+						return Change{}, err
+					}
+				}
+				if _, err := parentStmt.ExecContext(ctx, taskIDMap[t.ParentID], taskIDMap[t.ID]); err != nil {
 					return Change{}, err
 				}
 			}
@@ -1895,12 +2538,16 @@ func (s *Store) ImportJSONLRecords(ctx context.Context, projects []JSONLProjectR
 		if err := backfillMissingSortKeysForProjects(ctx, tx, importedProjIDs...); err != nil {
 			return Change{}, err
 		}
-		for _, d := range deps {
-			kind := d.Kind
-			if kind == "" {
-				kind = DepKindBlocks
+		if len(deps) > 0 {
+			edges := make([]typedDepEdge, 0, len(deps))
+			for _, d := range deps {
+				kind := d.Kind
+				if kind == "" {
+					kind = DepKindBlocks
+				}
+				edges = append(edges, typedDepEdge{taskID: taskIDMap[d.TaskID], prerequisiteID: taskIDMap[d.PrerequisiteID], kind: kind})
 			}
-			if err := insertTypedEdge(ctx, tx, taskIDMap[d.TaskID], taskIDMap[d.PrerequisiteID], kind); err != nil {
+			if err := batchInsertTypedEdgesTx(ctx, tx, edges); err != nil {
 				return Change{}, err
 			}
 		}

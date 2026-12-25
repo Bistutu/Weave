@@ -3,11 +3,14 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { agentClientTabs, formatAgentConfig, formatAgentPrompt, formatMcpInstallCommand } from './agentConnection'
 import type { AgentAccess, AgentClientConfigResponse, AgentClientName, AgentSetup } from './agentConnection'
 import { message, send } from './api'
+import { handleTablistKeydown } from './focusTrap'
 
 const props = defineProps<{ t: (text: string, vars?: Record<string, string | number>) => string }>()
 type CopyKind = 'prompt' | 'client' | 'cli'
 type ActiveTab = AgentClientName | 'json'
 
+const clientTabIds: readonly ActiveTab[] = [...agentClientTabs.map(tab => tab.id), 'json']
+const clientTablist = ref<HTMLElement>()
 const connection = shallowRef<AgentSetup>()
 const selectedProjectIds = ref<number[]>([])
 const allowWrite = ref(false)
@@ -24,6 +27,10 @@ const clientConfig = shallowRef<AgentClientConfigResponse>()
 const clientLoading = ref(false)
 const clientError = ref('')
 const clientNotice = ref('')
+
+function onClientTabsKeydown(event: KeyboardEvent) {
+  handleTablistKeydown(event, clientTabIds, activeTab.value, next => { activeTab.value = next }, clientTablist.value)
+}
 
 const validProjectIds = computed(() => new Set((connection.value?.projects ?? []).map(p => p.id)))
 const authorizedProjectIds = computed(() => selectedProjectIds.value.filter(id => validProjectIds.value.has(id)))
@@ -297,10 +304,12 @@ async function copy(kind: CopyKind) {
       <h3 class="settings-group-title">{{ t('客户端接入') }}</h3>
       <div class="settings-card agent-client-box" data-testid="agent-client-configs">
         <div class="agent-client-header">
-          <div class="agent-client-tabs" role="tablist" :aria-label="t('客户端配置')">
-            <button v-for="tab in agentClientTabs" :key="tab.id" type="button" role="tab"
-              :aria-selected="activeTab === tab.id" @click="activeTab = tab.id">{{ tab.label }}</button>
-            <button type="button" role="tab" :aria-selected="activeTab === 'json'" @click="activeTab = 'json'">
+          <div ref="clientTablist" class="agent-client-tabs" role="tablist" :aria-label="t('客户端配置')" @keydown="onClientTabsKeydown">
+            <button v-for="tab in agentClientTabs" :id="'agent-client-tab-' + tab.id" :key="tab.id" type="button" role="tab"
+              :aria-selected="activeTab === tab.id" :tabindex="activeTab === tab.id ? 0 : -1"
+              aria-controls="agent-client-panel" @click="activeTab = tab.id">{{ tab.label }}</button>
+            <button id="agent-client-tab-json" type="button" role="tab" :aria-selected="activeTab === 'json'"
+              :tabindex="activeTab === 'json' ? 0 : -1" aria-controls="agent-client-panel" @click="activeTab = 'json'">
               {{ t('通用 JSON') }}
             </button>
           </div>
@@ -309,24 +318,26 @@ async function copy(kind: CopyKind) {
             @click="copy('client')">{{ t('复制客户端配置') }}</button>
         </div>
 
-        <div v-if="activeTab !== 'json'" class="agent-cli-box" data-testid="agent-cli-install">
-          <div class="agent-client-meta">
-            <span>{{ t('一行命令自动安装 MCP') }}</span>
-            <button type="button" class="button quiet settings-btn-xs" :disabled="copying" @click="copy('cli')">
-              {{ t('复制命令') }}
-            </button>
+        <div id="agent-client-panel" role="tabpanel" :aria-labelledby="'agent-client-tab-' + activeTab">
+          <div v-if="activeTab !== 'json'" class="agent-cli-box" data-testid="agent-cli-install">
+            <div class="agent-client-meta">
+              <span>{{ t('一行命令自动安装 MCP') }}</span>
+              <button type="button" class="button quiet settings-btn-xs" :disabled="copying" @click="copy('cli')">
+                {{ t('复制命令') }}
+              </button>
+            </div>
+            <pre class="agent-client-snippet"><code>{{ cliCommand }}</code></pre>
           </div>
-          <pre class="agent-client-snippet"><code>{{ cliCommand }}</code></pre>
-        </div>
 
-        <div class="agent-snippet-block">
-          <div v-if="activeFilename" class="agent-client-meta">
-            <code>{{ activeFilename }}</code>
-            <span v-if="clientNotice" class="agent-config-status" role="status">{{ clientNotice }}</span>
+          <div class="agent-snippet-block">
+            <div v-if="activeFilename" class="agent-client-meta">
+              <code>{{ activeFilename }}</code>
+              <span v-if="clientNotice" class="agent-config-status" role="status">{{ clientNotice }}</span>
+            </div>
+            <pre v-if="activeSnippet" class="agent-client-snippet" data-testid="agent-client-snippet"><code>{{ activeSnippet }}</code></pre>
+            <p v-else-if="clientLoading" class="settings-note">{{ t('正在生成客户端配置…') }}</p>
+            <p v-else-if="clientError" class="settings-data-error" role="alert">{{ clientError }}</p>
           </div>
-          <pre v-if="activeSnippet" class="agent-client-snippet" data-testid="agent-client-snippet"><code>{{ activeSnippet }}</code></pre>
-          <p v-else-if="clientLoading" class="settings-note">{{ t('正在生成客户端配置…') }}</p>
-          <p v-else-if="clientError" class="settings-data-error" role="alert">{{ clientError }}</p>
         </div>
 
         <div class="agent-card-actions">

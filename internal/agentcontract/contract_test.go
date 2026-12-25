@@ -180,6 +180,9 @@ func TestDeterminismAndManifestJSON(t *testing.T) {
 	if m1.StandardVersion != StandardVersion || m1.HTTPProtocolVersion != HTTPProtocolVersion || m1.SchemaVersion != SchemaVersion {
 		t.Fatalf("unexpected manifest versions: %+v", m1)
 	}
+	if m1.Limits.SSERingSize != 4096 {
+		t.Fatalf("expected SSERingSize=4096, got %d", m1.Limits.SSERingSize)
+	}
 	if m1.AppVersion != "0.9.0" || m1.Build != 42 || !m1.FTS5 {
 		t.Fatalf("unexpected manifest build fields: version=%q build=%d fts5=%v", m1.AppVersion, m1.Build, m1.FTS5)
 	}

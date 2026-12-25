@@ -17,7 +17,9 @@
 .settings-dialog[open] { animation: settings-dialog-appear var(--panel-enter-time) var(--motion-ease) both; }
 .settings-dialog::backdrop { background: var(--ui-scrim); animation: settings-dialog-scrim var(--panel-enter-time) ease both; }
 .settings-dialog[data-motion="reduced"][open],
-.settings-dialog[data-motion="reduced"]::backdrop { animation: none; }
+.settings-dialog[data-motion="reduced"]::backdrop,
+[data-motion="reduced"] .settings-dialog[open],
+[data-motion="reduced"] .settings-dialog::backdrop { animation: none; }
 @keyframes settings-dialog-appear {
   from { opacity: 0; transform: translateY(9px) scale(.99); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -125,7 +127,8 @@
   flex-direction: column;
   gap: 7px;
   padding: 8px 9px;
-  border: 1px solid color-mix(in srgb, var(--ui-danger) 28%, transparent);
+  border: 1px solid var(--ui-danger);
+  border-color: color-mix(in srgb, var(--ui-danger) 28%, transparent);
   border-radius: var(--ui-radius-control);
   background: var(--ui-danger-tint);
   font-size: 11.5px;
@@ -210,7 +213,7 @@
 }
 .settings-card {
   border: 1px solid var(--ui-line-subtle);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-surface-subtle);
   overflow: hidden;
 }
@@ -356,6 +359,7 @@
   gap: 10px;
   padding: 12px 14px;
   border-top: 1px solid var(--ui-line-subtle);
+  background: var(--ui-surface-inset);
   background: color-mix(in srgb, var(--ui-control) 42%, var(--ui-surface-subtle));
 }
 
@@ -388,6 +392,7 @@
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid var(--ui-line-subtle);
+  background: var(--ui-surface-inset);
   background: color-mix(in srgb, var(--ui-control) 42%, var(--ui-surface-subtle));
   color: var(--ui-muted);
   font-size: 12px;
@@ -420,7 +425,7 @@
   padding: 32px 14px 18px;
   min-height: 112px;
   border: 1px solid var(--ui-line);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-surface-subtle);
   overflow: hidden;
 }
@@ -458,11 +463,19 @@
   color: var(--ui-brand);
   font-size: 12px;
   font-weight: 580;
+  transition: background-color .14s ease;
 }
 .settings-play:hover { background: var(--ui-brand-wash-hover); }
 .settings-preview[data-play] { --preview-time: .95s; }
 [data-motion="quiet"] .settings-preview[data-play] { --preview-time: .41s; }
 [data-motion="reduced"] .settings-preview[data-play] { --preview-time: 0s; }
+[data-motion="reduced"] .settings-field input[type="checkbox"][role="switch"],
+[data-motion="reduced"] .settings-field input[type="checkbox"][role="switch"]::before,
+[data-motion="reduced"] .settings-disclosure-summary::after,
+[data-motion="reduced"] .settings-tabs button,
+[data-motion="reduced"] .settings-reset {
+  transition: none;
+}
 .settings-preview[data-play] .preview-link { animation: preview-link-in var(--preview-time) var(--motion-ease) both; }
 .settings-preview[data-play] .preview-child { animation: preview-child-in var(--preview-time) var(--motion-ease) both; }
 .settings-preview[data-play] .preview-parent { animation: preview-finish var(--preview-time) ease both; }

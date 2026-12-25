@@ -253,6 +253,68 @@ function extractCssUrls(css) {
   return urls
 }
 
+const STALE_COPY_PATTERNS = [
+  { pattern: /\bSchema\s+v13\b/i, label: 'stale "Schema v13" (current schema is v14)' },
+  { pattern: /user_version\s*=\s*13\b/i, label: 'stale "user_version = 13" (current schema is 14)' },
+  { pattern: /\b256-step\s+SSE\b/i, label: 'stale "256-step SSE" (current SSE ring buffer is 4096)' },
+  { pattern: /256\s*步\s*SSE/, label: 'stale "256 步 SSE" (current SSE ring buffer is 4096)' },
+  { pattern: /\bMCP\s+v2\b/i, label: 'stale "MCP v2" (current standard is Weave Agent Standard v1.0.0)' },
+  { pattern: /\b(?:9|10)\s+core\b/i, label: 'stale core tool count (current standard has 15 core weave_* tools)' },
+  { pattern: /(?:9|10)\s*(?:个)?核心/, label: 'stale Chinese core tool count (current standard has 15 core weave_* tools)' },
+]
+
+function checkStaleContractCopy(relPath, content, errors) {
+  for (const rule of STALE_COPY_PATTERNS) {
+    if (rule.pattern.test(content)) {
+      errors.push(`${relPath}: contains ${rule.label}`)
+    }
+  }
+}
+
+function verifyContractManifest(errors) {
+  const contractPath = join(ROOT, 'contracts', 'agent-contract.json')
+  if (!existsSync(contractPath)) {
+    errors.push('Missing contracts/agent-contract.json (regenerate with: go run . mcp schema > contracts/agent-contract.json)')
+    return
+  }
+  let manifest
+  try {
+    manifest = JSON.parse(readFileSync(contractPath, 'utf8'))
+  } catch (error) {
+    errors.push(`Invalid JSON in contracts/agent-contract.json: ${error instanceof Error ? error.message : String(error)}`)
+    return
+  }
+  if (!manifest || typeof manifest !== 'object') {
+    errors.push('contracts/agent-contract.json must be a JSON object')
+    return
+  }
+  if (manifest.standardVersion !== '1.0.0') {
+    errors.push(`contracts/agent-contract.json standardVersion=${JSON.stringify(manifest.standardVersion)}, expected "1.0.0"`)
+  }
+  if (manifest.schemaVersion !== 14) {
+    errors.push(`contracts/agent-contract.json schemaVersion=${JSON.stringify(manifest.schemaVersion)}, expected 14`)
+  }
+  if (manifest.serverName !== 'weave') {
+    errors.push(`contracts/agent-contract.json serverName=${JSON.stringify(manifest.serverName)}, expected "weave"`)
+  }
+  if (manifest.limits?.sseRingSize !== 4096) {
+    errors.push(`contracts/agent-contract.json limits.sseRingSize=${JSON.stringify(manifest.limits?.sseRingSize)}, expected 4096`)
+  }
+  const counts = [
+    ['tools', 22],
+    ['resources', 6],
+    ['prompts', 4],
+    ['clients', 6],
+    ['errors', 14],
+  ]
+  for (const [key, want] of counts) {
+    const got = Array.isArray(manifest[key]) ? manifest[key].length : -1
+    if (got !== want) {
+      errors.push(`contracts/agent-contract.json ${key}.length=${got}, expected ${want}`)
+    }
+  }
+}
+
 export function validateCname(domain) {
   const trimmed = domain.trim()
   if (!DOMAIN_PATTERN.test(trimmed)) {
@@ -350,6 +412,7 @@ export function verifySite(siteDir, options = {}) {
         checkedRefs += 1
         checkLocalRef(siteDir, file, ref.value, ref.attr, errors)
       }
+      checkStaleContractCopy(rel, html, errors)
     } else if (ext === '.css') {
       cssFiles += 1
       const css = readFileSync(file, 'utf8')
@@ -365,7 +428,14 @@ export function verifySite(siteDir, options = {}) {
         const stderr = error.stderr?.toString('utf8').trim() || error.message
         errors.push(`JavaScript syntax error in ${rel}: ${stderr}`)
       }
+      const source = readFileSync(file, 'utf8')
+      checkStaleContractCopy(rel, source, errors)
     }
+  }
+
+  // 6. Contract manifest integrity check (single source of truth in contracts/agent-contract.json)
+  if (!options.skipTokenSync) {
+    verifyContractManifest(errors)
   }
 
   const report = {

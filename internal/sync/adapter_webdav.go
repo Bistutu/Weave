@@ -36,6 +36,17 @@ type WebDAVAdapter struct {
 	confirmedDirs map[string]bool
 }
 
+func newSyncHTTPClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = 32
+	tr.MaxIdleConnsPerHost = 8
+	tr.IdleConnTimeout = 90 * time.Second
+	return &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: tr,
+	}
+}
+
 // NewWebDAVAdapter validates options and constructs a WebDAVAdapter.
 func NewWebDAVAdapter(opts WebDAVOptions) (*WebDAVAdapter, error) {
 	raw := strings.TrimSpace(opts.BaseURL)
@@ -49,7 +60,7 @@ func NewWebDAVAdapter(opts WebDAVOptions) (*WebDAVAdapter, error) {
 	u.Path = strings.TrimRight(u.Path, "/")
 	client := opts.Client
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = newSyncHTTPClient()
 	}
 	return &WebDAVAdapter{
 		baseURL:       u,

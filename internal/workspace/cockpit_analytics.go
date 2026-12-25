@@ -479,6 +479,7 @@ func (s *Store) AnalyticsView(ctx context.Context, projectID int64, windowDays i
 	}
 	defer tx.Rollback()
 
+	var projIDs []int64
 	if projectID != 0 {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)", projectID).Scan(&exists); err != nil {
@@ -487,6 +488,25 @@ func (s *Store) AnalyticsView(ctx context.Context, projectID int64, windowDays i
 		if !exists {
 			return AnalyticsViewResult{}, ErrNotFound
 		}
+		projIDs = []int64{projectID}
+	} else {
+		pRows, err := tx.QueryContext(ctx, "SELECT id FROM projects WHERE archived = 0 ORDER BY id")
+		if err != nil {
+			return AnalyticsViewResult{}, err
+		}
+		for pRows.Next() {
+			var pid int64
+			if err := pRows.Scan(&pid); err != nil {
+				pRows.Close()
+				return AnalyticsViewResult{}, err
+			}
+			projIDs = append(projIDs, pid)
+		}
+		if err := pRows.Err(); err != nil {
+			pRows.Close()
+			return AnalyticsViewResult{}, err
+		}
+		pRows.Close()
 	}
 
 	todayUTC := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -501,86 +521,146 @@ func (s *Store) AnalyticsView(ctx context.Context, projectID int64, windowDays i
 		dayIndex[d] = i
 	}
 
-	q := `SELECT t.status, t.focus_seconds, t.tags, t.created_at, t.completed_at,
-		CASE WHEN t.status != 'done' AND EXISTS (
-			SELECT 1 FROM dependencies AS d
-			JOIN tasks AS pre ON pre.id = d.prerequisite_id
-			WHERE d.task_id = t.id AND d.kind IN ('blocks', 'waits_for') AND pre.status != 'done'
-		) THEN 1 ELSE 0 END
-		FROM tasks AS t`
-	var args []any
-	if projectID != 0 {
-		q += " WHERE t.project_id = ?"
-		args = append(args, projectID)
-	} else {
-		q += " JOIN projects AS p ON p.id = t.project_id WHERE p.archived = 0"
+	if len(projIDs) == 0 {
+		if err := tx.Commit(); err != nil {
+			return AnalyticsViewResult{}, err
+		}
+		return AnalyticsViewResult{
+			GeneratedAt:    now.Format(time.RFC3339),
+			WindowDays:     windowDays,
+			ProjectID:      projectID,
+			DailyCompleted: daily,
+			TagCounts:      []TagCountItem{},
+		}, nil
 	}
 
-	rows, err := tx.QueryContext(ctx, q, args...)
+	projFilter, projArgs := sqlProjectFilter("t.project_id", projIDs)
+
+	// 1. Aggregate waitingCount, reviewCount, and totalFocusSeconds in SQL (zero row scanning).
+	var blockedCount, waitingCount, reviewCount int
+	var totalFocusSeconds int64
+	if err := tx.QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(CASE WHEN t.status = 'waiting' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN t.status = 'review' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(t.focus_seconds), 0)
+		FROM tasks AS t WHERE `+projFilter, projArgs...).
+		Scan(&waitingCount, &reviewCount, &totalFocusSeconds); err != nil {
+		return AnalyticsViewResult{}, err
+	}
+
+	// 2. Count distinct blocked non-done tasks in one indexed JOIN query instead of correlated EXISTS.
+	if err := tx.QueryRowContext(ctx, `SELECT count(DISTINCT t.id)
+		FROM tasks AS t
+		JOIN dependencies AS d ON d.task_id = t.id
+		JOIN tasks AS pre ON pre.id = d.prerequisite_id
+		WHERE `+projFilter+`
+		  AND t.status IN ('todo', 'doing', 'waiting', 'review')
+		  AND d.kind IN ('blocks', 'waits_for', '')
+		  AND pre.status != 'done'`, projArgs...).Scan(&blockedCount); err != nil {
+		return AnalyticsViewResult{}, err
+	}
+
+	// 3. Scan ONLY done tasks completed near the window via tasks_by_proj_status_completed.
+	// Use a 1-day outer safety margin for SQL range filtering to stay exact even for non-UTC offsets.
+	sqlStart := startDay.AddDate(0, 0, -1).Format(time.RFC3339)
+	sqlEnd := endExclusive.AddDate(0, 0, 1).Format(time.RFC3339)
+	doneArgs := make([]any, 0, len(projArgs)+2)
+	doneArgs = append(doneArgs, projArgs...)
+	doneArgs = append(doneArgs, sqlStart, sqlEnd)
+	doneRows, err := tx.QueryContext(ctx, `SELECT t.created_at, t.completed_at
+		FROM tasks AS t
+		WHERE `+projFilter+`
+		  AND t.status = 'done'
+		  AND t.completed_at >= ?
+		  AND t.completed_at < ?`, doneArgs...)
 	if err != nil {
 		return AnalyticsViewResult{}, err
 	}
-	defer rows.Close()
-
 	var cycleHours []float64
-	var blockedCount, waitingCount, reviewCount int
-	var totalFocusSeconds int64
+	startDayStr := startDay.Format(time.RFC3339)
+	endExclStr := endExclusive.Format(time.RFC3339)
+	for doneRows.Next() {
+		var createdAt, completedAt string
+		if err := doneRows.Scan(&createdAt, &completedAt); err != nil {
+			doneRows.Close()
+			return AnalyticsViewResult{}, err
+		}
+		if completedAt == "" {
+			continue
+		}
+		var ct time.Time
+		var dayKey string
+		if isCanonicalRFC3339UTC(completedAt) {
+			if completedAt < startDayStr || completedAt >= endExclStr {
+				continue
+			}
+			dayKey = completedAt[:10]
+			var ok bool
+			ct, ok = parseFastRFC3339UTC(completedAt)
+			if !ok {
+				continue
+			}
+		} else {
+			var ok bool
+			ct, ok = parseOptionalRFC3339(completedAt)
+			if !ok || ct.Before(startDay) || !ct.Before(endExclusive) {
+				continue
+			}
+			dayKey = ct.UTC().Format("2006-01-02")
+		}
+		if idx, ok := dayIndex[dayKey]; ok {
+			daily[idx].Count++
+		}
+		if cr, ok := parseFastRFC3339UTC(createdAt); ok {
+			hrs := ct.Sub(cr).Hours()
+			if hrs < 0 {
+				hrs = 0
+			}
+			cycleHours = append(cycleHours, hrs)
+		}
+	}
+	if err := doneRows.Err(); err != nil {
+		doneRows.Close()
+		return AnalyticsViewResult{}, err
+	}
+	doneRows.Close()
 
+	// 4. Aggregate tag frequencies via GROUP BY tags ordered by first-seen task ID.
 	type tagAgg struct {
 		display string
 		count   int
 	}
 	tagMap := make(map[string]*tagAgg)
-
-	for rows.Next() {
-		var status, rawTags, createdAt, completedAt string
-		var focusSeconds int64
-		var isBlocked int
-		if err := rows.Scan(&status, &focusSeconds, &rawTags, &createdAt, &completedAt, &isBlocked); err != nil {
-			return AnalyticsViewResult{}, err
-		}
-		totalFocusSeconds += focusSeconds
-		if rawTags != "" && rawTags != "[]" {
-			for _, tag := range decodeTags(rawTags) {
-				key := strings.ToLower(tag)
-				if agg, ok := tagMap[key]; ok {
-					agg.count++
-				} else {
-					tagMap[key] = &tagAgg{display: tag, count: 1}
-				}
-			}
-		}
-		if status == "done" {
-			if completedAt != "" {
-				if ct, ok := parseOptionalRFC3339(completedAt); ok && !ct.Before(startDay) && ct.Before(endExclusive) {
-					dayKey := ct.UTC().Format("2006-01-02")
-					if idx, ok := dayIndex[dayKey]; ok {
-						daily[idx].Count++
-					}
-					if cr, ok := parseOptionalRFC3339(createdAt); ok {
-						hrs := ct.Sub(cr).Hours()
-						if hrs < 0 {
-							hrs = 0
-						}
-						cycleHours = append(cycleHours, hrs)
-					}
-				}
-			}
-			continue
-		}
-		if isBlocked != 0 {
-			blockedCount++
-		}
-		if status == "waiting" {
-			waitingCount++
-		}
-		if status == "review" {
-			reviewCount++
-		}
-	}
-	if err := rows.Err(); err != nil {
+	tagRows, err := tx.QueryContext(ctx, `SELECT t.tags, count(*)
+		FROM tasks AS t
+		WHERE `+projFilter+` AND t.tags != '[]' AND t.tags != ''
+		GROUP BY t.tags
+		ORDER BY min(t.id)`, projArgs...)
+	if err != nil {
 		return AnalyticsViewResult{}, err
 	}
+	for tagRows.Next() {
+		var rawTags string
+		var cnt int
+		if err := tagRows.Scan(&rawTags, &cnt); err != nil {
+			tagRows.Close()
+			return AnalyticsViewResult{}, err
+		}
+		for _, tag := range decodeTags(rawTags) {
+			key := strings.ToLower(tag)
+			if agg, ok := tagMap[key]; ok {
+				agg.count += cnt
+			} else {
+				tagMap[key] = &tagAgg{display: tag, count: cnt}
+			}
+		}
+	}
+	if err := tagRows.Err(); err != nil {
+		tagRows.Close()
+		return AnalyticsViewResult{}, err
+	}
+	tagRows.Close()
+
 	if err := tx.Commit(); err != nil {
 		return AnalyticsViewResult{}, err
 	}
