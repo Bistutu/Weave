@@ -152,11 +152,13 @@ function confirm() {
   border-radius: var(--ui-radius-control);
   background: transparent;
   text-align: left;
-  transition: background-color var(--status-time) ease;
+  transition: transform var(--micro-time) var(--motion-ease);
 }
+.move-targets button:active:not(:disabled) { transform: scale(.988); }
 .move-targets button > svg { flex: none; color: var(--project-ink, var(--ui-muted)); }
 .move-targets button:hover:not(:disabled) { background: var(--ui-hover); }
 .move-targets button[aria-pressed="true"] { background: var(--ui-selection); color: var(--ui-brand); }
+[data-motion="reduced"] .move-targets button:active:not(:disabled) { transform: none; }
 .move-target-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .move-target-text :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .move-target-text strong { font-size: 13px; font-weight: 600; }

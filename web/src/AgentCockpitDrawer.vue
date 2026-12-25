@@ -185,6 +185,14 @@ function submitRejectFromInput() {
   if (item) void handleReview(item, 'reject')
 }
 
+function onReviewCardKeydown(event: KeyboardEvent, idx: number) {
+  if (isComposing(event) || event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    activeIdx.value = idx
+  }
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (isComposing(event)) return
   if (trapFocusKeydown(event, drawer.value)) return
@@ -284,7 +292,8 @@ function onKeydown(event: KeyboardEvent) {
           <div class="cockpit-list">
             <article v-for="(item, idx) in pendingReview" :key="item.run.id" class="cockpit-card cockpit-review-card"
               :class="{ active: idx === activeIdx }" :data-active="idx === activeIdx"
-              data-testid="cockpit-review-item" @click="activeIdx = idx">
+              :aria-current="idx === activeIdx ? 'true' : undefined" tabindex="0"
+              data-testid="cockpit-review-item" @click="activeIdx = idx" @keydown="onReviewCardKeydown($event, idx)">
               <div class="cockpit-card-top">
                 <button type="button" class="cockpit-task-link" @click.stop="emit('jumpTask', item.taskId); emit('close')">
                   <span class="cockpit-dot" data-run-status="review"></span>
@@ -366,22 +375,23 @@ function onKeydown(event: KeyboardEvent) {
   height: 100%;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--ui-line);
+  border-left: 1px solid transparent;
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   outline: none;
 }
 .cockpit-slide-enter-active {
-  transition: opacity var(--panel-enter-time) ease;
+  transition: opacity var(--panel-enter-time) var(--motion-ease-drawer);
 }
 .cockpit-slide-leave-active {
-  transition: opacity var(--panel-exit-time) ease;
+  transition: opacity var(--panel-exit-time) var(--motion-ease-drawer);
+  pointer-events: none;
 }
 .cockpit-slide-enter-active .cockpit-drawer {
-  transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
+  transition: opacity var(--panel-enter-time) var(--motion-ease-drawer), transform var(--panel-enter-time) var(--motion-ease-drawer);
 }
 .cockpit-slide-leave-active .cockpit-drawer {
-  transition: opacity var(--panel-exit-time) var(--motion-ease), transform var(--panel-exit-time) var(--motion-ease);
+  transition: opacity var(--panel-exit-time) var(--motion-ease-drawer), transform var(--panel-exit-time) var(--motion-ease-drawer);
 }
 .cockpit-slide-enter-from,
 .cockpit-slide-leave-to {
@@ -403,7 +413,7 @@ function onKeydown(event: KeyboardEvent) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 13px 14px 12px 18px;
+  padding: 14px 14px 12px 18px;
   border-bottom: 1px solid var(--ui-line-subtle);
 }
 .cockpit-title-row {
@@ -415,7 +425,8 @@ function onKeydown(event: KeyboardEvent) {
 .cockpit-title-row h2 {
   margin: 0;
   font-size: 15.5px;
-  font-weight: 650;
+  font-weight: 600;
+  letter-spacing: -.015em;
 }
 .cockpit-total {
   padding: 1px 7px;
@@ -423,7 +434,7 @@ function onKeydown(event: KeyboardEvent) {
   background: var(--ui-brand-wash);
   color: var(--ui-brand);
   font-size: 11.5px;
-  font-weight: 640;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .cockpit-head-actions { display: flex; align-items: center; gap: 4px; }
@@ -433,10 +444,10 @@ function onKeydown(event: KeyboardEvent) {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 14px 18px 24px;
+  padding: 16px 18px 24px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
   scrollbar-width: thin;
 }
 .cockpit-error {
@@ -457,26 +468,52 @@ function onKeydown(event: KeyboardEvent) {
 .cockpit-section-head h3 {
   margin: 0;
   font-size: 12px;
-  font-weight: 640;
+  font-weight: 600;
   color: var(--ui-muted);
 }
-.cockpit-section-head h3 small { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.cockpit-section-head h3 small { margin-left: 4px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .cockpit-kbd-hint { font-size: 11px; color: var(--ui-muted); }
 .cockpit-list { display: flex; flex-direction: column; gap: 8px; }
 .cockpit-card {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 11px 12px;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
+  padding: 12px 13px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-subtle);
-  transition: border-color .14s ease, background-color .14s ease;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease);
 }
-.cockpit-review-card { cursor: pointer; }
+.cockpit-review-card {
+  position: relative;
+  cursor: pointer;
+}
+.cockpit-review-card::before {
+  content: '';
+  position: absolute;
+  inset-block: 10px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: transparent;
+  transition: background-color var(--micro-time) var(--motion-ease);
+}
+.cockpit-review-card:hover:not(.active) {
+  border-color: var(--ui-border-default);
+  background: var(--ui-control);
+}
 .cockpit-review-card.active {
-  border-color: var(--ui-brand);
-  background: var(--ui-paper);
+  border-color: transparent;
+  background: var(--ui-surface-raised);
+  background: color-mix(in srgb, var(--ui-surface-raised) 86%, var(--ui-brand-wash));
+  box-shadow: var(--ui-shadow-card);
+}
+.cockpit-review-card.active::before {
+  background: var(--ui-brand);
+}
+.cockpit-review-card:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
 }
 .cockpit-card-top {
   display: flex;
@@ -490,12 +527,14 @@ function onKeydown(event: KeyboardEvent) {
   gap: 7px;
   padding: 0;
   border: 0;
+  border-radius: var(--ui-radius-xs);
   background: transparent;
   color: var(--ui-ink);
   font-size: 13.5px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
+  transition: color var(--micro-time) var(--motion-ease);
 }
 .cockpit-task-link:hover { color: var(--ui-brand); }
 .cockpit-dot {
@@ -514,7 +553,7 @@ function onKeydown(event: KeyboardEvent) {
   background: var(--ui-tint-doing);
   color: var(--ui-doing);
   font-size: 11.5px;
-  font-weight: 620;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .cockpit-ttl.expired { background: var(--ui-tint-blocked); color: var(--ui-blocked); }
@@ -528,7 +567,7 @@ function onKeydown(event: KeyboardEvent) {
   background: var(--ui-tint-done);
   color: var(--ui-done);
   font-size: 11px;
-  font-weight: 620;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .cockpit-meta {
@@ -544,7 +583,8 @@ function onKeydown(event: KeyboardEvent) {
   border-radius: var(--ui-radius-xs);
   background: var(--ui-control);
   color: var(--ui-ink-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ui-font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 .cockpit-summary {
@@ -557,36 +597,58 @@ function onKeydown(event: KeyboardEvent) {
 .cockpit-summary strong { color: var(--ui-muted); font-weight: 600; margin-right: 4px; }
 .cockpit-artifacts { display: flex; flex-direction: column; gap: 3px; }
 .cockpit-card-actions { display: flex; justify-content: flex-end; }
-.cockpit-release-btn { min-height: 28px; padding: 0 10px; font-size: 12px; color: var(--ui-danger); }
-.cockpit-triage { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px solid var(--ui-line-subtle); }
+.cockpit-release-btn { min-height: 28px; padding: 0 10px; border-radius: var(--ui-radius-sm); font-size: 12px; color: var(--ui-danger); }
+.cockpit-triage { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--ui-line-subtle); }
 .cockpit-note-form { display: flex; }
 .cockpit-note-input {
   width: 100%;
   height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--ui-line);
+  padding: 0 9px;
+  border: 1px solid var(--ui-border-default);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-subtle);
+  background-color: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 12px;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease);
 }
-.cockpit-note-input:focus { border-color: var(--ui-focus); background: var(--ui-paper); }
+.cockpit-note-input:hover:not(:focus):not(:disabled) {
+  border-color: var(--ui-border-strong);
+}
+.cockpit-note-input:focus {
+  outline: 2px solid transparent;
+  border-color: var(--ui-focus);
+  background-color: var(--ui-paper);
+  box-shadow: var(--ui-focus-ring);
+}
 .cockpit-triage-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .cockpit-triage-buttons .button {
   min-height: 30px;
   padding: 0 10px;
+  border-radius: var(--ui-radius-sm);
   font-size: 12px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 .cockpit-triage-buttons kbd {
-  padding: 0 4px;
+  min-width: 17px;
+  padding: 1px 5px;
+  border: 0;
   border-radius: var(--ui-radius-xs);
-  border: 1px solid currentColor;
-  opacity: .72;
-  font-size: 10px;
-  font-family: inherit;
+  box-shadow: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: var(--ui-font);
+  line-height: 1.25;
+}
+.cockpit-triage-buttons .button.primary kbd {
+  background: rgba(255, 255, 255, .16);
+  color: var(--ui-on-brand);
+}
+.cockpit-triage-buttons .cockpit-reject-btn kbd {
+  background: var(--ui-danger-tint);
+  color: var(--ui-danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-danger) 28%, transparent);
 }
 .cockpit-reject-btn { color: var(--ui-danger); }
 .cockpit-empty {
@@ -600,7 +662,7 @@ function onKeydown(event: KeyboardEvent) {
   font-size: 12.5px;
 }
 .cockpit-empty strong { font-size: 13.5px; font-weight: 600; color: var(--ui-ink); }
-.cockpit-empty p { margin: 0; line-height: 1.5; }
+.cockpit-empty p { margin: 0; line-height: 1.5; text-wrap: pretty; }
 @media (max-width: 760px) {
   .cockpit-note-input { font-size: 16px; }
 }

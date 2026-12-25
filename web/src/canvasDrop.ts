@@ -655,7 +655,7 @@ const fallbackDarkDragPalette: DragPalette = {
   badgeBg: 'rgba(29, 34, 45, 0.94)', badgeReadyBg: '#1f395e',
   badgeStroke: '#6d95d4', badgeReadyStroke: '#7aa2e3',
   badgeInk: '#e6ebf2', badgeReadyInk: '#93b6ec',
-  font: '"PingFang SC", system-ui, sans-serif',
+  font: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
 }
 const fallbackLightDragPalette: DragPalette = {
   accent: '#4e69b3', muted: '#778ba8',
@@ -663,7 +663,7 @@ const fallbackLightDragPalette: DragPalette = {
   badgeBg: 'rgba(255, 255, 255, 0.94)', badgeReadyBg: '#e8effa',
   badgeStroke: '#7796c9', badgeReadyStroke: '#324e78',
   badgeInk: '#232a2e', badgeReadyInk: '#283f62',
-  font: '"PingFang SC", system-ui, sans-serif',
+  font: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
 }
 
 function withHexAlpha(color: string, alpha: number, fallback: string): string {
@@ -689,7 +689,7 @@ export function readDragPalette(el?: Element, dark = false): DragPalette {
   const brand = read('--ui-brand')
   if (!brand) return fallback
   const accent = read('--ui-drop-line') || brand
-  const surface = dark ? (read('--ui-control') || read('--ui-paper')) : read('--ui-paper')
+  const surface = dark ? (read('--ui-surface-raised') || read('--ui-control') || read('--ui-paper')) : read('--ui-paper')
   return {
     accent,
     muted: read('--ui-muted') || fallback.muted,

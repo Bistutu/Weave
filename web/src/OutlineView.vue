@@ -649,25 +649,20 @@ defineExpose({ focusTask })
   color: var(--ui-ink);
   cursor: default;
   contain: layout style;
-  transition: background-color .12s ease;
 }
 .outline-row::before {
   content: '';
   position: absolute;
   top: -1px;
   bottom: -1px;
-  left: 20px;
+  left: 22px;
   width: calc(var(--outline-depth, 0) * var(--outline-indent, 24px));
   pointer-events: none;
   background-image: repeating-linear-gradient(
     to right,
-    var(--ui-line) 0 1px,
+    var(--ui-border-default) 0 1px,
     transparent 1px var(--outline-indent, 24px)
   );
-  opacity: .72;
-}
-[data-theme="dark"] .outline-row::before {
-  opacity: .85;
 }
 .outline-row-virtual {
   position: absolute;
@@ -678,7 +673,7 @@ defineExpose({ focusTask })
 .outline-row.is-project {
   padding-top: 7px;
   padding-bottom: 7px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ui-ink);
 }
 .outline-row.is-project.has-divider::after {
@@ -692,8 +687,16 @@ defineExpose({ focusTask })
   pointer-events: none;
 }
 .outline-row:hover { background: var(--ui-hover); }
+.outline-row.is-project:hover { background: var(--ui-surface-subtle); }
 .outline-row.selected { background: var(--ui-selection); }
 .outline-row.selected:hover { background: color-mix(in srgb, var(--ui-selection) 92%, var(--ui-brand)); }
+.outline-row.is-project.selected {
+  background: var(--ui-brand-wash);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-brand) 24%, transparent);
+}
+.outline-row.is-project.selected:hover {
+  background: var(--ui-brand-wash-hover);
+}
 .outline-row.selected[data-state="done"] { background: var(--ui-done-selected); }
 .outline-row.selected[data-state="done"]:hover { background: color-mix(in srgb, var(--ui-done-selected) 92%, var(--ui-done)); }
 .outline-row:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
@@ -702,19 +705,20 @@ defineExpose({ focusTask })
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: var(--ui-radius-xs);
   background: transparent;
-  color: var(--ui-muted);
+  color: var(--ui-icon-muted);
   cursor: pointer;
+  transition: background-color var(--micro-time) var(--motion-ease), color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
-.outline-fold:hover { background: color-mix(in srgb, var(--ui-ink) 9%, transparent); color: var(--ui-ink); }
-[data-theme="dark"] .outline-fold:hover { background: color-mix(in srgb, var(--ui-ink) 12%, transparent); }
+.outline-fold:hover { background: var(--ui-border-subtle); color: var(--ui-ink); }
+.outline-fold:active:not(:disabled) { transform: scale(.97); }
 .outline-fold svg,
-.outline-fold-locked svg { transition: transform .15s var(--motion-ease); }
+.outline-fold-locked svg { transition: transform var(--status-time) var(--motion-ease); }
 .outline-fold svg.open,
 .outline-fold-locked svg.open { transform: rotate(90deg); }
 .outline-fold-locked {
@@ -722,25 +726,25 @@ defineExpose({ focusTask })
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  color: var(--ui-muted);
-  opacity: .42;
+  width: 24px;
+  height: 24px;
+  color: var(--ui-icon-muted);
 }
-.outline-fold-spacer { flex: none; width: 20px; height: 20px; }
+.outline-fold-spacer { flex: none; width: 24px; height: 24px; }
 .outline-check {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: var(--ui-radius-xs);
   background: transparent;
   color: var(--state-color, var(--ui-muted));
   cursor: pointer;
+  transition: background-color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .outline-check[data-state="todo"] { color: var(--ui-todo); }
 .outline-check[data-state="doing"] { color: var(--ui-doing); }
@@ -749,12 +753,13 @@ defineExpose({ focusTask })
 .outline-check[data-state="done"] { color: var(--ui-done); }
 .outline-check[data-state="blocked"] { color: var(--ui-blocked); }
 .outline-check:hover:not(:disabled) { background: color-mix(in srgb, var(--state-color, var(--ui-ink)) 12%, transparent); }
+.outline-check:active:not(:disabled) { transform: scale(.97); }
 .outline-check:disabled { opacity: .74; cursor: default; }
 .outline-project-name {
   flex: 1;
   min-width: 0;
   font-size: 14.5px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -.01em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -771,6 +776,7 @@ defineExpose({ focusTask })
 }
 .outline-title.done {
   color: var(--ui-done-title);
+  text-decoration: none;
 }
 .outline-meta {
   flex: none;
@@ -788,9 +794,6 @@ defineExpose({ focusTask })
   font-weight: 600;
   line-height: 1.45;
   white-space: nowrap;
-}
-[data-theme="dark"] .outline-state-pill {
-  border-color: color-mix(in srgb, var(--state-color, currentColor) 32%, transparent);
 }
 .outline-state-pill[data-state="doing"] { background: var(--ui-tint-doing); color: var(--ui-doing); }
 .outline-state-pill[data-state="waiting"] { background: var(--ui-tint-waiting); color: var(--ui-waiting); }
@@ -831,29 +834,36 @@ defineExpose({ focusTask })
 .outline-rollup {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  gap: 5px;
+  padding: 1px 7px;
   border-radius: var(--ui-radius-xs);
-  border: 1px solid transparent;
-  background: color-mix(in srgb, var(--ui-ink) 5%, transparent);
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
   color: var(--ui-muted);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-[data-theme="dark"] .outline-rollup {
-  background: color-mix(in srgb, var(--ui-ink) 7%, transparent);
-}
 .outline-rollup.complete {
   background: var(--ui-tint-done);
   color: var(--ui-done);
-  border-color: color-mix(in srgb, var(--ui-done) 24%, transparent);
+  border-color: color-mix(in srgb, var(--ui-done) 22%, transparent);
+  font-weight: 600;
 }
 .outline-rollup.blocked {
-  background: var(--ui-tint-blocked);
-  color: var(--ui-blocked);
-  border-color: color-mix(in srgb, var(--ui-blocked) 24%, transparent);
+  background: color-mix(in srgb, var(--ui-blocked) 6%, var(--ui-surface-subtle));
+  color: var(--ui-ink-secondary);
+  border-color: var(--ui-border-subtle);
+}
+.outline-rollup.blocked::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ui-blocked);
+  flex: none;
 }
 .outline-owner {
   max-width: 88px;
@@ -871,18 +881,15 @@ defineExpose({ focusTask })
   min-width: 76px;
   gap: 2px;
   opacity: 0;
-  transition: opacity .12s ease;
+  transition: opacity var(--micro-time) var(--motion-ease);
 }
 .outline-row:hover .outline-row-actions,
 .outline-row.selected .outline-row-actions,
 .outline-row:focus-within .outline-row-actions { opacity: 1; }
-.outline-row-actions .icon-button { width: 24px; height: 24px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
+.outline-row-actions .icon-button { width: 24px; height: 24px; border-radius: var(--ui-radius-sm); color: var(--ui-icon-muted); }
 .outline-row-actions .icon-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ui-ink) 9%, transparent);
+  background: var(--ui-border-subtle);
   color: var(--ui-ink);
-}
-[data-theme="dark"] .outline-row-actions .icon-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ui-ink) 12%, transparent);
 }
 .outline-inline-form { flex: 1; min-width: 0; }
 .outline-inline-form input {
@@ -894,10 +901,15 @@ defineExpose({ focusTask })
   color: var(--ui-ink);
   font-size: 14px;
 }
+.outline-inline-form input:focus {
+  border-color: var(--ui-focus);
+  box-shadow: var(--ui-focus-ring);
+  outline: 2px solid transparent;
+}
 .outline-draft-dot {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -913,6 +925,7 @@ defineExpose({ focusTask })
   color: var(--ui-muted);
   font-size: 13.5px;
 }
+.outline-empty p { text-wrap: pretty; }
 .outline-empty-icon {
   display: inline-grid;
   place-items: center;
@@ -925,6 +938,16 @@ defineExpose({ focusTask })
 .outline-empty-draft {
   width: 100%;
   max-width: 520px;
+}
+[data-motion="reduced"] .outline-fold:active:not(:disabled),
+[data-motion="reduced"] .outline-check:active:not(:disabled) {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="expressive"]):not([data-motion="quiet"]) .outline-fold:active:not(:disabled),
+  :root:not([data-motion="expressive"]):not([data-motion="quiet"]) .outline-check:active:not(:disabled) {
+    transform: none;
+  }
 }
 @media (hover: none) {
   .outline-row-actions { opacity: 1; }

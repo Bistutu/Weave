@@ -678,6 +678,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
       <input v-if="editingTitle" ref="titleInput" v-model="titleDraft" class="inspector-title-input" maxlength="140"
         :aria-label="t('任务标题')" :disabled="savingTitle" @keydown="titleKeydown" @blur="commitTitleEdit">
       <h2 v-else ref="heading" :tabindex="canEdit && saveDetails ? 0 : -1" :class="{ editable: canEdit && !!saveDetails }"
+        :aria-description="canEdit && saveDetails ? t('点击编辑标题') : undefined"
         :title="canEdit && saveDetails ? t('点击编辑标题') : task.title" @click="startTitleEdit" @keydown="titleHeadingKeydown">{{ task.title }}</h2>
       <div class="inspector-actions">
         <button v-if="locateInMap || previousTask" type="button" class="icon-button"
@@ -804,7 +805,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           <div class="inspector-marks-bar">
             <div class="inspector-markers" role="group" :aria-label="t('表情标记')">
               <button v-for="emoji in taskMarkers" :key="emoji" type="button" class="inspector-marker-chip"
-                :disabled="busy" :title="t('点击移除') + ' ' + emoji" @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
+                :disabled="busy" :aria-label="t('点击移除 {emoji}', { emoji })" :title="t('点击移除') + ' ' + emoji"
+                @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
               <button ref="markerAddButton" type="button" class="inspector-marker-add" :aria-expanded="markerPickerOpen"
                 :disabled="busy" :aria-label="t('添加表情标记')" :title="t('添加表情标记')"
                 @click="markerPickerOpen = !markerPickerOpen; if (!markerPickerOpen) markerCatalogOpen = false">
@@ -817,7 +819,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               <div class="inspector-quick-bar">
                 <div class="inspector-quick-emojis">
                   <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="inspector-emoji-btn"
-                    :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
+                    :aria-pressed="markerSet.has(emoji)" :aria-label="t('表情标记') + ' ' + emoji"
+                    :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
                     @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
                 </div>
                 <button type="button" class="inspector-emoji-more" :aria-expanded="markerCatalogOpen"
@@ -831,7 +834,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
                   <small>{{ t(group.label) }}</small>
                   <div class="inspector-emoji-grid">
                     <button v-for="emoji in group.items" :key="emoji" type="button" class="inspector-emoji-btn"
-                      :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
+                      :aria-pressed="markerSet.has(emoji)" :aria-label="t('表情标记') + ' ' + emoji"
+                      :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
                       @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
                   </div>
                 </div>
@@ -891,6 +895,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           <template v-else-if="info?.notes">
             <div ref="notesTrigger" :tabindex="canEdit && saveDetails ? 0 : -1" class="task-notes task-notes-md"
               :class="{ editable: canEdit && !!saveDetails }"
+              :aria-description="canEdit && saveDetails ? t('点击编辑备注') : undefined"
               :title="canEdit && saveDetails ? t('点击编辑备注') : undefined"
               @click="($event.target as Element)?.closest('a,button,input,label') ? undefined : startNotesEdit()"
               @keydown="notesTriggerKeydown">
@@ -1050,7 +1055,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-border-default);
   border-radius: var(--ui-radius-panel);
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-inspector);
@@ -1060,7 +1065,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 16px 12px 10px 18px;
+  padding: 16px 12px 12px 18px;
   border-bottom: 1px solid var(--ui-line-subtle);
 }
 .inspector-bar h2 {
@@ -1072,14 +1077,15 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   margin: 2px 0 0;
   font-size: 16.5px;
   line-height: 1.38;
-  font-weight: 660;
+  font-weight: 600;
+  letter-spacing: -.015em;
   overflow-wrap: anywhere;
 }
 .inspector-bar .icon-button { flex: none; width: 28px; height: 28px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
-.inspector-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ui-scrollbar) transparent; padding: 12px 18px 20px; }
+.inspector-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ui-scrollbar) transparent; padding: 14px 18px 24px; }
 .inspector-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ui-muted); }
 .inspector-meta > span { min-width: 0; overflow-wrap: anywhere; }
-.inspector-bar h2.editable { cursor: text; border-radius: var(--ui-radius-xs); transition: background-color .14s ease; }
+.inspector-bar h2.editable { cursor: text; border-radius: var(--ui-radius-xs); transition: background-color var(--micro-time) var(--motion-ease); }
 .inspector-bar h2.editable:hover,
 .inspector-bar h2.editable:focus-visible { background: var(--ui-hover); }
 .inspector-title-input {
@@ -1089,10 +1095,11 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   padding: 2px 6px;
   border: 1px solid var(--ui-focus);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-paper);
+  background-color: var(--ui-paper);
   color: var(--ui-ink);
   font-size: 16px;
-  font-weight: 660;
+  font-weight: 600;
+  letter-spacing: -.015em;
   line-height: 1.38;
 }
 .inspector-more-wrap { position: relative; }
@@ -1117,11 +1124,12 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-muted);
+  transition: background-color var(--micro-time) var(--motion-ease), color var(--micro-time) var(--motion-ease);
 }
 .inspector-emoji-more:hover { background: var(--ui-hover); color: var(--ui-ink); }
 .inspector-emoji-more svg { transition: transform var(--status-time) var(--motion-ease); }
 .inspector-emoji-more svg.rotated { transform: rotate(180deg); }
-.inspector-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; margin: 12px 0 12px; }
+.inspector-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; margin: 12px 0 14px; }
 .inspector-control-right { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; }
 .inspector-focus-btn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .inspector-edit { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
@@ -1131,58 +1139,74 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   gap: 5px;
   min-width: 0;
   background: var(--state-tint);
-  border: 1px solid var(--ui-line);
-  border-color: color-mix(in srgb, var(--state-color) 18%, transparent);
+  border: 1px solid transparent;
+  border-color: color-mix(in srgb, var(--state-color) 16%, transparent);
   padding: 0 8px;
   border-radius: var(--ui-radius-sm);
   height: 28px;
   color: var(--state-color);
-  transition: border-color .14s ease, background-color .14s ease;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease);
 }
 .status-select select {
   appearance: none;
   color: inherit;
   background: none;
+  background-image: none;
   border: 0;
   outline: 0;
+  padding: 0;
+  padding-inline-end: 0;
   min-width: 0;
   width: 100%;
   height: 100%;
   cursor: pointer;
   font-size: 12px;
-  font-weight: 620;
+  font-weight: 600;
 }
-.status-select:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.status-select:focus-within {
+  outline: 2px solid transparent;
+  border-color: var(--ui-focus);
+  box-shadow: var(--ui-focus-ring);
+}
 .status-select option { background: var(--ui-paper); color: var(--ui-ink); }
-.inspector-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--ui-line-subtle); }
-.inspector-section h3 { display: flex; align-items: baseline; gap: 8px; color: var(--ui-muted); font-size: 11.5px; font-weight: 620; letter-spacing: .02em; margin-bottom: 8px; }
-.inspector .task-images:not(:has(.image-gallery)) { margin-top: 8px; padding-top: 4px; border-top: 0; }
+.inspector-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--ui-line-subtle); }
+.inspector-section h3 { display: flex; align-items: baseline; gap: 8px; color: var(--ui-muted); font-size: 11.5px; font-weight: 600; letter-spacing: .015em; margin-bottom: 10px; }
+.inspector-section h3 small { font-variant-numeric: tabular-nums; font-weight: 500; }
+.inspector .task-images:not(:has(.image-gallery)) { margin-top: 10px; padding-top: 6px; border-top: 0; }
 .inspector-blocker { margin: -4px 0 14px; color: var(--ui-blocked); font-size: 12px; }
-.inspector-marks { display: grid; gap: 8px; margin: -4px 0 10px; }
+.inspector-marks { display: grid; gap: 8px; margin: -4px 0 12px; }
 .inspector-marks.empty { margin-bottom: 8px; }
 .inspector-marks-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .priority-select {
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px;
-  border: 1px solid var(--ui-line-subtle);
-  border-radius: var(--ui-radius-sm); background: var(--ui-control); color: var(--ui-muted); flex: none;
-  transition: border-color .14s ease, background-color .14s ease;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm); background: var(--ui-surface-subtle); color: var(--ui-muted); flex: none;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease);
+}
+.priority-select[data-priority="none"]:hover:not(:focus-within) {
+  background: var(--ui-hover);
+  border-color: var(--ui-border-subtle);
 }
 .priority-select[data-priority="urgent"] { color: var(--ui-prio-urgent); background: var(--ui-prio-urgent-bg); border-color: var(--ui-prio-urgent); border-color: color-mix(in srgb, var(--ui-prio-urgent) 20%, transparent); }
 .priority-select[data-priority="high"] { color: var(--ui-prio-high); background: var(--ui-prio-high-bg); border-color: var(--ui-prio-high); border-color: color-mix(in srgb, var(--ui-prio-high) 20%, transparent); }
 .priority-select[data-priority="medium"] { color: var(--ui-prio-medium); background: var(--ui-prio-medium-bg); border-color: var(--ui-prio-medium); border-color: color-mix(in srgb, var(--ui-prio-medium) 20%, transparent); }
 .priority-select[data-priority="low"] { color: var(--ui-prio-low); background: var(--ui-prio-low-bg); border-color: var(--ui-prio-low); border-color: color-mix(in srgb, var(--ui-prio-low) 18%, transparent); }
 .priority-select select {
-  appearance: none; border: 0; outline: 0; background: none; color: inherit;
-  font-size: 12px; font-weight: 620; cursor: pointer;
+  appearance: none; border: 0; outline: 0; background: none; background-image: none; padding: 0; padding-inline-end: 0; color: inherit;
+  font-size: 12px; font-weight: 600; cursor: pointer;
 }
-.priority-select:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.priority-select:focus-within {
+  outline: 2px solid transparent;
+  border-color: var(--ui-focus);
+  box-shadow: var(--ui-focus-ring);
+}
 .priority-select option { background: var(--ui-paper); color: var(--ui-ink); }
 .inspector-markers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1; min-width: 0; }
 .inspector-marker-chip, .inspector-marker-add {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 26px;
   padding: 0 7px; border: 1px solid var(--ui-marker-border); border-radius: var(--ui-radius-sm);
   background: var(--ui-marker-bg); color: var(--ui-ink); font-size: 13px; line-height: 1;
-  transition: background-color var(--status-time) ease, border-color var(--status-time) ease;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .inspector-marks.empty .inspector-marker-add {
   border-color: transparent;
@@ -1190,9 +1214,12 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   padding-inline: 5px;
 }
 .inspector-marker-chip:hover:not(:disabled), .inspector-marker-add:hover:not(:disabled) {
-  background: var(--ui-marker-hover); border-color: var(--ui-line);
+  background: var(--ui-marker-hover); border-color: var(--ui-border-default);
 }
-.inspector-marker-add { color: var(--ui-muted); font-size: 11.5px; font-weight: 560; }
+.inspector-marker-chip:active:not(:disabled), .inspector-marker-add:active:not(:disabled) {
+  transform: scale(.97);
+}
+.inspector-marker-add { color: var(--ui-muted); font-size: 11.5px; font-weight: 500; }
 .inspector-marker-add[aria-expanded="true"] {
   background: var(--ui-selection);
   color: var(--ui-brand);
@@ -1200,8 +1227,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   border-color: color-mix(in srgb, var(--ui-brand) 35%, transparent);
 }
 .inspector-marker-picker {
-  display: grid; gap: 8px; padding: 8px; border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control); background: var(--ui-surface-subtle);
+  display: grid; gap: 8px; padding: 8px; border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-lg); background: var(--ui-surface-subtle);
 }
 .inspector-emoji-group { display: grid; gap: 3px; padding-top: 6px; border-top: 1px solid var(--ui-line-subtle); }
 .inspector-emoji-group small { color: var(--ui-muted); font-size: 10.5px; font-weight: 600; }
@@ -1209,10 +1236,10 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-emoji-btn {
   display: inline-grid; place-items: center; height: 26px; padding: 0; border: 1px solid transparent;
   border-radius: var(--ui-radius-sm); background: transparent; font-size: 14px; line-height: 1;
-  transition: background-color .12s ease, transform .12s var(--motion-ease);
+  transition: background-color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .inspector-emoji-btn:hover:not(:disabled) { background: var(--ui-hover); }
-.inspector-emoji-btn:active:not(:disabled) { transform: scale(.92); }
+.inspector-emoji-btn:active:not(:disabled) { transform: scale(.96); }
 .inspector-emoji-btn[aria-pressed="true"] {
   background: var(--ui-selection);
   border-color: var(--ui-brand);
@@ -1221,10 +1248,11 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-emoji-btn:disabled { opacity: .42; }
 .inspector-emoji-custom { display: flex; gap: 5px; }
 .inspector-emoji-custom input {
-  flex: 1; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control); background: var(--ui-paper); color: var(--ui-ink); font-size: 12px;
+  flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-sm); background-color: var(--ui-paper); color: var(--ui-ink); font-size: 12px;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease);
 }
-.inspector-emoji-custom .button { min-height: 28px; padding: 0 8px; font-size: 11.5px; flex: none; }
+.inspector-emoji-custom .button { min-height: 28px; padding: 0 8px; border-radius: var(--ui-radius-sm); font-size: 11.5px; flex: none; }
 .task-notes { color: var(--ui-ink); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
 .task-link { display: inline-flex; align-items: center; gap: 5px; color: var(--ui-brand); font-size: 12px; }
 .task-notes + .task-link { margin-top: 6px; }
@@ -1243,7 +1271,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   background: transparent;
   color: var(--ui-ink);
   font-size: 12px;
-  transition: background-color .12s ease;
+  transition: background-color var(--micro-time) var(--motion-ease);
 }
 .relation-item:hover { background: var(--ui-hover); }
 .relation-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -1253,20 +1281,25 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-back-icon { transform: rotate(180deg); }
 .task-notes.editable {
   cursor: text;
-  border: 1px solid var(--ui-line-subtle);
+  border: 1px solid transparent;
   border-radius: var(--ui-radius-control);
   background: var(--ui-surface-subtle);
-  padding: 9px 11px;
-  transition: background-color .15s ease, border-color .15s ease;
+  padding: 10px 12px;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease);
 }
-.task-notes.editable:hover { background: var(--ui-control); border-color: var(--ui-line); }
-.task-notes.editable:focus-visible { border-color: var(--ui-focus); }
+.task-notes.editable:hover { background: var(--ui-control); border-color: var(--ui-border-subtle); }
+.task-notes.editable:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--ui-focus);
+  background: var(--ui-paper);
+  box-shadow: var(--ui-focus-ring);
+}
 .inspector-quick-adds {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 .inspector-add-chip {
   display: inline-flex;
@@ -1279,136 +1312,139 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   background: transparent;
   color: var(--ui-muted);
   font-size: 11.5px;
-  font-weight: 560;
-  transition: background-color .14s ease, color .14s ease, border-color .14s ease;
+  font-weight: 500;
+  transition: background-color var(--micro-time) var(--motion-ease), color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .inspector-add-chip:hover:not(:disabled) {
   background: var(--ui-hover);
-  border-color: var(--ui-line-subtle);
+  border-color: var(--ui-border-subtle);
   color: var(--ui-brand);
 }
+.inspector-add-chip:active:not(:disabled) {
+  transform: scale(.97);
+}
 .inspector-note-editor { display: grid; gap: 7px; }
-.inspector-note-editor textarea { width: 100%; min-height: 84px; padding: 8px 10px; border: 1px solid var(--ui-focus); border-radius: var(--ui-radius-control); background: var(--ui-paper); color: var(--ui-ink); font-size: 13px; line-height: 1.6; resize: vertical; }
+.inspector-note-editor textarea { width: 100%; min-height: 84px; padding: 8px 10px; border: 1px solid var(--ui-border-default); border-radius: var(--ui-radius-control); background-color: var(--ui-paper); color: var(--ui-ink); font-size: 13px; line-height: 1.6; resize: vertical; transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease); }
 .inspector-note-actions { display: flex; gap: 6px; justify-content: flex-end; }
-.inspector-note-actions .button { min-height: 29px; padding: 0 10px; font-size: 12px; }
+.inspector-note-actions .button { min-height: 28px; padding: 0 10px; border-radius: var(--ui-radius-sm); font-size: 12px; }
 .inspector-schedule {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px 8px;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 .inspector-schedule.is-empty {
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 6px 8px;
+  margin-bottom: 10px;
 }
 .inspector-field {
   display: grid;
   gap: 3px;
   font-size: 11px;
-  font-weight: 560;
+  font-weight: 500;
   color: var(--ui-muted);
 }
 .inspector-field-full { grid-column: 1 / -1; }
 .inspector-field input, .inspector-field select {
   width: 100%;
   min-width: 0;
-  height: 29px;
+  height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--ui-line);
+  border: 1px solid transparent;
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-subtle);
+  background-color: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 12px;
   font-weight: 400;
-  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), color var(--micro-time) var(--motion-ease);
 }
-.inspector-schedule.is-empty .inspector-field input,
-.inspector-schedule.is-empty .inspector-field select {
-  height: 27px;
-  border-color: var(--ui-line-subtle);
-  background: transparent;
+.inspector-field select {
+  padding-inline-end: 26px;
+  background-position: right 8px center;
+}
+:where(.inspector-schedule.is-empty) .inspector-field :is(input, select) {
+  border-color: transparent;
+  background-color: transparent;
   color: var(--ui-muted);
 }
-.inspector-schedule.is-empty .inspector-field :is(input, select):hover:not(:disabled) {
-  border-color: var(--ui-line);
-  background: var(--ui-surface-subtle);
+.inspector-field :is(input, select):hover:not(:disabled):not(:focus) {
+  border-color: var(--ui-border-subtle);
+  background-color: var(--ui-hover);
   color: var(--ui-ink);
 }
 .inspector-field :is(input, select):focus,
+.inspector-tag-form input:focus,
 .inspector-criteria-form input:focus,
 .inspector-link-form input:focus,
-.inspector-review-input:focus {
-  outline: 0;
+.inspector-review-input:focus,
+.inspector-emoji-custom input:focus,
+.inspector-title-input:focus,
+.inspector-note-editor textarea:focus {
+  outline: 2px solid transparent;
   border-color: var(--ui-focus);
-  background: var(--ui-paper);
+  background-color: var(--ui-paper);
   color: var(--ui-ink);
-  box-shadow: 0 0 0 3px var(--ui-focus-soft);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
+  box-shadow: var(--ui-focus-ring);
 }
 .inspector-tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
-.inspector-tags.empty { margin-bottom: 6px; }
+.inspector-tags.empty { margin-bottom: 8px; }
 .inspector-tag-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  height: 24px;
-  padding: 0 6px 0 7px;
+  gap: 1px;
+  min-height: 24px;
+  padding: 0 0 0 8px;
   border-radius: var(--ui-radius-sm);
   background: var(--ui-brand-wash);
   color: var(--ui-brand);
   font-size: 11.5px;
-  font-weight: 560;
+  font-weight: 500;
 }
 .inspector-pill-x {
   display: inline-grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
-  border-radius: var(--ui-radius-xs);
+  border-radius: var(--ui-radius-sm);
   background: transparent;
   color: inherit;
   opacity: .75;
   cursor: pointer;
+  transition: opacity var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease);
 }
 .inspector-pill-x:hover { opacity: 1; background: var(--ui-brand-wash-hover); }
 .inspector-tag-form input {
   width: 96px;
   height: 24px;
-  padding: 0 7px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: var(--ui-radius-sm);
-  background: transparent;
+  background-color: transparent;
   color: var(--ui-ink);
   font-size: 11.5px;
-  transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease);
 }
 .inspector-tag-form input:hover:not(:focus):not(:disabled) {
-  background: var(--ui-hover);
-  border-color: var(--ui-line-subtle);
-}
-.inspector-tag-form input:focus {
-  outline: 0;
-  border-color: var(--ui-focus);
-  background: var(--ui-paper);
-  box-shadow: 0 0 0 3px var(--ui-focus-soft);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
+  background-color: var(--ui-hover);
+  border-color: var(--ui-border-subtle);
 }
 .task-notes-md { display: grid; gap: 5px; white-space: normal; }
-.md-heading { font-weight: 660; color: var(--ui-ink); line-height: 1.4; }
+.md-heading { font-weight: 600; color: var(--ui-ink); line-height: 1.4; }
 .md-heading[data-level="1"] { font-size: 15px; }
 .md-heading[data-level="2"] { font-size: 14px; }
 .md-heading[data-level="3"] { font-size: 13px; }
 .md-paragraph { margin: 0; }
 .md-checkbox { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; }
-.md-checkbox input { margin-top: 4px; accent-color: var(--ui-brand); }
+.md-checkbox input { margin-top: 3px; accent-color: var(--ui-brand); }
 .md-checkbox.checked span { color: var(--ui-muted); text-decoration: line-through; }
 .md-bullet { display: flex; gap: 6px; }
 .md-code {
@@ -1416,6 +1452,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   padding: 7px 9px;
   border-radius: var(--ui-radius-sm);
   background: var(--ui-control);
+  font-family: var(--ui-font-mono);
   font-size: 12px;
   overflow-x: auto;
 }
@@ -1423,6 +1460,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   padding: 1px 4px;
   border-radius: var(--ui-radius-xs);
   background: var(--ui-control);
+  font-family: var(--ui-font-mono);
   font-size: 12px;
 }
 .task-notes-md pre code { padding: 0; background: transparent; }
@@ -1435,14 +1473,12 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   background: var(--ui-brand-wash);
   color: var(--ui-brand);
   font-size: 12px;
-  font-weight: 560;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 .md-task-ref:hover { background: var(--ui-brand-wash-hover); text-decoration: underline; }
-.inspector-criteria.empty { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ui-line-subtle); }
-.inspector-criteria.empty .inspector-criteria-form input { background: transparent; border-color: transparent; padding-inline: 6px; }
-.inspector-criteria.empty .inspector-criteria-form input:hover:not(:focus):not(:disabled) { background: var(--ui-hover); border-color: var(--ui-line-subtle); }
-.inspector-criteria.empty .inspector-criteria-form input:focus { background: var(--ui-paper); border-color: var(--ui-focus); padding-inline: 8px; }
+.inspector-criteria.empty { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ui-line-subtle); }
 .inspector-criteria-progress { font-variant-numeric: tabular-nums; color: var(--ui-done); }
 .inspector-criteria-bar {
   height: 2px;
@@ -1463,43 +1499,63 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-criterion-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; font-size: 12.5px; color: var(--ui-ink); }
 .inspector-criterion-row.done span { color: var(--ui-muted); text-decoration: line-through; }
 .inspector-criterion-check { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 7px; cursor: pointer; line-height: 1.45; }
-.inspector-criterion-check input { margin-top: 3px; accent-color: var(--ui-brand); }
+.inspector-criterion-check input { margin-top: 2px; accent-color: var(--ui-brand); }
 .inspector-criteria-form { display: flex; gap: 6px; }
 .inspector-criteria-form input {
   flex: 1;
   min-width: 0;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--ui-line);
+  border: 1px solid transparent;
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-subtle);
+  background-color: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 12px;
-  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease);
 }
-.inspector-criteria-form .button { min-height: 28px; padding: 0 9px; font-size: 11.5px; flex: none; }
-.inspector-links { display: grid; gap: 4px; margin-top: 8px; }
-.inspector-link-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+:where(.inspector-criteria.empty) .inspector-criteria-form input {
+  background-color: transparent;
+  border-color: transparent;
+  padding-inline: 8px;
+}
+.inspector-criteria-form input:hover:not(:focus):not(:disabled) {
+  background-color: var(--ui-hover);
+  border-color: var(--ui-border-subtle);
+}
+.inspector-criteria-form .button { min-height: 28px; padding: 0 9px; border-radius: var(--ui-radius-sm); font-size: 11.5px; flex: none; }
+.inspector-links { display: grid; gap: 2px; margin-top: 8px; }
+.inspector-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 2px 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  transition: background-color var(--micro-time) var(--motion-ease);
+}
+.inspector-link-row:hover { background: var(--ui-surface-subtle); }
 .inspector-link-row .task-link { min-width: 0; overflow: hidden; }
 .inspector-link-row .task-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inspector-link-remove { flex: none; width: 22px; height: 22px; color: var(--ui-muted); border-radius: var(--ui-radius-xs); }
+.inspector-link-remove { flex: none; width: 24px; height: 24px; color: var(--ui-muted); border-radius: var(--ui-radius-sm); }
 .inspector-link-remove:hover { background: var(--ui-danger-tint); color: var(--ui-danger); }
-.inspector-link-form { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius-control); background: var(--ui-surface-subtle); }
+.inspector-link-form { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--ui-border-default); border-radius: var(--ui-radius-lg); background: var(--ui-surface-subtle); }
 .inspector-link-form input {
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-border-default);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-paper);
+  background-color: var(--ui-paper);
   color: var(--ui-ink);
   font-size: 12px;
-  transition: border-color .14s ease, box-shadow .14s ease;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease);
 }
 .inspector-reveal-enter-active {
-  transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease);
+  transition: opacity var(--popover-enter-time) var(--motion-ease), transform var(--popover-enter-time) var(--motion-ease);
 }
 .inspector-reveal-leave-active {
-  transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease;
+  transition: opacity var(--popover-exit-time) var(--motion-ease), transform var(--popover-exit-time) var(--motion-ease);
   pointer-events: none;
 }
 .inspector-reveal-enter-from,
@@ -1511,10 +1567,10 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
   padding: 10px 12px;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
+  border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-subtle);
 }
 .inspector-review-head {
@@ -1526,7 +1582,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-review-head h3 {
   margin: 0;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ui-ink-secondary);
 }
 .inspector-run-badge {
@@ -1557,7 +1613,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   border-radius: var(--ui-radius-xs);
   background: var(--ui-control);
   color: var(--ui-ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ui-font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 .inspector-run-summary, .inspector-run-note { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
@@ -1567,16 +1624,17 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-review-input {
   width: 100%;
   padding: 6px 8px;
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-border-default);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-paper);
+  background-color: var(--ui-paper);
   color: var(--ui-ink);
   font-size: 12px;
   font-family: inherit;
   resize: vertical;
-  transition: border-color .14s ease, box-shadow .14s ease;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease);
 }
 .inspector-review-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.inspector-review-buttons .button { min-height: 28px; padding: 0 10px; border-radius: var(--ui-radius-sm); font-size: 12px; }
 .inspector-reject-btn { color: var(--ui-danger); }
 .inspector-review-error { margin: 0; font-size: 12px; color: var(--ui-danger); }
 .inspector-runs-toggle { align-self: flex-start; font-size: 11.5px; }
@@ -1591,7 +1649,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   color: var(--ui-muted);
 }
 .inspector-runs-list li { display: flex; flex-wrap: wrap; gap: 6px; }
-.inspector-content[data-direction] { animation: inspector-arrive var(--panel-enter-time) var(--motion-ease); }
+.inspector-content[data-direction] { animation: inspector-arrive var(--micro-time) var(--motion-ease); }
 .inspector-content[data-direction="back"] { --inspector-step: -7px; }
 @keyframes inspector-arrive {
   from { opacity: .45; transform: translateX(var(--inspector-step, 7px)); }
@@ -1605,7 +1663,10 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 [data-motion="reduced"] .inspector-emoji-more svg {
   transition: none;
 }
-[data-motion="reduced"] .inspector-emoji-btn:active:not(:disabled) {
+[data-motion="reduced"] .inspector-emoji-btn:active:not(:disabled),
+[data-motion="reduced"] .inspector-marker-chip:active:not(:disabled),
+[data-motion="reduced"] .inspector-marker-add:active:not(:disabled),
+[data-motion="reduced"] .inspector-add-chip:active:not(:disabled) {
   transform: none;
 }
 @media (max-width: 760px) {

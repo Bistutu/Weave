@@ -207,7 +207,7 @@
     if (undoButton) undoButton.textContent = t.undo
     updateProgress()
     renderHints()
-    renderDetail(false)
+    renderDetail()
     scheduleDraw()
   }
 
@@ -342,7 +342,7 @@
   }
 
   function animatePlacement(previous) {
-    const length = 340
+    const length = 260
     for (const task of tasks) {
       for (const animation of task.getAnimations()) animation.cancel()
       const from = previous.get(task)
@@ -353,7 +353,7 @@
       if (!reducedMotion.matches && (Math.abs(x) > 1 || Math.abs(y) > 1)) {
         task.animate(
           [{ translate: `${x}px ${y}px` }, { translate: '0 0' }],
-          { duration: length, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+          { duration: length, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
         )
       }
     }
@@ -361,43 +361,16 @@
     scheduleDraw()
   }
 
-  function animateSpringPop(task, isDone) {
+  function animateStateSettle(task) {
     if (reducedMotion.matches || !task) return
-    const tokens = readTokens()
-    const ring = isDone
-      ? (tokens.dark ? 'rgba(110, 196, 152, 0.42)' : 'rgba(38, 116, 76, 0.34)')
-      : (tokens.dark ? 'rgba(122, 162, 227, 0.36)' : 'rgba(50, 78, 120, 0.28)')
     task.animate(
-      [
-        { transform: 'scale(0.96)', boxShadow: `0 0 0 0 ${ring}` },
-        { transform: 'scale(1.032)', boxShadow: `0 0 0 5px ${ring}` },
-        { transform: 'scale(1)', boxShadow: '0 0 0 0 transparent' },
-      ],
-      { duration: 300, easing: 'cubic-bezier(0.22, 1.18, 0.36, 1)' },
-    )
-    const badge = task.querySelector('.demo-state')
-    if (badge) {
-      badge.animate(
-        [{ transform: 'scale(0.86)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }],
-        { duration: 240, easing: 'cubic-bezier(0.22, 1.18, 0.36, 1)' },
-      )
-    }
-  }
-
-  function animateDetailOpen() {
-    if (!detail || reducedMotion.matches) return
-    detail.animate(
-      [
-        { opacity: 0.68, transform: 'translateY(6px) scale(0.99)' },
-        { opacity: 1, transform: 'translateY(0) scale(1)' },
-      ],
-      { duration: 210, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' },
+      [{ transform: 'scale(0.975)' }, { transform: 'scale(1)' }],
+      { duration: 180, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
     )
   }
 
-  function renderDetail(animateOpen = false) {
+  function renderDetail() {
     if (!detail) return
-    const wasHidden = detail.hidden
     detail.hidden = !selected
     for (const task of tasks) task.setAttribute('aria-pressed', String(task === selected))
     if (selected) {
@@ -406,7 +379,6 @@
       if (note) note.textContent = selected.dataset.note || ''
       if (destination) destination.value = selected.parentElement.dataset.demoList
       if (complete) complete.textContent = selected.dataset.state === 'done' ? t.reopen : t.complete
-      if (animateOpen && wasHidden) animateDetailOpen()
     }
     scheduleDraw()
   }
@@ -414,7 +386,7 @@
   function closeDetail() {
     const task = selected
     selected = undefined
-    renderDetail(false)
+    renderDetail()
     task?.focus({ preventScroll: true })
   }
 
@@ -431,7 +403,7 @@
     const focused = document.activeElement === task
     list.insertBefore(task, before)
     if (focused) task.focus({ preventScroll: true })
-    renderDetail(false)
+    renderDetail()
     animatePlacement(previous)
     triggerPulse(task.dataset.demoTask)
   }
@@ -450,13 +422,13 @@
     })
   }
 
-  function setState(task, state, withSpring = true) {
+  function setState(task, state, withSettle = true) {
     task.dataset.state = state
     const badge = task.querySelector('.demo-state')
     if (badge) badge.textContent = dict().labels[state] || state
     updateProgress()
-    renderDetail(false)
-    if (withSpring) animateSpringPop(task, state === 'done')
+    renderDetail()
+    if (withSettle) animateStateSettle(task)
   }
 
   graph.addEventListener('click', event => {
@@ -469,7 +441,7 @@
     const nextSelected = selected === task ? undefined : task
     selected = nextSelected
     if (selected) triggerPulse(selected.dataset.demoTask)
-    renderDetail(true)
+    renderDetail()
   })
 
   graph.addEventListener('pointerover', event => {
@@ -632,7 +604,7 @@
   new ResizeObserver(scheduleDraw).observe(graph)
 
   if (lang === 'en') applyDemoLang('en')
-  else renderDetail(false)
+  else renderDetail()
 
   // Paint immediately on load so canvas dimensions are ready for first frame & tests
   draw()

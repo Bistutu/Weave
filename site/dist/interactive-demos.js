@@ -56,7 +56,7 @@
     return node
   }
 
-  // Shared sliding segmented pill helper (smoothly animates across re-renders & wraps)
+  // Shared sliding segmented pill helper (compositor-only transform FLIP, zero forced reflow)
   function attachSlidingThumb(tablist, activeSelector, thumbState) {
     if (!tablist) return
     const activeBtn = tablist.querySelector(activeSelector)
@@ -73,15 +73,6 @@
     if (!thumb) {
       thumb = el('span', 'wv-seg-thumb')
       thumb.setAttribute('aria-hidden', 'true')
-      thumb.style.position = 'absolute'
-      thumb.style.top = '0'
-      thumb.style.left = '0'
-      thumb.style.pointerEvents = 'none'
-      thumb.style.zIndex = '0'
-      thumb.style.borderRadius = 'var(--ui-radius-sm, 6px)'
-      thumb.style.background = 'var(--surface-elevated, var(--ui-paper, #ffffff))'
-      thumb.style.boxShadow = 'var(--ui-switch-shadow, 0 1px 2px rgba(25, 38, 60, 0.08))'
-      thumb.style.willChange = 'transform, width, height'
       tablist.prepend(thumb)
     }
 
@@ -96,23 +87,33 @@
       const next = { x: activeBtn.offsetLeft, y: activeBtn.offsetTop, w, h }
       const prev = thumbState.rect
 
-      if (!instant && !reducedMotion.matches && prev && (prev.x !== next.x || prev.y !== next.y || prev.w !== next.w)) {
-        thumb.style.transition = 'none'
-        thumb.style.opacity = '1'
-        thumb.style.width = `${prev.w}px`
-        thumb.style.height = `${prev.h}px`
-        thumb.style.transform = `translate3d(${prev.x}px, ${prev.y}px, 0)`
-        // Force style flush so transition glides cleanly from previous button
-        void thumb.offsetWidth
-        thumb.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), width 240ms cubic-bezier(0.22, 1, 0.36, 1), height 240ms cubic-bezier(0.22, 1, 0.36, 1)'
-      } else {
-        thumb.style.transition = 'none'
+      if (typeof thumb.getAnimations === 'function') {
+        for (const anim of thumb.getAnimations()) anim.cancel()
       }
-
       thumb.style.opacity = '1'
       thumb.style.width = `${next.w}px`
       thumb.style.height = `${next.h}px`
+      thumb.style.transformOrigin = '0 0'
       thumb.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`
+
+      if (
+        !instant &&
+        !reducedMotion.matches &&
+        prev &&
+        (prev.x !== next.x || prev.y !== next.y || prev.w !== next.w || prev.h !== next.h) &&
+        typeof thumb.animate === 'function'
+      ) {
+        const sx = next.w > 0 ? prev.w / next.w : 1
+        const sy = next.h > 0 ? prev.h / next.h : 1
+        thumb.animate(
+          [
+            { transform: `translate3d(${prev.x}px, ${prev.y}px, 0) scale(${sx}, ${sy})` },
+            { transform: `translate3d(${next.x}px, ${next.y}px, 0) scale(1, 1)` },
+          ],
+          { duration: 220, easing: 'cubic-bezier(0.77, 0, 0.175, 1)' },
+        )
+      }
+
       thumbState.rect = next
       tablist.dataset.hasThumb = 'true'
       for (const btn of buttons) {
@@ -138,13 +139,6 @@
   function animateStageEnter(elNode) {
     if (!elNode || reducedMotion.matches) return
     elNode.classList.add('wv-stage-enter')
-    elNode.animate(
-      [
-        { opacity: 0.78, transform: 'translateY(5px)' },
-        { opacity: 1, transform: 'translateY(0)' },
-      ],
-      { duration: 210, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
-    )
   }
 
   function createCriteriaIndicator(done, total, zh) {
@@ -246,8 +240,6 @@
       selectedId: 'ui',
       tasks: createInitialTasks(),
       justUnlockedIds: new Set(),
-      unlockPulseSeq: 0,
-      appliedPulseSeq: 0,
       viewChangeSeq: 0,
       appliedViewSeq: 0,
       notice: null,
@@ -289,7 +281,6 @@
       const newlyUnlocked = state.tasks.filter(t => blockedBefore.has(t.id) && effectiveStatus(t) !== 'blocked')
       state.justUnlockedIds = new Set(newlyUnlocked.map(t => t.id))
       if (newlyUnlocked.length > 0) {
-        state.unlockPulseSeq += 1
         const namesZh = newlyUnlocked.map(t => `「${t.zh}」`).join('、')
         const namesEn = newlyUnlocked.map(t => `"${t.en}"`).join(', ')
         state.notice = {
@@ -488,6 +479,7 @@
       dialog.setAttribute('aria-label', zh ? 'Weave 演示命令面板' : 'Weave demo command palette')
       dialog.dataset.demoCmdkDialog = 'true'
 
+      const listId = 'wv-cmdk-listbox'
       const head = el('div', 'wv-cmdk-head')
       const input = document.createElement('input')
       input.type = 'search'
@@ -495,11 +487,16 @@
       input.dataset.demoCmdkInput = 'true'
       input.placeholder = zh ? '输入视图（看板/时间轴）、布局（org）或审批指令…' : 'Jump to board, timeline, org layout, or HITL action…'
       input.value = state.cmdkQuery
+      input.setAttribute('role', 'combobox')
+      input.setAttribute('aria-expanded', 'true')
+      input.setAttribute('aria-autocomplete', 'list')
+      input.setAttribute('aria-controls', listId)
       input.setAttribute('aria-label', zh ? '搜索命令' : 'Filter commands')
       const escHint = el('kbd', 'wv-mini-kbd', 'Esc')
       head.append(input, escHint)
 
       const list = el('div', 'wv-cmdk-list')
+      list.id = listId
       list.setAttribute('role', 'listbox')
 
       function getFiltered() {
@@ -509,17 +506,32 @@
         return all.filter(c => `${c.label} ${c.cat} ${c.keywords}`.toLowerCase().includes(q))
       }
 
+      function syncSelectionAttrs() {
+        const optionBtns = [...list.querySelectorAll('[role="option"]')]
+        let activeId = ''
+        optionBtns.forEach((btn, idx) => {
+          const selected = idx === state.cmdkIndex
+          btn.setAttribute('aria-selected', String(selected))
+          if (selected) activeId = btn.id
+        })
+        if (activeId) input.setAttribute('aria-activedescendant', activeId)
+        else input.removeAttribute('aria-activedescendant')
+      }
+
       function paintList() {
         list.textContent = ''
         const items = getFiltered()
         if (state.cmdkIndex >= items.length) state.cmdkIndex = Math.max(0, items.length - 1)
         if (items.length === 0) {
+          input.removeAttribute('aria-activedescendant')
           list.append(el('div', 'wv-cmdk-empty', zh ? '没有匹配的命令' : 'No matching commands'))
           return
         }
         items.forEach((cmd, idx) => {
           const btn = el('button', 'wv-cmdk-item')
           btn.type = 'button'
+          btn.id = `wv-cmdk-opt-${idx}`
+          btn.tabIndex = -1
           btn.setAttribute('role', 'option')
           btn.setAttribute('aria-selected', String(idx === state.cmdkIndex))
           btn.dataset.cmdkId = cmd.id
@@ -530,12 +542,13 @@
           btn.addEventListener('mouseenter', () => {
             if (state.cmdkIndex !== idx) {
               state.cmdkIndex = idx
-              paintList()
+              syncSelectionAttrs()
             }
           })
           btn.addEventListener('click', () => executeCmdkItem(cmd))
           list.append(btn)
         })
+        syncSelectionAttrs()
       }
 
       input.addEventListener('input', () => {
@@ -546,20 +559,19 @@
 
       input.addEventListener('keydown', event => {
         const items = getFiltered()
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          closeCmdk(true)
-        } else if (event.key === 'ArrowDown') {
+        if (event.key === 'ArrowDown') {
           event.preventDefault()
           if (items.length) {
             state.cmdkIndex = (state.cmdkIndex + 1) % items.length
-            paintList()
+            syncSelectionAttrs()
+            list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
           }
         } else if (event.key === 'ArrowUp') {
           event.preventDefault()
           if (items.length) {
             state.cmdkIndex = (state.cmdkIndex - 1 + items.length) % items.length
-            paintList()
+            syncSelectionAttrs()
+            list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
           }
         } else if (event.key === 'Enter') {
           event.preventDefault()
@@ -567,40 +579,42 @@
         }
       })
 
+      dialog.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          closeCmdk(true)
+          return
+        }
+        if (event.key === 'Tab') {
+          const focusables = [...dialog.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]')]
+            .filter(node => node.tabIndex >= 0 && node.offsetParent !== null)
+          if (!focusables.length) {
+            event.preventDefault()
+            return
+          }
+          const first = focusables[0]
+          const last = focusables[focusables.length - 1]
+          if (focusables.length === 1) {
+            event.preventDefault()
+            first.focus()
+          } else if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+            event.preventDefault()
+            first.focus()
+          }
+        }
+      })
+
       paintList()
       dialog.append(head, list)
       backdrop.append(dialog)
-
-      if (!reducedMotion.matches) {
-        requestAnimationFrame(() => {
-          dialog.animate(
-            [
-              { opacity: 0.85, transform: 'translateY(-8px) scale(0.985)' },
-              { opacity: 1, transform: 'translateY(0) scale(1)' },
-            ],
-            { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' },
-          )
-        })
-      }
       return backdrop
     }
 
-    function applyUnlockPulseIfNeeded(card, taskId, pulsePending) {
-      if (!pulsePending || !state.justUnlockedIds.has(taskId) || reducedMotion.matches) return
-      const ringColor = isDarkMode() ? 'rgba(110, 196, 152, 0.52)' : 'rgba(38, 116, 76, 0.38)'
-      requestAnimationFrame(() => {
-        card.animate(
-          [
-            { boxShadow: `0 0 0 0 ${ringColor}`, transform: 'scale(0.985)' },
-            { boxShadow: `0 0 0 6px ${ringColor}`, transform: 'scale(1.018)' },
-            { boxShadow: '0 0 0 0 transparent', transform: 'scale(1)' },
-          ],
-          { duration: 540, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
-        )
-      })
-    }
-
-    function renderTaskCard(task, zh, showLeafBar, pulsePending) {
+    function renderTaskCard(task, zh, showLeafBar) {
       const eff = effectiveStatus(task)
       const unlocked = state.justUnlockedIds.has(task.id)
       const btn = el('button', unlocked ? 'wv-task-card wv-just-unlocked' : 'wv-task-card')
@@ -625,11 +639,10 @@
       const title = el('strong', 'wv-card-title', zh ? task.zh : task.en)
       btn.append(top, title)
       btn.addEventListener('click', () => cycleTask(task))
-      applyUnlockPulseIfNeeded(btn, task.id, pulsePending)
       return btn
     }
 
-    function renderTimelineView(zh, pulsePending) {
+    function renderTimelineView(zh) {
       const dark = isDarkMode()
       const compact = container.clientWidth > 0 && container.clientWidth < 620
       const lineSubtle = dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(35, 42, 46, 0.08)'
@@ -881,7 +894,6 @@
           bar.append(titleSpan, stBadge)
         }
         bar.addEventListener('click', () => cycleTask(task))
-        applyUnlockPulseIfNeeded(bar, task.id, pulsePending)
         track.append(bar)
         row.append(nameCol, track)
         barsPanel.append(row)
@@ -932,8 +944,6 @@
     function render() {
       const lang = getLang()
       const zh = lang === 'zh'
-      const pulsePending = state.unlockPulseSeq !== state.appliedPulseSeq
-      state.appliedPulseSeq = state.unlockPulseSeq
       const stageChanged = state.viewChangeSeq !== state.appliedViewSeq
       state.appliedViewSeq = state.viewChangeSeq
 
@@ -1059,7 +1069,7 @@
           const cards = el('div', 'wv-map-cards')
           const laneTasks = state.tasks.filter(t => (zh ? t.branchZh : t.branchEn) === bName)
           for (const task of laneTasks) {
-            cards.append(renderTaskCard(task, zh, true, pulsePending))
+            cards.append(renderTaskCard(task, zh, true))
           }
           lane.append(head, cards)
           return lane
@@ -1092,7 +1102,7 @@
           const list = el('div', 'wv-dep-list')
           for (const id of col.ids) {
             const task = state.tasks.find(t => t.id === id)
-            const card = renderTaskCard(task, zh, false, pulsePending)
+            const card = renderTaskCard(task, zh, false)
             card.dataset.chain = isRelated(task.id, state.selectedId) ? 'active' : 'dim'
             list.append(card)
           }
@@ -1107,7 +1117,7 @@
           : 'Flattened 4 actionable leaf tasks (parent nodes hidden) — click any card to advance status')
         const grid = el('div', 'wv-leaves-grid')
         for (const task of state.tasks.filter(t => t.leaf)) {
-          grid.append(renderTaskCard(task, zh, true, pulsePending))
+          grid.append(renderTaskCard(task, zh, true))
         }
         leavesWrap.append(intro, grid)
         stage.append(leavesWrap)
@@ -1126,14 +1136,14 @@
           head.append(el('span', '', col.label), el('em', '', String(colTasks.length)))
           const list = el('div', 'wv-board-list')
           for (const task of colTasks) {
-            list.append(renderTaskCard(task, zh, false, pulsePending))
+            list.append(renderTaskCard(task, zh, false))
           }
           colEl.append(head, list)
           board.append(colEl)
         }
         stage.append(board)
       } else if (state.view === 'timeline') {
-        stage.append(renderTimelineView(zh, pulsePending))
+        stage.append(renderTimelineView(zh))
       }
 
       container.append(stage)

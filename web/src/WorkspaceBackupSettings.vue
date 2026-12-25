@@ -196,13 +196,23 @@ watch(() => props.active, active => {
   min-width: 152px;
   max-width: 56%;
   height: 32px;
-  padding: 4px 10px;
+  padding: 4px 28px 4px 10px;
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-paper);
+  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-paper);
   color: var(--ui-ink);
   font-size: 12.5px;
   cursor: pointer;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease), box-shadow var(--micro-time) var(--motion-ease);
+}
+.settings-interop-select-row select:hover:not(:disabled) {
+  background-color: var(--ui-hover);
+  border-color: var(--ui-focus);
+}
+.settings-interop-select-row select:focus {
+  outline: 2px solid transparent;
+  border-color: var(--ui-focus);
+  box-shadow: var(--ui-focus-ring);
 }
 .settings-interop-links {
   display: flex;
@@ -214,6 +224,7 @@ watch(() => props.active, active => {
   gap: 5px;
   padding: 10px 14px;
   border-top: 1px solid var(--ui-line-subtle);
+  background: var(--ui-surface-inset);
   background: color-mix(in srgb, var(--ui-control) 42%, var(--ui-surface-subtle));
   max-height: 156px;
   overflow-y: auto;
@@ -238,7 +249,7 @@ watch(() => props.active, active => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ui-font-mono);
 }
 .settings-snapshot-row small {
   flex: none;

@@ -25,6 +25,7 @@ const origin = computed<Point>(previous => {
 // Project strictly in scene space so pinch-zoom and scrolling only move the CSS viewport marker (zero O(N+E) work per zoom frame).
 const projection = computed(() => projectOverview(props.scene, overviewOrigin, 1, { width: sceneWidth.value, height: sceneHeight.value }))
 const minimumMarker = 4
+const surfaceSize = ref({ width: 184, height: 184 * diagram.height / diagram.width })
 const percent = (value: number, extent: number) => 100 * value / extent + '%'
 const marker = computed(() => {
   const { left, top, width: viewWidth, height: viewHeight } = props.frame
@@ -37,9 +38,12 @@ const marker = computed(() => {
   const sHeight = viewHeight / zoom
   const y = projection.value.y
   const topEdge = y(sTop)
+  const { width: sw, height: sh } = surfaceSize.value
+  const tx = Math.min(sLeft / sceneWidth.value * sw, Math.max(0, sw - minimumMarker))
+  const ty = Math.min(topEdge / diagram.height * sh, Math.max(0, sh - minimumMarker))
   return {
     '--overview-minimum': minimumMarker + 'px',
-    '--overview-x': percent(sLeft, sceneWidth.value), '--overview-y': percent(topEdge, diagram.height),
+    transform: `translate3d(${tx}px, ${ty}px, 0)`,
     width: percent(sWidth, sceneWidth.value), height: percent(Math.max(0, y(sTop + sHeight) - topEdge), diagram.height),
   }
 })
@@ -47,6 +51,7 @@ const projectColors: readonly ProjectColor[] = ['violet', 'blue', 'amber', 'gree
 const paletteCache: Partial<Record<'light' | 'dark', Record<ProjectColor, string>>> = {}
 const linkInkCache: Partial<Record<'light' | 'dark', string>> = {}
 let dprCleanup: (() => void) | undefined
+let sizeObserver: ResizeObserver | undefined
 
 function readProjectPalette(host: HTMLElement, themeKey: 'light' | 'dark'): Record<ProjectColor, string> {
   const cached = paletteCache[themeKey]
@@ -243,11 +248,26 @@ function useArrows(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  const el = surface.value
+  if (el) {
+    if (el.clientWidth > 0) {
+      surfaceSize.value = { width: el.clientWidth, height: el.clientHeight || el.clientWidth * diagram.height / diagram.width }
+    }
+    if (typeof ResizeObserver === 'function') {
+      sizeObserver = new ResizeObserver(entries => {
+        const box = entries[0]?.contentRect
+        if (box && box.width > 0 && box.height > 0) surfaceSize.value = { width: box.width, height: box.height }
+      })
+      sizeObserver.observe(el)
+    }
+  }
   draw()
   watchDpr()
   surface.value?.focus({ preventScroll: true })
 })
 onBeforeUnmount(() => {
+  sizeObserver?.disconnect()
+  sizeObserver = undefined
   dprCleanup?.()
   dprCleanup = undefined
   cancelAnimationFrame(scheduled)
@@ -275,10 +295,11 @@ onBeforeUnmount(() => {
   bottom: 15px;
   width: min(196px, calc(100% - 30px));
   padding: 6px;
-  border: 1px solid var(--ui-line);
+  border: 0;
   border-radius: var(--ui-radius-panel);
   background: var(--ui-paper);
-  box-shadow: var(--ui-shadow-menu);
+  box-shadow: var(--ui-shadow-float);
+  transform-origin: bottom left;
 }
 .overview-surface {
   position: relative;
@@ -296,36 +317,42 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 8px;
   right: 8px;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--ui-radius-xs);
-  background: var(--ui-paper);
-  background: color-mix(in srgb, var(--ui-paper) 90%, transparent);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-glass-paper);
   color: var(--ui-muted);
-  opacity: .68;
-  transition: opacity .14s ease, background-color .14s ease, color .14s ease;
+  opacity: .72;
+  transition: opacity var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease), color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
-.canvas-overview:hover .overview-close, .overview-close:focus-visible { opacity: 1; }
-.overview-close:hover { background: var(--ui-hover); color: var(--ui-ink); }
+.overview-close:focus-visible { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .canvas-overview:hover .overview-close { opacity: 1; }
+  .overview-close:hover { background: var(--ui-hover); color: var(--ui-ink); }
+}
 @media (hover: none) { .overview-close { opacity: 1; } }
 .overview-surface:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
 .overview-surface canvas { width: 100%; height: 100%; display: block; }
 .overview-viewport {
   position: absolute;
-  left: min(var(--overview-x), calc(100% - var(--overview-minimum)));
-  top: min(var(--overview-y), calc(100% - var(--overview-minimum)));
+  top: 0;
+  left: 0;
   min-width: var(--overview-minimum);
   min-height: var(--overview-minimum);
   border: 1px solid var(--ui-focus);
   border-radius: var(--ui-radius-xs);
   background: var(--ui-overview-frame);
   pointer-events: none;
+  will-change: transform;
 }
-.overview-panel-enter-active, .overview-panel-leave-active {
-  transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
+.overview-panel-enter-active {
+  transition: opacity var(--popover-enter-time) var(--motion-ease), transform var(--popover-enter-time) var(--motion-ease);
 }
-.overview-panel-leave-active { transition-duration: var(--panel-exit-time); }
-.overview-panel-enter-from, .overview-panel-leave-to { opacity: 0; transform: translateY(6px); }
+.overview-panel-leave-active {
+  transition: opacity var(--popover-exit-time) var(--motion-ease), transform var(--popover-exit-time) var(--motion-ease);
+  pointer-events: none;
+}
+.overview-panel-enter-from, .overview-panel-leave-to { opacity: 0; transform: translateY(6px) scale(.97); }
 [data-motion="reduced"] .overview-panel-enter-active, [data-motion="reduced"] .overview-panel-leave-active { transition: none; }
 @media (max-width: 600px) { .canvas-overview { width: min(150px, calc(100% - 30px)); } }
 </style>

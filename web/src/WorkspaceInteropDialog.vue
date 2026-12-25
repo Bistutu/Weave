@@ -367,18 +367,19 @@ onMounted(() => {
   max-height: min(86vh, 620px);
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--ui-line);
+  border: 0;
   border-radius: var(--ui-radius-panel);
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
-  outline: none;
+  outline: 2px solid transparent;
 }
 .interop-fade-enter-active {
-  transition: opacity var(--panel-enter-time) ease;
+  transition: opacity var(--panel-enter-time) var(--motion-ease);
 }
 .interop-fade-leave-active {
-  transition: opacity var(--panel-exit-time) ease;
+  transition: opacity var(--panel-exit-time) var(--motion-ease);
+  pointer-events: none;
 }
 .interop-fade-enter-active .interop-dialog {
   transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
@@ -392,11 +393,11 @@ onMounted(() => {
 }
 .interop-fade-enter-from .interop-dialog {
   opacity: 0;
-  transform: translateY(9px) scale(.99);
+  transform: translateY(8px) scale(.975);
 }
 .interop-fade-leave-to .interop-dialog {
   opacity: 0;
-  transform: translateY(4px) scale(.99);
+  transform: translateY(4px) scale(.985);
 }
 [data-motion="reduced"] .interop-fade-enter-active,
 [data-motion="reduced"] .interop-fade-leave-active,
@@ -411,12 +412,13 @@ onMounted(() => {
   padding: 13px 18px 10px;
   border-bottom: 1px solid var(--ui-line-subtle);
 }
-.interop-header h2 { margin: 0; font-size: 15.5px; font-weight: 650; flex: 1; }
+.interop-header h2 { margin: 0; font-size: 15.5px; font-weight: 600; letter-spacing: -.015em; flex: 1; }
 .interop-tabs {
   display: inline-flex;
-  padding: 2px;
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-control);
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ui-segment-track);
+  box-shadow: inset 0 0 0 1px var(--ui-border-subtle);
   gap: 2px;
 }
 .interop-tabs button {
@@ -426,10 +428,15 @@ onMounted(() => {
   background: transparent;
   color: var(--ui-muted);
   font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
+  transition: color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
+.interop-tabs button:hover:not([aria-selected="true"]) { color: var(--ui-ink); }
+.interop-tabs button:active:not(:disabled) { transform: scale(.97); }
 .interop-tabs button[aria-selected="true"] {
-  background: var(--ui-paper);
+  background: var(--ui-segment-active);
+  box-shadow: var(--ui-shadow-xs);
   color: var(--ui-ink);
   font-weight: 600;
 }
@@ -469,21 +476,25 @@ onMounted(() => {
   padding: 7px 10px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
-  background: var(--ui-surface-subtle);
+  background-color: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 13px;
   font-weight: 400;
   font-family: inherit;
-  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), box-shadow var(--micro-time) var(--motion-ease);
+}
+.interop-field select {
+  padding-inline-end: 28px;
+  cursor: pointer;
 }
 .interop-field :is(select, input, textarea):focus,
 .interop-mermaid-head select:focus {
-  outline: 0;
+  outline: 2px solid transparent;
   border-color: var(--ui-focus);
-  background: var(--ui-paper);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
+  background-color: var(--ui-paper);
+  box-shadow: var(--ui-focus-ring);
 }
-.interop-field textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; resize: vertical; }
+.interop-field textarea { font-family: var(--ui-font-mono); font-size: 12px; resize: vertical; }
 .interop-section { display: flex; flex-direction: column; gap: 8px; }
 .interop-section h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--ui-muted); }
 .interop-grid {
@@ -496,16 +507,17 @@ onMounted(() => {
   flex-direction: column;
   gap: 2px;
   padding: 10px 12px;
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-border-default);
   border-radius: var(--ui-radius-card);
   background: var(--ui-surface-subtle);
   color: var(--ui-ink);
   text-decoration: none;
   font-size: 13px;
-  transition: background-color .14s ease, border-color .14s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .interop-card:hover { background: var(--ui-hover); border-color: var(--ui-brand); }
-.interop-card small { color: var(--ui-muted); font-size: 11px; }
+a.interop-card:active { transform: scale(.97); }
+.interop-card small { color: var(--ui-muted); font-size: 11px; font-family: var(--ui-font-mono); }
 .interop-mermaid-card {
   grid-column: 1 / -1;
   flex-direction: row;
@@ -515,12 +527,14 @@ onMounted(() => {
 }
 .interop-mermaid-head { display: flex; align-items: center; gap: 8px; }
 .interop-mermaid-head select {
-  padding: 4px 8px;
+  padding: 4px 26px 4px 8px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-paper);
+  background-color: var(--ui-paper);
   color: var(--ui-ink);
   font-size: 12px;
+  cursor: pointer;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), box-shadow var(--micro-time) var(--motion-ease);
 }
 .interop-visual-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .interop-file-row { display: flex; align-items: center; gap: 10px; }
@@ -534,6 +548,10 @@ onMounted(() => {
   gap: 8px;
   padding: 11px 18px 14px;
   border-top: 1px solid var(--ui-line-subtle);
+}
+[data-motion="reduced"] .interop-tabs button:active,
+[data-motion="reduced"] a.interop-card:active {
+  transform: none;
 }
 @media (max-width: 760px) {
   .interop-field select,

@@ -200,13 +200,15 @@ async function reload(keepChanges: boolean) {
   color: var(--ui-ink);
   text-align: left;
   cursor: pointer;
-  transition: background-color .14s ease, border-color .14s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
-.template-card:hover { background: var(--ui-hover); }
+.template-card:hover:not(:disabled) { background: var(--ui-hover); }
+.template-card:active:not(:disabled) { transform: scale(.988); }
 .template-card[aria-pressed="true"] {
   border-color: var(--ui-brand);
   background: var(--ui-brand-wash);
 }
 .template-card strong { font-size: 12.5px; font-weight: 600; }
-.template-card small { font-size: 11px; line-height: 1.4; color: var(--ui-muted); }
+.template-card small { font-size: 11px; line-height: 1.4; color: var(--ui-muted); text-wrap: pretty; }
+:global([data-motion="reduced"]) .template-card:active:not(:disabled) { transform: none; }
 </style>

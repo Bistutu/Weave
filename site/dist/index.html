@@ -13,6 +13,10 @@
       try {
         const theme = localStorage.getItem('weave.site.theme')
         if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+        const resolved = theme === 'light' || theme === 'dark'
+          ? theme
+          : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#111419' : '#324e78')
         const params = new URLSearchParams(location.search)
         const queryLang = params.get('lang')
         if (queryLang === 'en' || queryLang === 'zh') localStorage.setItem('weave.site.lang', queryLang)
@@ -375,29 +379,29 @@
               <svg class="velocity-svg" viewBox="0 0 360 72" role="img" aria-label="14 天任务完成趋势折线图" data-i18n-attr="aria-label:bento.velSvgAria" data-vel-svg>
                 <defs>
                   <linearGradient id="velFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="#324e78" stop-opacity="0.18"/>
-                    <stop offset="100%" stop-color="#324e78" stop-opacity="0.01"/>
+                    <stop offset="0%" stop-color="var(--page-accent)" stop-opacity="0.18"/>
+                    <stop offset="100%" stop-color="var(--page-accent)" stop-opacity="0.01"/>
                   </linearGradient>
                 </defs>
                 <line x1="8" y1="60" x2="352" y2="60" stroke="var(--divider)" stroke-width="1"/>
                 <line x1="8" y1="34" x2="352" y2="34" stroke="var(--divider)" stroke-width="1" stroke-dasharray="3 4"/>
                 <path fill="url(#velFill)" d="M12,54 L38,46 L64,50 L90,36 L116,40 L142,28 L168,34 L194,23 L220,29 L246,18 L272,24 L298,15 L324,20 L348,11 L348,60 L12,60 Z"/>
                 <path fill="none" stroke="var(--page-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12,54 L38,46 L64,50 L90,36 L116,40 L142,28 L168,34 L194,23 L220,29 L246,18 L272,24 L298,15 L324,20 L348,11"/>
-                <g data-vel-dots>
-                  <circle cx="12" cy="54" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="1" data-val="1"/>
-                  <circle cx="38" cy="46" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="2" data-val="2"/>
-                  <circle cx="64" cy="50" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="3" data-val="1"/>
-                  <circle cx="90" cy="36" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="4" data-val="3"/>
-                  <circle cx="116" cy="40" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="5" data-val="2"/>
-                  <circle cx="142" cy="28" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="6" data-val="4"/>
-                  <circle cx="168" cy="34" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="7" data-val="3"/>
-                  <circle cx="194" cy="23" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="8" data-val="4"/>
-                  <circle cx="220" cy="29" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="9" data-val="3"/>
-                  <circle cx="246" cy="18" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="10" data-val="5"/>
-                  <circle cx="272" cy="24" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="11" data-val="4"/>
-                  <circle cx="298" cy="15" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="12" data-val="5"/>
-                  <circle cx="324" cy="20" r="3" fill="var(--surface-card)" stroke="var(--page-accent)" stroke-width="1.6" tabindex="0" data-day="13" data-val="4"/>
-                  <circle cx="348" cy="11" r="4" fill="var(--page-accent)" stroke="var(--surface-card)" stroke-width="1.6" tabindex="0" data-day="14" data-val="6"/>
+                <g data-vel-dots role="group" aria-label="14 天任务完成数据点" data-i18n-attr="aria-label:bento.velDotsAria">
+                  <circle cx="12" cy="54" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 1 天 · 完成 1 项" data-day="1" data-val="1"/>
+                  <circle cx="38" cy="46" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 2 天 · 完成 2 项" data-day="2" data-val="2"/>
+                  <circle cx="64" cy="50" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 3 天 · 完成 1 项" data-day="3" data-val="1"/>
+                  <circle cx="90" cy="36" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 4 天 · 完成 3 项" data-day="4" data-val="3"/>
+                  <circle cx="116" cy="40" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 5 天 · 完成 2 项" data-day="5" data-val="2"/>
+                  <circle cx="142" cy="28" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 6 天 · 完成 4 项" data-day="6" data-val="4"/>
+                  <circle cx="168" cy="34" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 7 天 · 完成 3 项" data-day="7" data-val="3"/>
+                  <circle cx="194" cy="23" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 8 天 · 完成 4 项" data-day="8" data-val="4"/>
+                  <circle cx="220" cy="29" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 9 天 · 完成 3 项" data-day="9" data-val="3"/>
+                  <circle cx="246" cy="18" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 10 天 · 完成 5 项" data-day="10" data-val="5"/>
+                  <circle cx="272" cy="24" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 11 天 · 完成 4 项" data-day="11" data-val="4"/>
+                  <circle cx="298" cy="15" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 12 天 · 完成 5 项" data-day="12" data-val="5"/>
+                  <circle cx="324" cy="20" r="3" role="button" tabindex="-1" aria-pressed="false" aria-label="第 13 天 · 完成 4 项" data-day="13" data-val="4"/>
+                  <circle class="is-selected" cx="348" cy="11" r="3" role="button" tabindex="0" aria-pressed="true" aria-label="第 14 天 · 完成 6 项" data-day="14" data-val="6"/>
                 </g>
               </svg>
               <div class="velocity-metrics">

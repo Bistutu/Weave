@@ -53,6 +53,7 @@ import type { Outline, Topic } from './outline'
 import { statuses, statusLabels } from './model'
 import type { Status, Task } from './model'
 import type { PlanFormat } from './branchClipboard'
+import { prefersReducedMotion } from './focusTrap'
 import { shortcutLabel, shortcutName } from './shortcuts'
 import { t } from './locale'
 
@@ -79,6 +80,9 @@ const emit = defineEmits<{
 }>()
 
 const task = computed(() => props.topic.task)
+const visible = ref(true)
+let closing = false
+let pendingSubmenuFocus = false
 const panel = ref<HTMLElement>()
 const submenuPanel = ref<HTMLElement>()
 const statusTrigger = ref<HTMLButtonElement>()
@@ -98,6 +102,24 @@ function clearTimers() {
   closeTimer = 0
 }
 
+function requestClose() {
+  if (closing) return
+  closing = true
+  clearTimers()
+  statusSubmenuOpen.value = false
+  if (prefersReducedMotion()) emit('close')
+  else visible.value = false
+}
+
+function onPanelBeforeLeave(el: Element) {
+  el.setAttribute('aria-hidden', 'true')
+  el.setAttribute('inert', '')
+}
+
+function onPanelAfterLeave() {
+  if (closing) emit('close')
+}
+
 function focusFirstItem(container: HTMLElement | undefined, preferChecked = false) {
   if (!container) return
   const target = (preferChecked ? container.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') : null)
@@ -105,8 +127,8 @@ function focusFirstItem(container: HTMLElement | undefined, preferChecked = fals
   target?.focus({ preventScroll: true })
 }
 
-function placeMenu(focus = true) {
-  const menu = panel.value
+function placeMenu(focus = true, el?: HTMLElement) {
+  const menu = el ?? panel.value
   if (!menu) return
   const { bounds, point, statusOnly } = props.anchor
   const w = menu.offsetWidth
@@ -140,9 +162,13 @@ function placeMenu(focus = true) {
   if (focus) focusFirstItem(menu, isStatusPanel.value)
 }
 
-function placeSubmenu(focus = false) {
+function onPanelEnter(el: Element) {
+  placeMenu(true, el as HTMLElement)
+}
+
+function placeSubmenu(focus = false, el?: HTMLElement) {
   const menu = panel.value
-  const sub = submenuPanel.value
+  const sub = el ?? submenuPanel.value
   const trigger = statusTrigger.value
   if (!menu || !sub || !trigger) return
   const menuRect = menu.getBoundingClientRect()
@@ -164,16 +190,26 @@ function placeSubmenu(focus = false) {
   if (focus) focusFirstItem(sub, true)
 }
 
+function onSubmenuEnter(el: Element) {
+  placeSubmenu(pendingSubmenuFocus, el as HTMLElement)
+  pendingSubmenuFocus = false
+}
+
 function openStatusSubmenu(focus = false) {
-  if (!task.value || props.changing || props.inherited) return
+  if (!task.value || props.changing || props.inherited || closing) return
   clearTimers()
   if (isNarrowViewport()) {
     statusSubmenuOpen.value = false
     drilldown.value = true
     return
   }
+  pendingSubmenuFocus = focus
+  if (statusSubmenuOpen.value) {
+    placeSubmenu(focus)
+    pendingSubmenuFocus = false
+    return
+  }
   statusSubmenuOpen.value = true
-  void nextTick(() => placeSubmenu(focus))
 }
 
 function closeStatusSubmenu(restoreFocus = false) {
@@ -191,7 +227,7 @@ function exitDrilldown() {
 }
 
 function toggleStatusSubmenu() {
-  if (!task.value || props.changing || props.inherited) return
+  if (!task.value || props.changing || props.inherited || closing) return
   if (isNarrowViewport()) {
     openStatusSubmenu(true)
     return
@@ -201,7 +237,7 @@ function toggleStatusSubmenu() {
 }
 
 function scheduleOpenStatus() {
-  if (props.changing || props.inherited || isNarrowViewport()) return
+  if (props.changing || props.inherited || closing || isNarrowViewport()) return
   clearTimeout(closeTimer)
   closeTimer = 0
   if (statusSubmenuOpen.value) return
@@ -256,13 +292,13 @@ function onMenuKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     if (drilldown.value && !props.anchor.statusOnly) exitDrilldown()
-    else emit('close')
+    else requestClose()
     return
   }
   if (k === 'Tab') {
     event.preventDefault()
     event.stopPropagation()
-    emit('close')
+    requestClose()
     return
   }
   if (k === 'ArrowLeft' && drilldown.value && !props.anchor.statusOnly) {
@@ -296,29 +332,29 @@ function onSubmenuKeydown(event: KeyboardEvent) {
   if (k === 'Tab') {
     event.preventDefault()
     event.stopPropagation()
-    emit('close')
+    requestClose()
     return
   }
   navigateList(submenuPanel.value, event)
 }
 
 onMounted(() => {
-  placeMenu(true)
+  if (panel.value && !panel.value.style.left) placeMenu(true)
   const opt = { signal: events.signal }
   window.addEventListener('pointerdown', (event: PointerEvent) => {
     const target = event.target
     if (!(target instanceof Element)) return
     if (panel.value?.contains(target) || submenuPanel.value?.contains(target)) return
     if (target.closest('.topic-more, .mind-complete')) return
-    emit('close')
+    requestClose()
   }, { ...opt, capture: true })
   window.addEventListener('wheel', (event: WheelEvent) => {
     const target = event.target
     if (target instanceof Node && (panel.value?.contains(target) || submenuPanel.value?.contains(target))) return
-    emit('close')
+    requestClose()
   }, { ...opt, passive: true })
-  window.addEventListener('resize', () => emit('close'), opt)
-  window.addEventListener('blur', () => emit('close'), opt)
+  window.addEventListener('resize', () => requestClose(), opt)
+  window.addEventListener('blur', () => requestClose(), opt)
 })
 
 onBeforeUnmount(() => {
@@ -331,6 +367,8 @@ watch(drilldown, open => {
 })
 
 watch(() => props.anchor, () => {
+  closing = false
+  visible.value = true
   statusSubmenuOpen.value = false
   drilldown.value = false
   void nextTick(() => placeMenu(true))
@@ -340,8 +378,8 @@ watch(() => props.anchor, () => {
 <template>
   <div class="ui-menu-host">
     <Teleport to="body">
-      <Transition name="task-menu" appear>
-        <div ref="panel" class="ui-menu mind-menu-list" :class="{ 'mind-status-menu': isStatusPanel }" role="menu"
+      <Transition name="task-menu" appear @enter="onPanelEnter" @before-leave="onPanelBeforeLeave" @after-leave="onPanelAfterLeave">
+        <div v-if="visible" ref="panel" class="ui-menu mind-menu-list" :class="{ 'mind-status-menu': isStatusPanel }" role="menu"
           :aria-label="t(isStatusPanel ? '任务状态' : '主题操作')"
           @contextmenu.prevent @pointerover="onMainPointerOver" @keydown="onMenuKeydown">
           <template v-if="isStatusPanel && task">
@@ -465,7 +503,7 @@ watch(() => props.anchor, () => {
         </div>
       </Transition>
 
-      <Transition name="task-menu">
+      <Transition name="task-menu" @enter="onSubmenuEnter" @before-leave="onPanelBeforeLeave">
         <div v-if="statusSubmenuOpen && task && !isStatusPanel" ref="submenuPanel"
           class="ui-menu ui-submenu mind-menu-list mind-status-menu" role="menu" :aria-label="t('任务状态')"
           @contextmenu.prevent @pointerenter="cancelCloseStatus" @pointerleave="scheduleCloseStatus" @keydown="onSubmenuKeydown">

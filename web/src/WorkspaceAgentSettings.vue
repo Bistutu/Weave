@@ -385,37 +385,41 @@ async function copy(kind: CopyKind) {
   justify-content: space-between;
   gap: 8px;
 }
-.agent-projects-count { font-size: 11.5px; color: var(--ui-muted); }
+.agent-projects-count { font-size: 11.5px; color: var(--ui-muted); font-variant-numeric: tabular-nums; }
 .agent-allowlist-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .agent-project-check {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-paper);
+  border: 1px solid var(--ui-border-default);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-xs);
   color: var(--ui-ink-secondary);
   font-size: 12px;
   cursor: pointer;
-  transition: border-color .14s ease, background-color .14s ease, color .14s ease;
+  transition: border-color var(--micro-time) var(--motion-ease), background-color var(--micro-time) var(--motion-ease), color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
 .agent-project-check:hover:not(.disabled) { border-color: var(--ui-focus); }
+.agent-project-check:active:not(.disabled) { transform: scale(.97); }
 .agent-project-check.checked {
   border-color: var(--ui-brand);
   background: var(--ui-brand-wash);
+  box-shadow: none;
   color: var(--ui-brand);
-  font-weight: 560;
+  font-weight: 600;
 }
 .agent-project-check.disabled { opacity: .58; cursor: not-allowed; }
 .agent-project-check input { margin: 0; accent-color: var(--ui-brand); }
-.agent-empty-projects { margin: 0; font-size: 12px; color: var(--ui-muted); }
+.agent-empty-projects { margin: 0; font-size: 12px; color: var(--ui-muted); text-wrap: pretty; }
 .agent-security-footer {
   padding: 9px 14px;
   border-top: 1px solid var(--ui-line-subtle);
+  background: var(--ui-surface-inset);
   background: color-mix(in srgb, var(--ui-control) 42%, var(--ui-surface-subtle));
 }
-.agent-security-footer p { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--ui-muted); }
+.agent-security-footer p { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--ui-muted); text-wrap: pretty; }
 .agent-client-box {
   display: flex;
   flex-direction: column;
@@ -431,24 +435,36 @@ async function copy(kind: CopyKind) {
 }
 .agent-client-tabs {
   display: inline-flex;
-  flex-wrap: wrap;
-  padding: 2px;
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-control);
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ui-segment-track);
+  box-shadow: inset 0 0 0 1px var(--ui-border-subtle);
   gap: 2px;
 }
+.agent-client-tabs::-webkit-scrollbar { display: none; }
 .agent-client-tabs button {
-  padding: 5px 10px;
+  flex: none;
+  white-space: nowrap;
+  padding: 4px 9px;
   border: 0;
   border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-muted);
   font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
-  transition: background-color .14s ease, color .14s ease;
+  transition: color var(--micro-time) var(--motion-ease), transform var(--micro-time) var(--motion-ease);
 }
+.agent-client-tabs button:hover:not([aria-selected="true"]) { color: var(--ui-ink); }
+.agent-client-tabs button:active:not(:disabled) { transform: scale(.97); }
 .agent-client-tabs button[aria-selected="true"] {
-  background: var(--ui-paper);
+  background: var(--ui-segment-active);
+  box-shadow: var(--ui-shadow-xs);
   color: var(--ui-ink);
   font-weight: 600;
 }
@@ -466,14 +482,17 @@ async function copy(kind: CopyKind) {
   font-size: 11.5px;
   color: var(--ui-muted);
 }
+.agent-client-meta code { font-family: var(--ui-font-mono); }
 .agent-client-snippet {
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-control);
-  background: var(--ui-control);
+  background: var(--ui-surface-inset);
   color: var(--ui-ink);
-  font: 11.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ui-font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -487,8 +506,12 @@ async function copy(kind: CopyKind) {
   border-top: 1px solid var(--ui-line-subtle);
 }
 .agent-revoke-btn { margin-inline-start: auto; }
-.agent-config-status { color: var(--ui-done); font-size: 12px; font-weight: 550; }
+.agent-config-status { color: var(--ui-done); font-size: 12px; font-weight: 500; }
 .agent-retry { margin-top: 10px; }
+:global([data-motion="reduced"]) .agent-project-check:active:not(.disabled),
+:global([data-motion="reduced"]) .agent-client-tabs button:active:not(:disabled) {
+  transform: none;
+}
 @media (max-width: 540px) {
   .agent-revoke-btn { margin-inline-start: 0; }
 }

@@ -23,7 +23,7 @@ export interface SelectedEdgeRef {
 const motionLimit = 240
 const pulseDwell = 600
 const pulseInterval = 6000
-const layoutDurations = { expressive: 320, quiet: 160, reduced: 0 }
+const layoutDurations = { expressive: 260, quiet: 150, reduced: 0 }
 
 let animator: typeof import('./canvasMotion.vue') | undefined
 let loadingMotion: Promise<void> | undefined

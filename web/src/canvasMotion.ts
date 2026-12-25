@@ -31,6 +31,11 @@ function easeBetween(progress: number, start: number, end: number) {
   return fraction*fraction*(3-2*fraction)
 }
 
+function easeOutBetween(progress: number, start: number, end: number) {
+  const fraction = Math.min(1, Math.max(0, (progress-start)/(end-start)))
+  return 1 - (1 - fraction) ** 3
+}
+
 function sweptBox(node: Box, start: Point, end: Point = node): Box {
   return { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
     width: node.width+Math.abs(start.x-end.x), height: node.height+Math.abs(start.y-end.y) }
@@ -324,8 +329,9 @@ export function paintTracePulse(
   const duration = 620
   if (elapsed >= duration) return false
   const progress = Math.max(0, elapsed / duration)
+  const eased = 1 - (1 - progress) ** 3
   const envelope = easeBetween(progress, 0, .12) * (1 - easeBetween(progress, .86, 1))
-  paintDirectionalBreath(ctx, paths, traceSpan(cards, traced, position, view), progress, .065, 20, 36, .32 * envelope, color)
+  paintDirectionalBreath(ctx, paths, traceSpan(cards, traced, position, view), eased, .065, 20, 36, .32 * envelope, color)
   return true
 }
 
@@ -387,7 +393,7 @@ export function celebrateCompletion(card: Element) {
     clear()
   }
   sparks.addEventListener('animationend', onEnd)
-  window.setTimeout(clear, 620)
+  window.setTimeout(clear, 460)
 }
 
 export function alignMotionArrival(motion: RunningCanvasMotion, scene: MindScene, poses: ReadonlyMap<string, Point>,
@@ -418,7 +424,7 @@ export function stepCanvasMotion(motion: RunningCanvasMotion, scene: MindScene, 
   const reflowStart = motion.waitForExits ? exitEnd : 0
   const reflowEnd = motion.delayedEntries.size ? (motion.waitForExits ? .76 : .62) : 1
   const reflow = easeBetween(progress, reflowStart, reflowEnd)
-  const reveal = reflowEnd === 1 ? 0 : easeBetween(progress, reflowEnd, 1)
+  const reveal = reflowEnd === 1 ? 0 : easeOutBetween(progress, reflowEnd, 1)
   const poses = new Map<string, Point>()
   for (const [key, from] of motion.from) {
     const to = scene.nodes.get(key)
@@ -426,18 +432,19 @@ export function stepCanvasMotion(motion: RunningCanvasMotion, scene: MindScene, 
     if (to) poses.set(key, { x: from.x+(to.x-from.x)*position, y: from.y+(to.y-from.y)*position })
   }
   // The outgoing titles clear the space before a new completion summary appears.
-  const summary = easeBetween(progress, exitEnd, 1)
-  const exit = easeBetween(progress, 0, exitEnd)
+  const summary = easeOutBetween(progress, exitEnd, 1)
+  const exitMove = easeOutBetween(progress, 0, exitEnd)
+  const exitFade = easeBetween(progress, 0, exitEnd)
   const faded = new Map<string, number>()
   for (const [key, alpha] of motion.entries) {
     if (motion.delayedEntries.has(key)) faded.set(key, reveal)
     else if (alpha === 0 && scene.nodes.get(key)?.completed) faded.set(key, summary)
     else faded.set(key, alpha+(1-alpha)*reflow)
   }
-  const ghosts = exit === 1 ? [] : motion.removed.map(ghost => ({
-    ...ghost, opacity: ghost.opacity*(1-exit),
-    x: ghost.x+(ghost.exitX-ghost.x)*exit,
-    y: ghost.exitY !== undefined ? ghost.y+(ghost.exitY-ghost.y)*exit : ghost.y,
+  const ghosts = exitFade === 1 ? [] : motion.removed.map(ghost => ({
+    ...ghost, opacity: ghost.opacity*(1-exitFade),
+    x: ghost.x+(ghost.exitX-ghost.x)*exitMove,
+    y: ghost.exitY !== undefined ? ghost.y+(ghost.exitY-ghost.y)*exitMove : ghost.y,
   }))
   return { poses, faded, ghosts }
 }

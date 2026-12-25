@@ -92,6 +92,7 @@
       'bento.velTitle': '14 天推进节奏与周期统计',
       'bento.velDesc': '完成折线、平均周期、阻塞统计与累计专注时长自动汇总，不靠回忆写周报。',
       'bento.velSvgAria': '14 天任务完成趋势折线图',
+      'bento.velDotsAria': '14 天任务完成数据点',
       'bento.velM1Val': '4.2h',
       'bento.velM1Lbl': '平均周期',
       'bento.velM2Val': '2.8h',
@@ -216,6 +217,7 @@
         hintRejected: '已附批注打回，任务返回 Agent 待修订状态。',
       },
       velDay: (day, val) => `D${day} · ${val} 项`,
+      velDotAria: (day, val) => `第 ${day} 天 · 完成 ${val} 项`,
     },
     en: {
       pageTitle: 'Weave · Turn Your Work Into One Clear Map',
@@ -309,6 +311,7 @@
       'bento.velTitle': '14-day velocity & cycle stats',
       'bento.velDesc': 'Completion sparkline, cycle time, blocked counts, and logged focus totals ready without guesswork.',
       'bento.velSvgAria': '14-day task completion sparkline',
+      'bento.velDotsAria': '14-day completion data points',
       'bento.velM1Val': '4.2h',
       'bento.velM1Lbl': 'Avg cycle',
       'bento.velM2Val': '2.8h',
@@ -433,6 +436,7 @@
         hintRejected: 'Rejected with note — returned to the agent for revision.',
       },
       velDay: (day, val) => `D${day} · ${val} done`,
+      velDotAria: (day, val) => `Day ${day} · ${val} completed`,
     },
   }
 
@@ -843,7 +847,7 @@
     }
   }
 
-  // --- Shared segmented sliding thumb controller ---
+  // --- Shared segmented sliding thumb controller (compositor-only clip-path) ---
   const segmentedControllers = []
   function initSegmented(container) {
     const thumb = container.querySelector('.seg-thumb')
@@ -854,14 +858,18 @@
     function update(instant = false) {
       const active = getActive()
       if (!active || !active.offsetWidth) return
-      if (instant) thumb.style.transition = 'none'
-      thumb.style.width = `${active.offsetWidth}px`
-      thumb.style.transform = `translateX(${active.offsetLeft}px)`
-      thumb.style.opacity = '1'
-      if (instant) {
-        thumb.getBoundingClientRect()
-        thumb.style.transition = ''
+      const trackW = Math.max(container.scrollWidth, container.clientWidth)
+      const left = active.offsetLeft
+      const right = Math.max(0, trackW - (left + active.offsetWidth))
+      if (instant || reducedMotion.matches) {
+        container.classList.remove('seg-animate')
+      } else {
+        container.classList.add('seg-animate')
       }
+      thumb.style.setProperty('--seg-track-w', `${trackW}px`)
+      thumb.style.setProperty('--seg-l', `${left}px`)
+      thumb.style.setProperty('--seg-r', `${right}px`)
+      container.classList.add('seg-ready')
     }
 
     const ctrl = { container, update }
@@ -1030,9 +1038,34 @@
         tlScale.textContent = ''
         for (const text of labels) tlScale.append(makeNode('span', '', text))
       }
-      if (tlBarB) { tlBarB.style.left = days === '30' ? '14%' : '22%'; tlBarB.style.width = days === '30' ? '30%' : '44%' }
-      if (tlBarC) { tlBarC.style.left = days === '30' ? '40%' : '54%'; tlBarC.style.width = days === '30' ? '26%' : '32%' }
-      if (tlBarD) { tlBarD.style.left = days === '30' ? '64%' : '72%'; tlBarD.style.width = days === '30' ? '24%' : '24%' }
+      const barUpdates = [
+        [tlBarB, days === '30' ? '14%' : '22%', days === '30' ? '30%' : '44%'],
+        [tlBarC, days === '30' ? '40%' : '54%', days === '30' ? '26%' : '32%'],
+        [tlBarD, days === '30' ? '64%' : '72%', '24%'],
+      ].filter(([bar]) => Boolean(bar))
+      const prevRects = !reducedMotion.matches ? barUpdates.map(([bar]) => bar.getBoundingClientRect()) : null
+      for (const [bar, left, width] of barUpdates) {
+        bar.style.left = left
+        bar.style.width = width
+      }
+      if (prevRects) {
+        barUpdates.forEach(([bar], i) => {
+          const from = prevRects[i]
+          const to = bar.getBoundingClientRect()
+          if (!from.width || !to.width) return
+          const dx = from.left - to.left
+          const sx = from.width / to.width
+          if ((Math.abs(dx) > 0.5 || Math.abs(sx - 1) > 0.01) && typeof bar.animate === 'function') {
+            bar.animate(
+              [
+                { transform: `translateX(${dx}px) scaleX(${sx})` },
+                { transform: 'translateX(0) scaleX(1)' },
+              ],
+              { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+            )
+          }
+        })
+      }
       segByEl.get(tlRangeEl)?.update(false)
     }
     for (const [index, btn] of tlBtns.entries()) {
@@ -1105,29 +1138,51 @@
     })
   }
 
-  // --- Interactive Bento: 14-day Velocity sparkline tooltip ---
+  // --- Interactive Bento: 14-day Velocity sparkline tooltip & roving tabindex ---
   const velTooltip = document.querySelector('[data-vel-tooltip]')
   const velDots = [...document.querySelectorAll('[data-vel-dots] circle')]
   let activeVelDay = 14
   let activeVelVal = 6
   function syncVelTooltip() {
-    if (!velTooltip) return
-    velTooltip.textContent = I18N[currentLang].velDay(activeVelDay, activeVelVal)
-  }
-  for (const dot of velDots) {
-    const show = () => {
-      activeVelDay = Number(dot.dataset.day) || 14
-      activeVelVal = Number(dot.dataset.val) || 0
-      for (const d of velDots) {
-        const isCurrent = d === dot
-        d.setAttribute('r', isCurrent ? '4.5' : '3')
-        d.setAttribute('fill', isCurrent ? 'var(--page-accent)' : 'var(--surface-card)')
+    if (velTooltip) velTooltip.textContent = I18N[currentLang].velDay(activeVelDay, activeVelVal)
+    const fmtAria = I18N[currentLang].velDotAria
+    if (fmtAria) {
+      for (const dot of velDots) {
+        const day = Number(dot.dataset.day) || 1
+        const val = Number(dot.dataset.val) || 0
+        dot.setAttribute('aria-label', fmtAria(day, val))
       }
-      syncVelTooltip()
     }
-    dot.addEventListener('pointerenter', show)
-    dot.addEventListener('focus', show)
-    dot.addEventListener('click', show)
+  }
+  function selectVelDot(dot, focus = false) {
+    if (!dot) return
+    activeVelDay = Number(dot.dataset.day) || 14
+    activeVelVal = Number(dot.dataset.val) || 0
+    for (const d of velDots) {
+      const isCurrent = d === dot
+      d.classList.toggle('is-selected', isCurrent)
+      d.setAttribute('tabindex', isCurrent ? '0' : '-1')
+      d.setAttribute('aria-pressed', String(isCurrent))
+    }
+    syncVelTooltip()
+    if (focus) dot.focus()
+  }
+  for (const [index, dot] of velDots.entries()) {
+    dot.addEventListener('pointerenter', () => selectVelDot(dot, false))
+    dot.addEventListener('focus', () => selectVelDot(dot, false))
+    dot.addEventListener('click', () => selectVelDot(dot, false))
+    dot.addEventListener('keydown', event => {
+      const last = velDots.length - 1
+      const next = {
+        ArrowLeft: index ? index - 1 : last,
+        ArrowRight: index === last ? 0 : index + 1,
+        Home: 0,
+        End: last,
+      }[event.key]
+      if (next === undefined) return
+      event.preventDefault()
+      selectVelDot(velDots[next], true)
+    })
   }
 
   // --- Interactive Bento: Focus Timer pill ---
@@ -1336,15 +1391,15 @@
     }
   }
 
+  let cockpitPulseTimer = 0
   function triggerUnlockPulse(row) {
-    if (!row || reducedMotion.matches || typeof row.animate !== 'function') return
-    row.animate(
-      [
-        { boxShadow: '0 0 0 0 rgba(38, 116, 76, 0.34)' },
-        { boxShadow: '0 0 0 8px rgba(38, 116, 76, 0)' },
-      ],
-      { duration: 480, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
-    )
+    if (!row || reducedMotion.matches) return
+    row.classList.remove('is-pulsing')
+    clearTimeout(cockpitPulseTimer)
+    requestAnimationFrame(() => {
+      row.classList.add('is-pulsing')
+      cockpitPulseTimer = setTimeout(() => { row.classList.remove('is-pulsing') }, 340)
+    })
   }
 
   if (cockpitEl) {

@@ -1,9 +1,9 @@
-/* Unified Menu & Submenu Primitive */
+/* Unified Menu & Submenu Primitive (Concentric: 4px padding + 6px item = 10px outer) */
 .ui-menu {
   position: fixed;
   z-index: 40;
-  padding: 5px;
-  border: 1px solid var(--ui-line);
+  padding: 4px;
+  border: 0;
   border-radius: var(--ui-radius-menu);
   background: var(--ui-paper);
   color: var(--ui-ink);
@@ -41,7 +41,7 @@
   line-height: 1.35;
   text-align: left;
   white-space: nowrap;
-  transition: background-color .1s ease, color .1s ease;
+  transition: transform var(--micro-time) var(--motion-ease);
 }
 .ui-menu-icon {
   grid-column: 1;
@@ -50,7 +50,6 @@
   width: 16px;
   height: 16px;
   color: var(--ui-icon-muted);
-  transition: color .1s ease;
 }
 .ui-menu-label {
   grid-column: 2;
@@ -64,6 +63,7 @@
   align-items: center;
   gap: 5px;
   color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
 }
 .ui-menu-item:hover:not(:disabled),
 .ui-menu-item[data-submenu-open="true"] {
@@ -142,18 +142,18 @@
 }
 .ui-menu-back {
   color: var(--ui-muted);
-  font-weight: 560;
+  font-weight: 500;
 }
 .ui-menu-status-hint {
   font-size: 11px;
-  font-weight: 560;
+  font-weight: 500;
   color: var(--state-color, var(--ui-muted));
 }
 .ui-menu.task-menu-enter-active {
-  transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease);
+  transition: opacity var(--popover-enter-time) var(--motion-ease), transform var(--popover-enter-time) var(--motion-ease);
 }
 .ui-menu.task-menu-leave-active {
-  transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease;
+  transition: opacity var(--popover-exit-time) var(--motion-ease), transform var(--popover-exit-time) var(--motion-ease);
   pointer-events: none;
 }
 .ui-menu.task-menu-enter-from,

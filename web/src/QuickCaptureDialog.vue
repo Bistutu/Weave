@@ -162,23 +162,24 @@ onMounted(() => {
   max-height: min(86vh, 620px);
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--ui-line);
+  border: 0;
   border-radius: var(--ui-radius-panel);
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
 }
 .capture-fade-enter-active {
-  transition: opacity var(--panel-enter-time) ease;
+  transition: opacity var(--popover-enter-time) var(--motion-ease);
 }
 .capture-fade-leave-active {
-  transition: opacity var(--panel-exit-time) ease;
+  transition: opacity var(--popover-exit-time) var(--motion-ease);
+  pointer-events: none;
 }
 .capture-fade-enter-active .capture-dialog {
-  transition: opacity var(--panel-enter-time) var(--motion-ease), transform var(--panel-enter-time) var(--motion-ease);
+  transition: opacity var(--popover-enter-time) var(--motion-ease), transform var(--popover-enter-time) var(--motion-ease);
 }
 .capture-fade-leave-active .capture-dialog {
-  transition: opacity var(--panel-exit-time) var(--motion-ease), transform var(--panel-exit-time) var(--motion-ease);
+  transition: opacity var(--popover-exit-time) var(--motion-ease), transform var(--popover-exit-time) var(--motion-ease);
 }
 .capture-fade-enter-from,
 .capture-fade-leave-to {
@@ -186,11 +187,11 @@ onMounted(() => {
 }
 .capture-fade-enter-from .capture-dialog {
   opacity: 0;
-  transform: translateY(9px) scale(.99);
+  transform: translateY(6px) scale(.975);
 }
 .capture-fade-leave-to .capture-dialog {
   opacity: 0;
-  transform: translateY(4px) scale(.99);
+  transform: translateY(3px) scale(.985);
 }
 :global([data-motion="reduced"]) .capture-fade-enter-active,
 :global([data-motion="reduced"]) .capture-fade-leave-active,
@@ -206,7 +207,17 @@ onMounted(() => {
   padding: 13px 18px 10px;
   border-bottom: 1px solid var(--ui-line-subtle);
 }
-.capture-header h2 { margin: 0; font-size: 15.5px; font-weight: 650; }
+.capture-header h2 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+.capture-header .icon-button {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ui-radius-sm);
+}
 .capture-body {
   flex: 1;
   min-height: 0;
@@ -222,24 +233,24 @@ onMounted(() => {
   padding: 9px 11px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
-  background: var(--ui-surface-subtle);
+  background-color: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 15.5px;
   font-weight: 600;
   font-family: inherit;
-  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), box-shadow var(--micro-time) var(--motion-ease);
 }
 .capture-notes {
   width: 100%;
   padding: 7px 11px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
-  background: var(--ui-surface-subtle);
+  background-color: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 12.5px;
   font-family: inherit;
   resize: vertical;
-  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), box-shadow var(--micro-time) var(--motion-ease);
 }
 .capture-meta-grid {
   display: grid;
@@ -261,21 +272,28 @@ onMounted(() => {
   padding: 5px 9px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
-  background: var(--ui-surface-subtle);
+  background-color: var(--ui-surface-subtle);
   color: var(--ui-ink);
   font-size: 12.5px;
   font-weight: 400;
   font-family: inherit;
-  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+  transition: background-color var(--micro-time) var(--motion-ease), border-color var(--micro-time) var(--motion-ease), box-shadow var(--micro-time) var(--motion-ease);
+}
+.capture-field select {
+  padding-inline-end: 28px;
+  cursor: pointer;
+}
+.capture-field input[type="date"] {
+  font-variant-numeric: tabular-nums;
 }
 .capture-title:focus,
 .capture-notes:focus,
 .capture-field select:focus,
 .capture-field input:focus {
-  outline: 0;
+  outline: 2px solid transparent;
   border-color: var(--ui-focus);
-  background: var(--ui-paper);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
+  background-color: var(--ui-paper);
+  box-shadow: var(--ui-focus-ring);
 }
 .capture-error { margin: 0; font-size: 12px; color: var(--ui-danger); }
 .capture-footer {
@@ -286,10 +304,11 @@ onMounted(() => {
   border-top: 1px solid var(--ui-line-subtle);
 }
 .capture-submit kbd {
-  border: 0;
-  background: transparent;
-  color: color-mix(in srgb, var(--ui-on-brand) 84%, transparent);
+  min-width: 0;
   padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--ui-on-brand) 84%, transparent);
 }
 @media (pointer: coarse) {
   .capture-submit kbd { display: none; }

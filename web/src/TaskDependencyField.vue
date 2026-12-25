@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import Icon from './Icon.vue'
 import { taskQuery } from './model'
 import { t } from './locale'
@@ -14,6 +14,7 @@ const props = defineProps<{
   taskIndex?: TaskIndex
   projectIndex?: ReadonlyMap<number, Project>
 }>()
+const listboxId = useId()
 const query = ref('')
 const debouncedQuery = ref('')
 const active = ref(0)
@@ -42,6 +43,8 @@ const candidates = computed(() => {
   }
   return results
 })
+const activeIndex = computed(() => candidates.value.length ? Math.min(active.value, candidates.value.length - 1) : -1)
+const activeCandidate = computed(() => activeIndex.value >= 0 ? candidates.value[activeIndex.value] : undefined)
 
 function add(id: number) {
   props.form.dependsOn = [...props.form.dependsOn, id]
@@ -83,7 +86,11 @@ function onKey(event: KeyboardEvent) {
 <template>
   <div class="dependencies-field">
     <label class="field"><span>{{ t('前置任务') }}</span>
-      <input :value="query" type="search" maxlength="140" :placeholder="t('搜索标题或 #任务编号')" @input="onInput" @keydown="onKey">
+      <input :value="query" type="search" role="combobox" aria-autocomplete="list"
+        :aria-expanded="candidates.length > 0"
+        :aria-controls="candidates.length ? listboxId : undefined"
+        :aria-activedescendant="activeCandidate ? `${listboxId}-opt-${activeCandidate.id}` : undefined"
+        maxlength="140" :placeholder="t('搜索标题或 #任务编号')" @input="onInput" @keydown="onKey">
     </label>
     <ul v-if="form.dependsOn.length" class="dependency-tags" :aria-label="t('已选前置任务')">
       <li v-for="id in form.dependsOn" :key="id">
@@ -92,9 +99,10 @@ function onKey(event: KeyboardEvent) {
           @click="form.dependsOn = form.dependsOn.filter(other => other !== id)"><Icon name="close" :size="14" /></button>
       </li>
     </ul>
-    <ul v-if="candidates.length" class="dependency-choices" :aria-label="t('可选前置任务')">
-      <li v-for="(candidate, idx) in candidates" :key="candidate.id">
-        <button type="button" :data-active="idx === Math.min(active, candidates.length - 1) || undefined"
+    <ul v-if="candidates.length" :id="listboxId" class="dependency-choices" role="listbox" :aria-label="t('可选前置任务')">
+      <li v-for="(candidate, idx) in candidates" :key="candidate.id" :id="`${listboxId}-opt-${candidate.id}`"
+        role="option" :aria-selected="idx === activeIndex">
+        <button type="button" :data-active="idx === activeIndex || undefined"
           @pointerenter="active = idx" @click="add(candidate.id)">
           <Icon name="plus" :size="15" /><span>{{ candidate.title }}</span>
           <small>{{ projectMap.get(candidate.projectId)?.name }} · #{{ candidate.id }}</small>
@@ -107,4 +115,5 @@ function onKey(event: KeyboardEvent) {
 
 <style>
 .dependency-choices button[data-active] { background: var(--ui-selection); color: var(--ui-brand); }
+.dependency-choices small { font-variant-numeric: tabular-nums; }
 </style>

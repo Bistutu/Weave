@@ -451,7 +451,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
               :overview-open="mind?.overviewOpen"
               @filter="(e, f) => act('run', 'runScopeFilterChanged', e, f)" @reset="act('resetFilters')"
               @overview="mind?.toggleOverview(); act('closeOptions')"
-              @help="act('run', 'runOpenHelp')" @settings="act('openSettings')" />
+              @help="act('run', 'runOpenHelp')" @settings="act('openSettings')" @close="act('closeOptions')" />
           </Transition>
         </div>
       </header>
@@ -533,7 +533,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
             @select="id => act('selectTask', id)" @move="(tk, st) => act('changeStatus', tk, st)" @add="st => act('addTask', st)" />
           <Transition name="overlay-fade" @before-leave="hideLeavingPanel">
-            <button v-if="showInspector" class="inspector-scrim" :aria-label="t('收起详情')" @click="act('closeInspector')"></button>
+            <div v-if="showInspector" class="inspector-scrim" aria-hidden="true" @click="act('closeInspector')"></div>
           </Transition>
           <Transition name="inspector-panel" @before-leave="hideLeavingPanel">
             <TaskInspector v-if="showInspector" ref="inspector" :anchor="showInspector" :projects="projectIndex" :index="index" :busy="changing"

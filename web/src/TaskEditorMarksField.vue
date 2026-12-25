@@ -37,13 +37,16 @@ function addCustomMarker() {
       <span>{{ t('表情标记') }}</span>
       <div class="editor-marker-bar">
         <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="editor-marker-btn"
+          :aria-label="t('表情标记') + ' ' + emoji"
+          :title="t('表情标记') + ' ' + emoji"
           :aria-pressed="form.markers.includes(emoji)"
           :disabled="!form.markers.includes(emoji) && form.markers.length >= maxTaskMarkers"
           @click="toggleFormMarker(emoji)">{{ emoji }}</button>
       </div>
       <div v-if="form.markers.some(m => !(quickMarkers as readonly string[]).includes(m))" class="editor-marker-selected">
         <button v-for="emoji in form.markers.filter(m => !(quickMarkers as readonly string[]).includes(m))" :key="emoji"
-          type="button" class="editor-marker-btn" aria-pressed="true" @click="toggleFormMarker(emoji)">{{ emoji }}</button>
+          type="button" class="editor-marker-btn" :aria-label="t('移除') + ' ' + emoji" :title="t('移除') + ' ' + emoji"
+          aria-pressed="true" @click="toggleFormMarker(emoji)">{{ emoji }}</button>
       </div>
       <div class="editor-marker-custom">
         <input :value="customMarker" type="text" maxlength="16" :placeholder="t('输入自定义表情后点击添加…')"
