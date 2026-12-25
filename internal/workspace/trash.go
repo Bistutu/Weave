@@ -65,11 +65,20 @@ func (s *Store) EmptyTrash(ctx context.Context) (EmptyTrashResult, error) {
 	if res.DeletedImages == 0 && res.DeletedTasks == 0 && res.DeletedProjects == 0 {
 		return res, nil
 	}
-	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
-		return EmptyTrashResult{}, err
-	}
-	if !s.isMem {
-		_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	const (
+		vacuumMinFreelistPages = 64
+		vacuumMinFreelistBytes = 256 * 1024
+	)
+	var freelistPages, pageSize int64
+	_ = s.db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&freelistPages)
+	_ = s.db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize)
+	if freelistPages >= vacuumMinFreelistPages || freelistPages*pageSize >= vacuumMinFreelistBytes {
+		if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
+			return EmptyTrashResult{}, err
+		}
+		if !s.isMem {
+			_, _ = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+		}
 	}
 	return res, nil
 }

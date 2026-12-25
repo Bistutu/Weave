@@ -1,4 +1,5 @@
 import type { State, Task, TaskIndex } from './model.ts'
+import { hasCardMarkers, hasCardPreview } from './cardWidths.ts'
 import {
   getIndexInternalState,
   isActiveAgentStatus,
@@ -50,6 +51,7 @@ export function indexTasksIncremental(
   if (!previous || !prevState) {
     return indexTasksWithRevs(nextTasks, {
       structureRev: (previous?.structureRev ?? 0) + 1,
+      geometryRev: (previous?.geometryRev ?? previous?.structureRev ?? 0) + 1,
       completionRev: (previous?.completionRev ?? 0) + 1,
       depsRev: (previous?.depsRev ?? 0) + 1,
       metaRev: (previous?.metaRev ?? 0) + 1,
@@ -64,6 +66,7 @@ export function indexTasksIncremental(
   if (touchCount > Math.max(64, nextTasks.length * 0.15)) {
     return indexTasksWithRevs(nextTasks, {
       structureRev: (previous.structureRev ?? 1) + 1,
+      geometryRev: (previous.geometryRev ?? previous.structureRev ?? 1) + 1,
       completionRev: (previous.completionRev ?? 1) + 1,
       depsRev: (previous.depsRev ?? 1) + 1,
       metaRev: (previous.metaRev ?? 1) + 1,
@@ -75,7 +78,7 @@ export function indexTasksIncremental(
   const changedMap = new Map<number, Task>()
   for (const t of changedTasks) if (!removedSet.has(t.id)) changedMap.set(t.id, t)
 
-  let structureChanged = false, completionChanged = false, depsChanged = false
+  let structureChanged = false, geometryChanged = false, completionChanged = false, depsChanged = false
   let metaChanged = false, contentChanged = false, countsChanged = false, projectCountsChanged = false
   const oldTasks = new Map<number, Task | undefined>()
   const affectedCountIds = new Set<number>()
@@ -107,7 +110,7 @@ export function indexTasksIncremental(
     oldTasks.set(id, old)
     snapshotOldState(id)
     addProjectDelta(old.projectId, -1)
-    structureChanged = metaChanged = contentChanged = true
+    structureChanged = geometryChanged = metaChanged = contentChanged = true
     if (old.parentId && old.status !== 'done') removeFromNumberArray(branches, old.parentId, id)
     if (completed.has(id)) {
       completionChanged = depsChanged = true
@@ -126,7 +129,7 @@ export function indexTasksIncremental(
     if (old === next) continue
     oldTasks.set(id, old)
     if (!old) {
-      structureChanged = metaChanged = contentChanged = countsChanged = true
+      structureChanged = geometryChanged = metaChanged = contentChanged = countsChanged = true
       affectedCountIds.add(id)
       addProjectDelta(next.projectId, 1)
       if (next.parentId && next.status !== 'done') pushMapArray(branches, next.parentId, id)
@@ -145,7 +148,10 @@ export function indexTasksIncremental(
     const dependsChanged = !sameNumberArray(old.dependsOn, next.dependsOn)
     const runChanged = old.activeRun?.status !== next.activeRun?.status
 
-    if (parentMoved || projectMoved || old.position !== next.position) structureChanged = true
+    if (parentMoved || projectMoved || old.position !== next.position) structureChanged = geometryChanged = true
+    if (old.title !== next.title || hasCardPreview(old) !== hasCardPreview(next) || hasCardMarkers(old) !== hasCardMarkers(next)) {
+      geometryChanged = true
+    }
     if (projectMoved) { addProjectDelta(old.projectId, -1); addProjectDelta(next.projectId, 1); metaChanged = true }
     if (statusChanged || old.owner !== next.owner || old.priority !== next.priority || runChanged) metaChanged = true
     if (old.title !== next.title || old.owner !== next.owner || old.priority !== next.priority ||
@@ -320,6 +326,7 @@ export function indexTasksIncremental(
   const result: TaskIndex = {
     tasks: byId, completed, dependents, pending,
     structureRev: (previous.structureRev ?? 1) + (structureChanged ? 1 : 0),
+    geometryRev: (previous.geometryRev ?? previous.structureRev ?? 1) + (geometryChanged ? 1 : 0),
     completionRev: (previous.completionRev ?? 1) + (completionChanged ? 1 : 0),
     depsRev: (previous.depsRev ?? 1) + (depsChanged ? 1 : 0),
     metaRev: (previous.metaRev ?? 1) + (metaChanged ? 1 : 0),

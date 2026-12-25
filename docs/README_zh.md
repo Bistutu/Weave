@@ -67,7 +67,7 @@ Weave 用清晰的任务导图整理日常待办、出行规划与多阶段工�
 | **八视图联动与多布局** | **任务导图**（Flextree 紧凑居中 / 顶对齐，以及按需加载的**双向导图**与**组织架构图**）、**依赖图**（`G`，Sugiyama 自动分层降交叉）、**末端任务**（`L`）、**状态看板**（隐藏空列与同列拖拽排序）、**大纲视图**、**时间轴**、**今日焦点** 与 **本周回顾** 共享同一份本地数据。 |
 | **克制纸面与混合 LOD** | 纸面留白、低噪默认 `待开始` 卡片、父节点 `已完成/总数` 微进度条与双主题；当缩放 **`< 0.55`** 时自动切换 **Canvas 2D 混合 LOD**，支持 **25% 俯瞰全图**，5,000 任务下维持 **60 FPS**，冷启动主包严守 `< 65 KiB` gzip。 |
 | **键盘速度、检索与富备注** | **`⌘K` 命令面板**、**`⌘F` CJK 混合 FTS5 全文检索**（覆盖备注与标签）、支持可勾选 `- [ ]` 子清单的 **Markdown 备注**、截止/延后/重复日期、结构化标签、多参考链接、框选多选、分支克隆（`⌘D`）、**全局速记（`⇧⌘N`）** 与 `weave://` 深链。 |
-| **Agent Standard v1.0.0 与 HITL 审批驾驶舱** | 可选本机 stdio MCP 支持显式 **`0600` 持久化本机授权**（绝不写入 `workspace.db`）与跨平台 **`runtime.json` 自动端口发现**；内置 **15 个 `core` 档位 `weave_*` 工具**（含 `weave_ready_leaves`、带 TTL 租约与 `sessionId` 归属校验的 `weave_claim_task` / `weave_release_lease`、`weave_submit_for_review`、`weave_list_runs`、`weave_get_backlinks`、`weave_log_focus`、`weave_get_capabilities`、`weave_batch_mutate`）、2 个 `media` 工具与 5 个兼容别名，外加 **6 个 MCP Resources**、**4 个 Prompts**、统一 `APIError` 与 **6 类客户端 CLI**；`task_runs` 支持一键 **通过验收（自动解锁下游）/ 打回修改**，后端配备 **256 步 SSE 环形缓冲**。 |
+| **Agent Standard v1.0.0 与 HITL 审批驾驶舱** | 可选本机 stdio MCP 支持显式 **`0600` 持久化本机授权**（绝不写入 `workspace.db`）与跨平台 **`runtime.json` 自动端口发现**；内置 **15 个 `core` 档位 `weave_*` 工具**（含 `weave_ready_leaves`、带 TTL 租约与 `sessionId` 归属校验的 `weave_claim_task` / `weave_release_lease`、`weave_submit_for_review`、`weave_list_runs`、`weave_get_backlinks`、`weave_log_focus`、`weave_get_capabilities`、`weave_batch_mutate`）、2 个 `media` 工具与 5 个兼容别名，外加 **6 个 MCP Resources**、**4 个 Prompts**、统一 `APIError` 与 **6 类客户端 CLI**；`task_runs` 支持一键 **通过验收（自动解锁下游）/ 打回修改**，后端配备 **4096 步 SSE 环形缓冲**。 |
 | **开放格式与内置模板** | Go 标准库零前端增量实现 **Markdown**、**XMind（`.xmind`）**、**OPML** 与 **Mermaid** 双向导入导出；支持高清 **SVG / PNG** 与单文件**静态只读 HTML 路线图**导出；内置 **版本发布清单**、**AI Agent 功能规格**、**出行/活动计划** 等项目模板。 |
 | **无服务器多端同步与备份** | 严格监听 `127.0.0.1`、零遥测，采用 SQLite WAL 读写双连接池。基于 **Base-62 分数索引 + Op-Log + 20 节点向量时钟**，通过 **本地同步目录（iCloud / Syncthing / Dropbox）**、**WebDAV**、**S3**（可选 **AES-256-GCM 端到端加密**）或 **Git 友好 JSONL** 安全多端同步——绝不裸同步活跃 `.db`；同时保留 `.parallel` `VACUUM INTO` 备份、定时本地快照、持久化**回收站**与任务**历史版本**。 |
 
@@ -77,7 +77,7 @@ Weave 用清晰的任务导图整理日常待办、出行规划与多阶段工�
 flowchart LR
   UI["原生桌面外壳<br/>WKWebView · WebView2 · WebKitGTK<br/>全局速记 (⇧⌘N) · weave:// 深链"]
   Web["Vue 3 + 混合 DOM / Canvas 2D LOD<br/>八大同步视图 · <65 KiB 启动 · 60 FPS"]
-  Core["内嵌 Go 本地核心 (127.0.0.1)<br/>256 步 SSE 环形缓冲 · FTS5 CJK 检索<br/>开放格式引擎 · Op-Log 同步引擎"]
+  Core["内嵌 Go 本地核心 (127.0.0.1)<br/>4096 步 SSE 环形缓冲 · FTS5 CJK 检索<br/>开放格式引擎 · Op-Log 同步引擎"]
   DB[("本地 SQLite (WAL 双连接池)<br/>workspace.db · tasks_fts · task_runs<br/>op_log · 原图 · 回收站 · 历史")]
   Sync["无服务器 BYO 同步与导出<br/>本地目录 · WebDAV · S3 (AES-256-GCM)<br/>Git JSONL · .parallel · SVG/PNG/HTML"]
   MCP["可选本机 MCP (Standard v1.0.0)<br/>0600 本机授权 · runtime.json 端口发现<br/>15 核心 weave_* · 6 资源 · 4 提示词"]

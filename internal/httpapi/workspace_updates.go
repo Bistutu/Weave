@@ -117,7 +117,7 @@ func (u *workspaceUpdates) replayAfterLocked(since int64) (entries []*workspaceU
 
 func (u *workspaceUpdates) publish(change workspace.Change) {
 	var entry *workspaceUpdateEntry
-	if !change.Replayed && !change.Reload {
+	if !change.Replayed && (!change.Reload || len(change.TaskPositions) > 0) {
 		cp := change
 		entry = &workspaceUpdateEntry{revision: change.Revision, change: &cp}
 	} else {

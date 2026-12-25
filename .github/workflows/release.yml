@@ -51,8 +51,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Syntax-check Python tooling scripts
-        run: python3 -B -m py_compile tools/*.py
+      - name: Syntax-check Python tooling and test scripts
+        run: python3 -B -m py_compile tools/*.py tests/*.py
 
       - name: Read and validate package.json version metadata
         id: meta
@@ -139,14 +139,11 @@ jobs:
                   )
           PY
 
-  package-macos:
-    name: Package macOS Universal
+  verify:
+    name: Pre-Release Verification Gate
     needs: prepare
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -164,36 +161,228 @@ jobs:
             go.sum
             desktop/go.sum
 
-      - name: Install librsvg (rsvg-convert)
-        run: brew install librsvg
+      - name: Install Linux GTK3/WebKitGTK/SQLite headers
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install --no-install-recommends \
+            build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libx11-dev libsqlite3-dev
 
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Typecheck, coverage, site & packaging checks before build
-        env:
-          CGO_ENABLED: '1'
+      - name: Typecheck, build frontend & enforce 65 KiB startup gzip budget
         run: |
           npx vue-tsc --noEmit
           node tools/build-frontend.mjs
           node tools/build-frontend.mjs --check-startup
-          go vet -tags sqlite_fts5 ./...
+
+      - name: Run TS unit tests with coverage, site & Python packaging checks
+        run: |
           npm run test:coverage
           node tools/check-site.mjs --require-pages-files
           python3 -B tests/package-notices.test.py
           python3 -B tests/portable-packaging.test.py
+          python3 -B tests/verify-qa.test.py
 
-      - name: Build & package macOS Universal Apps (ad-hoc signed)
+      - name: Verify Agent Standard contract drift & Go race tests (default, sqlite_fts5, libsqlite3+fts5)
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go test -count=1 -v -run TestManifestDrift ./internal/agent
+          go vet ./...
+          go test -race -cover -count=1 ./...
+          go vet -tags sqlite_fts5 ./...
+          go test -tags sqlite_fts5 -race -cover -count=1 ./...
+          go vet -tags libsqlite3,sqlite_fts5 ./...
+          go test -tags libsqlite3,sqlite_fts5 -race -cover -count=1 ./...
+
+      - name: Vet and test desktop Go module
+        working-directory: desktop
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go vet -tags gtk3 ./...
+          go test -race -cover -tags gtk3 -count=1 ./...
+
+      - name: Build core binary and run full-stack CLI/MCP/HTTP simulation
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go build -tags sqlite_fts5 -trimpath -o .parallel .
+          python3 -B tools/verify-local.py --stage simulate --binary ./.parallel
+
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium system dependencies
+        run: npx playwright install-deps chromium
+
+      - name: Install Playwright Chromium browser
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Run Playwright app & site smoke gate
+        env:
+          PARALLEL_BIN: ./.parallel
+          PARALLEL_CAPTURE_ONLY: '1'
+        run: |
+          npx playwright test \
+            tests/site-docs.spec.ts \
+            tests/experience.spec.ts \
+            tests/creation-undo.spec.ts \
+            tests/ux-motion-regression.spec.ts \
+            tests/v1-cockpit.spec.ts \
+            tests/agent-plans.spec.ts \
+            tests/p2-features.spec.ts \
+            --workers=1 --retries=1
+
+      - name: Upload verified web-dist artifact for all platform packagers
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload Vue license for packaging notices
+        uses: actions/upload-artifact@v7
+        with:
+          name: vue-license
+          path: node_modules/vue/LICENSE
+          if-no-files-found: error
+          retention-days: 1
+
+  package-macos:
+    name: Package macOS Universal
+    needs: [prepare, verify]
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      PARALLEL_PREBUILT_WEB_DIST: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: Download verified frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Download Vue license
+        uses: actions/download-artifact@v8
+        with:
+          name: vue-license
+          path: node_modules/vue
+
+      - name: Install librsvg (rsvg-convert)
+        run: brew install librsvg
+
+      - name: Run macOS native menu unit tests
+        run: |
+          xcrun clang -mmacosx-version-min=14.0 -fobjc-arc -framework Cocoa -framework WebKit \
+            -Os -Wall -Wextra -Wno-unused-parameter -Werror=unguarded-availability \
+            tests/macos-menu.test.m -o "$RUNNER_TEMP/native-command"
+          "$RUNNER_TEMP/native-command"
+
+      - name: Build & package macOS Universal Apps (reusing verified web-dist)
         env:
           RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
         run: |
           mkdir -p release-out
           base="weave-${RELEASE_ID}-macos-universal"
-          python3 -B tools/package-macos-apps.py --build "release-out/${base}"
-          node tools/build-frontend.mjs --check-startup
+          python3 -B tools/package-macos-apps.py --build --skip-frontend-build "release-out/${base}"
+
+      - name: Optional Developer ID signing & Apple notarization
+        env:
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          APPLE_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_IDENTITY }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          base="weave-${RELEASE_ID}-macos-universal"
+          archive="release-out/${base}-app.zip"
+          if [ -z "$APPLE_CERT_P12" ] || [ -z "$APPLE_SIGN_IDENTITY" ]; then
+            echo "Apple Developer ID secrets not configured; keeping ad-hoc signature."
+            exit 0
+          fi
+          work=$(mktemp -d)
+          keychain="$work/release-signing.keychain-db"
+          keychain_pass=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+          cleanup() {
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+
+          echo "$APPLE_CERT_P12" | base64 --decode > "$work/cert.p12"
+          security create-keychain -p "$keychain_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_pass" "$keychain"
+          security import "$work/cert.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain"
+          security list-keychains -d user -s "$keychain"
+
+          ditto -x -k "$archive" "$work/unpacked"
+          bundle_root="$work/unpacked/${base}-app"
+          for app in "$bundle_root"/*.app; do
+            codesign --force --deep --options runtime --timestamp --keychain "$keychain" \
+              --sign "$APPLE_SIGN_IDENTITY" "$app"
+            codesign --verify --deep --strict --all-architectures "$app"
+          done
+
+          rm -f "$archive"
+          ditto -c -k --sequesterRsrc --keepParent "$bundle_root" "$archive"
+
+          if [ -n "$APPLE_NOTARY_APPLE_ID" ] && [ -n "$APPLE_NOTARY_PASSWORD" ] && [ -n "$APPLE_NOTARY_TEAM_ID" ]; then
+            xcrun notarytool submit "$archive" \
+              --apple-id "$APPLE_NOTARY_APPLE_ID" \
+              --password "$APPLE_NOTARY_PASSWORD" \
+              --team-id "$APPLE_NOTARY_TEAM_ID" \
+              --wait
+            for app in "$bundle_root"/*.app; do
+              xcrun stapler staple "$app"
+            done
+            rm -f "$archive"
+            ditto -c -k --sequesterRsrc --keepParent "$bundle_root" "$archive"
+          else
+            echo "Notarization credentials not configured; signed with Developer ID only."
+          fi
+
+      - name: Generate SHA-256 receipt & smoke-test packaged macOS binary
+        env:
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          base="weave-${RELEASE_ID}-macos-universal"
           archive="release-out/${base}-app.zip"
           (cd release-out && shasum -a 256 "${base}-app.zip" > "${base}-app.zip.sha256")
           ls -lh "$archive" "${archive}.sha256"
+
+          smoke=$(mktemp -d)
+          trap 'rm -rf "$smoke"' EXIT
+          ditto -x -k "$archive" "$smoke"
+          core="$smoke/${base}-app/Weave.app/Contents/MacOS/WeaveCore"
+          python3 -B tools/verify-local.py --stage simulate --binary "$core"
 
       - name: Upload macOS release package
         uses: actions/upload-artifact@v7
@@ -207,9 +396,11 @@ jobs:
 
   package-windows:
     name: Package Windows (${{ matrix.arch }})
-    needs: prepare
+    needs: [prepare, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      PARALLEL_PREBUILT_WEB_DIST: '1'
     strategy:
       fail-fast: false
       matrix:
@@ -219,17 +410,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: |
             go.sum
             desktop/go.sum
+
+      - name: Download verified frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Download Vue license
+        uses: actions/download-artifact@v8
+        with:
+          name: vue-license
+          path: node_modules/vue
 
       - name: Install Zig (${{ env.ZIG_VERSION }})
         run: |
@@ -241,11 +439,8 @@ jobs:
           tar -xJf "$archive" -C "$RUNNER_TEMP/zig" --strip-components=1
           printf '%s\n' "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
 
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Cross-build & package Windows (${{ matrix.arch }})
-        run: python3 -B tools/package-portable.py windows "${{ matrix.arch }}" release-out
+      - name: Cross-build & package Windows (${{ matrix.arch }}) (reusing verified web-dist)
+        run: python3 -B tools/package-portable.py windows "${{ matrix.arch }}" release-out --skip-frontend-build
 
       - name: Upload Windows (${{ matrix.arch }}) release package
         uses: actions/upload-artifact@v7
@@ -259,7 +454,7 @@ jobs:
 
   package-linux:
     name: Package Linux Debian 12 (${{ matrix.arch }})
-    needs: prepare
+    needs: [prepare, verify]
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -275,6 +470,7 @@ jobs:
       image: debian:12
     env:
       DEBIAN_FRONTEND: noninteractive
+      PARALLEL_PREBUILT_WEB_DIST: '1'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -287,11 +483,6 @@ jobs:
             ca-certificates curl xz-utils build-essential pkg-config python3 \
             dpkg-dev libgtk-3-dev libwebkit2gtk-4.1-dev libx11-dev libsqlite3-dev
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -299,11 +490,20 @@ jobs:
             go.sum
             desktop/go.sum
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - name: Download verified frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
 
-      - name: Build & package Linux .deb (${{ matrix.arch }})
-        run: python3 -B tools/package-portable.py linux "${{ matrix.arch }}" release-out
+      - name: Download Vue license
+        uses: actions/download-artifact@v8
+        with:
+          name: vue-license
+          path: node_modules/vue
+
+      - name: Build & package Linux .deb (${{ matrix.arch }}) (reusing verified web-dist)
+        run: python3 -B tools/package-portable.py linux "${{ matrix.arch }}" release-out --skip-frontend-build
 
       - name: Upload Linux (${{ matrix.arch }}) release package
         uses: actions/upload-artifact@v7
@@ -315,13 +515,61 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    name: Verify Checksums & Publish GitHub Release
+  smoke-packages:
+    name: Post-Packaging Binary & Archive Smoke Tests
     needs: [prepare, package-macos, package-windows, package-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download all platform release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist-smoke
+
+      - name: Inspect Linux .deb contents & smoke-test extracted Linux binary
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            deb="dist-smoke/weave_${RELEASE_ID}_${arch}.deb"
+            dpkg-deb -I "$deb"
+            contents=$(dpkg-deb -c "$deb")
+            echo "$contents"
+            echo "$contents" | grep -q './usr/bin/weave -> /usr/lib/parallel-workspace/parallel-core'
+            echo "$contents" | grep -q './usr/lib/parallel-workspace/Weave'
+            echo "$contents" | grep -q './usr/lib/parallel-workspace/parallel-core'
+            echo "$contents" | grep -q './usr/share/applications/local.parallel.desktop.desktop'
+            echo "$contents" | grep -q './usr/share/doc/parallel-workspace/copyright'
+          done
+
+          extract=$(mktemp -d)
+          trap 'rm -rf "$extract"' EXIT
+          dpkg-deb -x "dist-smoke/weave_${RELEASE_ID}_amd64.deb" "$extract"
+
+          desktop_file="$extract/usr/share/applications/local.parallel.desktop.desktop"
+          grep -q '^Exec=/usr/lib/parallel-workspace/Weave %u$' "$desktop_file"
+          grep -q '^MimeType=x-scheme-handler/weave;$' "$desktop_file"
+
+          core="$extract/usr/lib/parallel-workspace/parallel-core"
+          python3 -B tools/verify-local.py --stage simulate --binary "$core"
+
+  publish:
+    name: Verify Checksums, Attest & Publish GitHub Release
+    needs: [prepare, verify, package-macos, package-windows, package-linux, smoke-packages]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -472,13 +720,13 @@ jobs:
               "",
               "### Installation",
               "",
-              f"- **macOS ({minimum_macos}+ Universal)**: Unzip `weave-{release_id}-macos-universal-app.zip` and drag `Weave.app` to `/Applications` (`Weave Demo.app` is also included for an isolated sample workspace). Because releases are currently ad-hoc signed, if Gatekeeper prompts on first launch, right-click `Weave.app` → **Open** (or run `xattr -dr com.apple.quarantine /Applications/Weave.app`).",
+              f"- **macOS ({minimum_macos}+ Universal)**: Unzip `weave-{release_id}-macos-universal-app.zip` and drag `Weave.app` to `/Applications` (`Weave Demo.app` is also included for an isolated sample workspace). If Gatekeeper prompts on first launch, right-click `Weave.app` → **Open** (or run `xattr -dr com.apple.quarantine /Applications/Weave.app`).",
               "- **Windows (x64 / ARM64)**: Extract the full portable ZIP keeping `Weave.exe` and `parallel-core.exe` in the same folder, then run `Weave.exe` (requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)).",
-              f"- **Linux (Debian 12+ / Ubuntu 24.04+)**: Install the `.deb` package with `sudo apt install ./weave_{release_id}_amd64.deb` (or `_arm64.deb`).",
+              f"- **Linux (Debian 12+ / Ubuntu 24.04+)**: Install with `sudo apt update && sudo apt install ./weave_{release_id}_amd64.deb` (or `_arm64.deb`). Installs `/usr/bin/weave` on `$PATH` for `weave mcp install/status/doctor` and registers `weave://` links.",
               "",
-              "### Verify Checksums",
+              "### Verify Checksums & Provenance",
               "",
-              "Download `SHA256SUMS.txt` alongside your package:",
+              "Download `SHA256SUMS.txt` alongside your package (SLSA build provenance attestations are published via GitHub Artifact Attestations):",
               "",
               "```bash",
               "# macOS",
@@ -491,7 +739,7 @@ jobs:
               f"Get-FileHash .\\weave-{release_id}-windows-amd64-preview.zip -Algorithm SHA256",
               "```",
               "",
-              "Machine-readable release metadata is attached in `release-manifest.json`.",
+              "Machine-readable release metadata is attached in `release-manifest.json`. The official website automatically hydrates downloads from GitHub Releases.",
               "",
           ])
           Path(os.environ["NOTES_FILE"]).write_text(notes, encoding="utf-8")
@@ -507,7 +755,8 @@ jobs:
                       + "\n\n"
                       "```text\n"
                       + "".join(sums_lines)
-                      + "```\n"
+                      + "```\n\n"
+                      "Live website download cards (`site/dist/site.js`) hydrate directly from GitHub Releases API.\n"
                   )
           PY
           (cd dist-release && sha256sum --check SHA256SUMS.txt)
@@ -521,7 +770,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release
+      - name: Attest build provenance for release artifacts
+        if: needs.prepare.outputs.publish == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist-release/*
+
+      - name: Publish GitHub Release (idempotent create/update)
         if: needs.prepare.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -532,14 +787,28 @@ jobs:
           NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
           set -euo pipefail
+          generated=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="$TAG" \
+            -f target_commitish="$GITHUB_SHA" \
+            --jq '.body' 2>/dev/null || true)
+          if [ -n "$generated" ]; then
+            printf '\n---\n\n%s\n' "$generated" >> "$NOTES_FILE"
+          fi
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-release/* --clobber
+            gh release edit "$TAG" \
+              --title "Weave ${TAG} (build ${BUILD})" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease="$PRERELEASE"
           else
             flags=(
               --title "Weave ${TAG} (build ${BUILD})"
               --notes-file "$NOTES_FILE"
-              --generate-notes
             )
+            if [ -z "$generated" ]; then
+              flags+=(--generate-notes)
+            fi
             if [ "$IS_TAG_PUSH" = "true" ]; then
               flags+=(--verify-tag)
             else

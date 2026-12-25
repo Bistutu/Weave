@@ -643,10 +643,178 @@ func resolveFilterDateValue(expr string, now time.Time, op string) (time.Time, b
 	return time.Time{}, false, InvalidInput(fmt.Sprintf("日期时间值无效：%q。", expr))
 }
 
-func compareTimes(actual time.Time, hasActual bool, op string, rawValue string, now time.Time) bool {
+func parseASCIIDigits2(s string) (int, bool) {
+	a, b := s[0]-'0', s[1]-'0'
+	if a > 9 || b > 9 {
+		return 0, false
+	}
+	return int(a)*10 + int(b), true
+}
+
+func parseASCIIDigits4(s string) (int, bool) {
+	a, b, c, d := s[0]-'0', s[1]-'0', s[2]-'0', s[3]-'0'
+	if a > 9 || b > 9 || c > 9 || d > 9 {
+		return 0, false
+	}
+	return int(a)*1000 + int(b)*100 + int(c)*10 + int(d), true
+}
+
+func isCanonicalRFC3339UTC(s string) bool {
+	if len(s) != 20 || s[19] != 'Z' || s[10] != 'T' || s[4] != '-' || s[7] != '-' || s[13] != ':' || s[16] != ':' {
+		return false
+	}
+	for _, idx := range [...]int{0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18} {
+		if s[idx] < '0' || s[idx] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseFastRFC3339UTC(raw string) (time.Time, bool) {
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if isCanonicalRFC3339UTC(raw) {
+		y, ok1 := parseASCIIDigits4(raw[0:4])
+		m, ok2 := parseASCIIDigits2(raw[5:7])
+		d, ok3 := parseASCIIDigits2(raw[8:10])
+		h, ok4 := parseASCIIDigits2(raw[11:13])
+		mi, ok5 := parseASCIIDigits2(raw[14:16])
+		sec, ok6 := parseASCIIDigits2(raw[17:19])
+		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 &&
+			m >= 1 && m <= 12 && d >= 1 && d <= 31 && h <= 23 && mi <= 59 && sec <= 59 {
+			return time.Date(y, time.Month(m), d, h, mi, sec, 0, time.UTC), true
+		}
+	}
+	return parseOptionalRFC3339(raw)
+}
+
+func tsBefore(raw string, ref time.Time, refSec string, refHasNanos bool) bool {
+	if raw == "" {
+		return false
+	}
+	if isCanonicalRFC3339UTC(raw) {
+		if refHasNanos {
+			return raw <= refSec
+		}
+		return raw < refSec
+	}
+	t, ok := parseOptionalRFC3339(raw)
+	return ok && t.Before(ref)
+}
+
+func tsAfter(raw string, ref time.Time, refSec string) bool {
+	if raw == "" {
+		return false
+	}
+	if isCanonicalRFC3339UTC(raw) {
+		return raw > refSec
+	}
+	t, ok := parseOptionalRFC3339(raw)
+	return ok && t.After(ref)
+}
+
+func tsAtOrAfter(raw string, ref time.Time, refSec string, refHasNanos bool) bool {
+	if raw == "" {
+		return false
+	}
+	if isCanonicalRFC3339UTC(raw) {
+		if refHasNanos {
+			return raw > refSec
+		}
+		return raw >= refSec
+	}
+	t, ok := parseOptionalRFC3339(raw)
+	return ok && !t.Before(ref)
+}
+
+func tsAtOrBefore(raw string, ref time.Time, refSec string) bool {
+	if raw == "" {
+		return false
+	}
+	if isCanonicalRFC3339UTC(raw) {
+		return raw <= refSec
+	}
+	t, ok := parseOptionalRFC3339(raw)
+	return ok && !t.After(ref)
+}
+
+func tsEqual(raw string, ref time.Time, refSec string, refHasNanos bool) bool {
+	if raw == "" {
+		return false
+	}
+	if isCanonicalRFC3339UTC(raw) {
+		return !refHasNanos && raw == refSec
+	}
+	t, ok := parseOptionalRFC3339(raw)
+	return ok && t.Equal(ref)
+}
+
+func tsSameUTCDay(raw string, targetDay string) bool {
+	if raw == "" {
+		return false
+	}
+	if isCanonicalRFC3339UTC(raw) {
+		return raw[:10] == targetDay
+	}
+	t, ok := parseOptionalRFC3339(raw)
+	return ok && t.UTC().Format("2006-01-02") == targetDay
+}
+
+const sqlTimezoneMargin = 15 * time.Hour
+
+func sqlMarginUpper(t time.Time) string {
+	return t.UTC().Add(sqlTimezoneMargin).Format(time.RFC3339)
+}
+
+func sqlMarginLower(t time.Time) string {
+	return t.UTC().Add(-sqlTimezoneMargin).Format(time.RFC3339)
+}
+
+const (
+	sqlTaskBlockedExpr  = `EXISTS (SELECT 1 FROM dependencies AS d JOIN tasks AS pre ON pre.id = d.prerequisite_id WHERE d.task_id = t.id AND d.kind IN ('blocks', 'waits_for', '') AND pre.status != 'done')`
+	sqlTaskHasChildExpr = `EXISTS (SELECT 1 FROM tasks AS ch WHERE ch.parent_id = t.id)`
+)
+
+func sqlProjectFilter(col string, projectIDs []int64) (string, []any) {
+	if len(projectIDs) == 1 {
+		return col + " = ?", []any{projectIDs[0]}
+	}
+	args := make([]any, len(projectIDs))
+	for i, pid := range projectIDs {
+		args[i] = pid
+	}
+	return col + " IN (" + strings.TrimSuffix(strings.Repeat("?,", len(projectIDs)), ",") + ")", args
+}
+
+func appendTagSQLPrefilter(clauses *[]string, args *[]any, normTag string) {
+	// json.Marshal escapes &, <, >, ", and \ in t.tags, so fall back to t.tags != '[]' for those characters.
+	if strings.ContainsAny(normTag, "&<>\"\\") {
+		*clauses = append(*clauses, "t.tags != '[]'")
+		return
+	}
+	const fullWidthGlob = "*[\uFF01-\uFF5E\u0130\u212A]*"
+	switch {
+	case isPureASCII(normTag):
+		*clauses = append(*clauses, "(t.tags != '[]' AND (instr(lower(t.tags), ?) > 0 OR t.tags GLOB ?))")
+		*args = append(*args, normTag, fullWidthGlob)
+	case isCaseInvariantNonASCII(normTag):
+		*clauses = append(*clauses, "(t.tags != '[]' AND instr(t.tags, ?) > 0)")
+		*args = append(*args, normTag)
+	default:
+		*clauses = append(*clauses, "t.tags != '[]'")
+	}
+}
+
+func compareTimeRaw(raw string, op string, rawValue string, now time.Time) bool {
 	target, isNone, err := resolveFilterDateValue(rawValue, now, op)
 	if err != nil {
 		return false
+	}
+	hasActual := raw != ""
+	if hasActual && !isCanonicalRFC3339UTC(raw) {
+		_, hasActual = parseOptionalRFC3339(raw)
 	}
 	if isNone {
 		if op == "=" {
@@ -660,28 +828,29 @@ func compareTimes(actual time.Time, hasActual bool, op string, rawValue string, 
 	if !hasActual {
 		return false
 	}
-	// When comparing date-only `=` or `!=` like `due = today` or `due = 2026-12-20`, compare UTC date day.
 	low := strings.ToLower(strings.TrimSpace(rawValue))
 	if (op == "=" || op == "!=") && (low == "today" || low == "tomorrow" || low == "yesterday" || len(strings.TrimSpace(rawValue)) == 10) {
-		sameDay := actual.UTC().Format("2006-01-02") == target.UTC().Format("2006-01-02")
+		sameDay := tsSameUTCDay(raw, target.UTC().Format("2006-01-02"))
 		if op == "=" {
 			return sameDay
 		}
 		return !sameDay
 	}
+	targetSec := target.UTC().Format(time.RFC3339)
+	targetHasNanos := target.Nanosecond() != 0
 	switch op {
 	case "=":
-		return actual.Equal(target)
+		return tsEqual(raw, target, targetSec, targetHasNanos)
 	case "!=":
-		return !actual.Equal(target)
+		return !tsEqual(raw, target, targetSec, targetHasNanos)
 	case "<":
-		return actual.Before(target)
+		return tsBefore(raw, target, targetSec, targetHasNanos)
 	case "<=":
-		return !actual.After(target)
+		return tsAtOrBefore(raw, target, targetSec)
 	case ">":
-		return actual.After(target)
+		return tsAfter(raw, target, targetSec)
 	case ">=":
-		return !actual.Before(target)
+		return tsAtOrAfter(raw, target, targetSec, targetHasNanos)
 	default:
 		return false
 	}
@@ -814,15 +983,15 @@ func (n *filterPredNode) eval(ctx *filterEvalCtx, info *taskEvalInfo) bool {
 		}
 		return t.RecurrenceRule != n.value
 	case "due":
-		return compareTimes(info.dueTime, info.hasDue, n.op, n.value, ctx.now)
+		return compareTimeRaw(t.DueAt, n.op, n.value, ctx.now)
 	case "defer":
-		return compareTimes(info.deferTime, info.hasDefer, n.op, n.value, ctx.now)
+		return compareTimeRaw(t.DeferUntil, n.op, n.value, ctx.now)
 	case "created":
-		return compareTimes(info.createdTime, info.hasCreated, n.op, n.value, ctx.now)
+		return compareTimeRaw(t.CreatedAt, n.op, n.value, ctx.now)
 	case "updated":
-		return compareTimes(info.updatedTime, info.hasUpdated, n.op, n.value, ctx.now)
+		return compareTimeRaw(t.UpdatedAt, n.op, n.value, ctx.now)
 	case "completed":
-		return compareTimes(info.completedTime, info.hasCompleted, n.op, n.value, ctx.now)
+		return compareTimeRaw(t.CompletedAt, n.op, n.value, ctx.now)
 	case "ready":
 		return evalBoolField(info.ready, n.op, n.value)
 	case "blocked":
@@ -903,156 +1072,305 @@ func filterNeedsBody(node filterNode) bool {
 	return false
 }
 
-func (s *Store) loadEvalSnapshot(ctx context.Context, projectID int64, now time.Time, needBody bool) (int64, []taskEvalInfo, error) {
-	if projectID < 0 {
-		return 0, nil, InvalidInput("项目编号无效。")
+func filterNeedsBlocked(node filterNode) bool {
+	switch n := node.(type) {
+	case nil:
+		return false
+	case *filterAndNode:
+		return filterNeedsBlocked(n.left) || filterNeedsBlocked(n.right)
+	case *filterOrNode:
+		return filterNeedsBlocked(n.left) || filterNeedsBlocked(n.right)
+	case *filterNotNode:
+		return filterNeedsBlocked(n.child)
+	case *filterPredNode:
+		return n.field == "blocked" || n.field == "ready"
 	}
-	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return 0, nil, err
-	}
-	defer tx.Rollback()
+	return false
+}
 
-	var revision int64
-	if err := tx.QueryRowContext(ctx, "SELECT revision FROM workspace_meta").Scan(&revision); err != nil {
-		return 0, nil, err
+func filterNeedsLeaf(node filterNode) bool {
+	switch n := node.(type) {
+	case nil:
+		return false
+	case *filterAndNode:
+		return filterNeedsLeaf(n.left) || filterNeedsLeaf(n.right)
+	case *filterOrNode:
+		return filterNeedsLeaf(n.left) || filterNeedsLeaf(n.right)
+	case *filterNotNode:
+		return filterNeedsLeaf(n.child)
+	case *filterPredNode:
+		return n.field == "leaf"
 	}
-	projects, err := readProjects(ctx, tx, false)
-	if err != nil {
-		return 0, nil, err
-	}
-	archivedByProject := make(map[int64]bool, len(projects))
-	foundProject := projectID == 0
-	for _, p := range projects {
-		archivedByProject[p.ID] = p.Archived
-		if p.ID == projectID {
-			foundProject = true
-		}
-	}
-	if !foundProject {
-		return 0, nil, ErrNotFound
-	}
+	return false
+}
 
-	cols := taskSummaryColumns
-	from := "tasks AS t"
-	if needBody {
-		cols = taskDetailColumns
-		from = taskDetailJoin
-	}
-	taskQ := "SELECT " + cols + " FROM " + from
-	var taskArgs []any
-	if projectID != 0 {
-		taskQ += " WHERE t.project_id = ?"
-		taskArgs = append(taskArgs, projectID)
-	}
-	taskQ += " ORDER BY t.id"
+type filterSQLCompiler struct {
+	now             time.Time
+	nowUpperMargin  string
+	nowLowerMargin  string
+	useFTS5         bool
+	activeProj      []int64
+	archivedProj    []int64
+}
 
-	rows, err := tx.QueryContext(ctx, taskQ, taskArgs...)
-	if err != nil {
-		return 0, nil, err
-	}
-	tasks := make([]Task, 0, 64)
-	byID := make(map[int64]int)
-	hasChild := make(map[int64]bool)
-	for rows.Next() {
-		var t Task
-		if err := scanTaskV14(rows, &t, needBody); err != nil {
-			rows.Close()
-			return 0, nil, err
+func (c *filterSQLCompiler) compile(node filterNode) (string, []any, bool) {
+	switch n := node.(type) {
+	case nil:
+		return "", nil, false
+	case *filterAndNode:
+		lc, la, lok := c.compile(n.left)
+		rc, ra, rok := c.compile(n.right)
+		switch {
+		case lok && rok:
+			return "(" + lc + " AND " + rc + ")", append(la, ra...), true
+		case lok:
+			return lc, la, true
+		case rok:
+			return rc, ra, true
+		default:
+			return "", nil, false
 		}
-		byID[t.ID] = len(tasks)
-		if t.ParentID != 0 {
-			hasChild[t.ParentID] = true
+	case *filterOrNode:
+		lc, la, lok := c.compile(n.left)
+		rc, ra, rok := c.compile(n.right)
+		if lok && rok {
+			return "(" + lc + " OR " + rc + ")", append(la, ra...), true
 		}
-		tasks = append(tasks, t)
+		return "", nil, false
+	case *filterNotNode:
+		return "", nil, false
+	case *filterPredNode:
+		return c.compilePred(n)
+	default:
+		return "", nil, false
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, nil, err
-	}
-	rows.Close()
+}
 
-	// Load dependency edges only for tasks in scope and track blocking prerequisites accurately
-	// even when a prerequisite lives in another project.
-	blockedSet := make(map[int64]bool)
-	edgeQ := `SELECT d.task_id, d.prerequisite_id, d.kind, pre.status
-		FROM dependencies AS d
-		JOIN tasks AS pre ON pre.id = d.prerequisite_id`
-	var edgeArgs []any
-	if projectID != 0 {
-		edgeQ += " JOIN tasks AS t ON t.id = d.task_id WHERE t.project_id = ?"
-		edgeArgs = append(edgeArgs, projectID)
-	}
-	edgeQ += " ORDER BY d.task_id, d.prerequisite_id"
-	edges, err := tx.QueryContext(ctx, edgeQ, edgeArgs...)
-	if err != nil {
-		return 0, nil, err
-	}
-	edgeCollector := newTaskEdgeCollector()
-	for edges.Next() {
-		var to, fromID int64
-		var kind, preStatus string
-		if err := edges.Scan(&to, &fromID, &kind, &preStatus); err != nil {
-			edges.Close()
-			return 0, nil, err
+func (c *filterSQLCompiler) compilePred(n *filterPredNode) (string, []any, bool) {
+	switch n.field {
+	case "":
+		norm := normalizeSearchText(n.value)
+		// Skip SQL prefilter if query contains chars that json.Marshal escapes in tags/links (&, <, >, ", \).
+		if norm == "" || strings.ContainsAny(norm, "&<>\"\\") {
+			return "", nil, false
 		}
-		if idx, ok := byID[to]; ok {
-			edgeCollector.add(idx, &tasks[idx], fromID, kind)
-			if isBlockingDependencyKind(kind) && preStatus != "done" {
-				blockedSet[to] = true
+		// Free-text filter pred does not do #id matching in FilterTasks; route >= 3-rune or 2-rune CJK to indexes.
+		term := searchTerm{text: norm}
+		var clauses []string
+		var args []any
+		appendSearchSQLFilter(&clauses, &args, []searchTerm{term}, c.useFTS5, 0)
+		if len(clauses) == 0 {
+			return "", nil, false
+		}
+		return "(" + strings.Join(clauses, " AND ") + ")", args, true
+	case "status":
+		if n.op == "=" {
+			return "t.status = ?", []any{n.value}, true
+		}
+		return "t.status != ?", []any{n.value}, true
+	case "priority":
+		allPrios := []string{"", "low", "medium", "high", "urgent"}
+		target := priorityRank(n.value)
+		var matched []any
+		for _, p := range allPrios {
+			r := priorityRank(p)
+			ok := false
+			switch n.op {
+			case "=":
+				ok = r == target
+			case "!=":
+				ok = r != target
+			case "<":
+				ok = r < target
+			case "<=":
+				ok = r <= target
+			case ">":
+				ok = r > target
+			case ">=":
+				ok = r >= target
+			}
+			if ok {
+				matched = append(matched, p)
 			}
 		}
+		if len(matched) == 0 {
+			return "1 = 0", nil, true
+		}
+		if len(matched) == 1 {
+			return "t.priority = ?", matched, true
+		}
+		return "t.priority IN (" + strings.TrimSuffix(strings.Repeat("?,", len(matched)), ",") + ")", matched, true
+	case "project":
+		id, err := strconv.ParseInt(n.value, 10, 64)
+		if err != nil {
+			return "", nil, false
+		}
+		if n.op == "=" {
+			return "t.project_id = ?", []any{id}, true
+		}
+		return "t.project_id != ?", []any{id}, true
+	case "parent":
+		id, err := strconv.ParseInt(n.value, 10, 64)
+		if err != nil {
+			return "", nil, false
+		}
+		if n.op == "=" {
+			if id == 0 {
+				return "t.parent_id IS NULL", nil, true
+			}
+			return "t.parent_id = ?", []any{id}, true
+		}
+		return "COALESCE(t.parent_id, 0) != ?", []any{id}, true
+	case "recurrence":
+		if n.op == "=" {
+			return "t.recurrence_rule = ?", []any{n.value}, true
+		}
+		return "t.recurrence_rule != ?", []any{n.value}, true
+	case "tag":
+		if n.op == "=" || n.op == "~" {
+			var clauses []string
+			var args []any
+			appendTagSQLPrefilter(&clauses, &args, normalizeSearchText(n.value))
+			return clauses[0], args, true
+		}
+		return "", nil, false
+	case "marker":
+		if n.op == "=" || n.op == "~" {
+			return "t.markers != ''", nil, true
+		}
+		return "", nil, false
+	case "overdue":
+		want := (n.value == "true") != (n.op == "!=")
+		if want {
+			return "(t.status != 'done' AND t.due_at != '' AND t.due_at < ?)", []any{c.nowUpperMargin}, true
+		}
+		return "", nil, false
+	case "deferred":
+		want := (n.value == "true") != (n.op == "!=")
+		if want {
+			return "(t.defer_until != '' AND t.defer_until > ?)", []any{c.nowLowerMargin}, true
+		}
+		return "(t.defer_until = '' OR t.defer_until <= ?)", []any{c.nowUpperMargin}, true
+	case "ready":
+		want := (n.value == "true") != (n.op == "!=")
+		if want {
+			return "(t.status != 'done' AND (t.defer_until = '' OR t.defer_until <= ?) AND NOT " + sqlTaskBlockedExpr + ")", []any{c.nowUpperMargin}, true
+		}
+		return "", nil, false
+	case "blocked":
+		want := (n.value == "true") != (n.op == "!=")
+		if want {
+			return sqlTaskBlockedExpr, nil, true
+		}
+		return "NOT " + sqlTaskBlockedExpr, nil, true
+	case "leaf":
+		want := (n.value == "true") != (n.op == "!=")
+		if want {
+			return "NOT " + sqlTaskHasChildExpr, nil, true
+		}
+		return sqlTaskHasChildExpr, nil, true
+	case "archived":
+		want := (n.value == "true") != (n.op == "!=")
+		target := c.activeProj
+		if want {
+			target = c.archivedProj
+		}
+		if len(target) == 0 {
+			return "1 = 0", nil, true
+		}
+		pf, pa := sqlProjectFilter("t.project_id", target)
+		return pf, pa, true
+	case "has":
+		want := n.op != "!="
+		switch n.value {
+		case "due":
+			if want {
+				return "t.due_at != ''", nil, true
+			}
+			return "t.due_at = ''", nil, true
+		case "defer":
+			if want {
+				return "t.defer_until != ''", nil, true
+			}
+			return "t.defer_until = ''", nil, true
+		case "notes":
+			if want {
+				return "COALESCE(b.notes, '') != ''", nil, true
+			}
+			return "COALESCE(b.notes, '') = ''", nil, true
+		case "link", "links":
+			if want {
+				return "t.has_link != 0", nil, true
+			}
+			return "t.has_link = 0", nil, true
+		case "tags":
+			if want {
+				return "t.tags != '[]'", nil, true
+			}
+			return "t.tags = '[]'", nil, true
+		case "images":
+			if want {
+				return "t.image_count > 0", nil, true
+			}
+			return "t.image_count = 0", nil, true
+		case "recurrence":
+			if want {
+				return "t.recurrence_rule != ''", nil, true
+			}
+			return "t.recurrence_rule = ''", nil, true
+		case "owner":
+			if want {
+				return "t.owner != ''", nil, true
+			}
+			return "t.owner = ''", nil, true
+		}
+	case "due", "defer", "created", "updated", "completed":
+		colMap := map[string]string{
+			"due":       "t.due_at",
+			"defer":     "t.defer_until",
+			"created":   "t.created_at",
+			"updated":   "t.updated_at",
+			"completed": "t.completed_at",
+		}
+		col := colMap[n.field]
+		target, isNone, err := resolveFilterDateValue(n.value, c.now, n.op)
+		if err != nil {
+			return "", nil, false
+		}
+		if isNone {
+			if n.op == "=" {
+				return col + " = ''", nil, true
+			}
+			if n.op == "!=" {
+				return col + " != ''", nil, true
+			}
+			return "1 = 0", nil, true
+		}
+		low := strings.ToLower(strings.TrimSpace(n.value))
+		isDateOnly := low == "today" || low == "tomorrow" || low == "yesterday" || len(strings.TrimSpace(n.value)) == 10
+		if n.op == "=" && isDateOnly {
+			dayStart := time.Date(target.Year(), target.Month(), target.Day(), 0, 0, 0, 0, time.UTC)
+			return "(" + col + " >= ? AND " + col + " < ?)", []any{sqlMarginLower(dayStart), sqlMarginUpper(dayStart.AddDate(0, 0, 1))}, true
+		}
+		// Apply ±15h outer safety margins so non-UTC RFC3339 offsets (up to -12:00..+14:00)
+		// are never dropped before exact Go timestamp evaluation.
+		switch n.op {
+		case "<", "<=":
+			return "(" + col + " != '' AND " + col + " < ?)", []any{sqlMarginUpper(target)}, true
+		case ">", ">=":
+			return "(" + col + " != '' AND " + col + " >= ?)", []any{sqlMarginLower(target)}, true
+		case "=":
+			return "(" + col + " != '' AND " + col + " >= ? AND " + col + " < ?)", []any{sqlMarginLower(target), sqlMarginUpper(target)}, true
+		}
 	}
-	if err := edges.Err(); err != nil {
-		edges.Close()
-		return 0, nil, err
-	}
-	edges.Close()
-	edgeCollector.finalize(tasks)
-	if err := fillSnapshotActiveRuns(ctx, tx, tasks, byID, now.UTC().Format(time.RFC3339)); err != nil {
-		return 0, nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, nil, err
-	}
-
-	now = now.UTC()
-	infos := make([]taskEvalInfo, 0, len(tasks))
-	for _, t := range tasks {
-		blocked := blockedSet[t.ID]
-		dueTime, hasDue := parseOptionalRFC3339(t.DueAt)
-		deferTime, hasDefer := parseOptionalRFC3339(t.DeferUntil)
-		createdTime, hasCreated := parseOptionalRFC3339(t.CreatedAt)
-		updatedTime, hasUpdated := parseOptionalRFC3339(t.UpdatedAt)
-		completedTime, hasCompleted := parseOptionalRFC3339(t.CompletedAt)
-		deferred := hasDefer && deferTime.After(now)
-		overdue := t.Status != "done" && hasDue && dueTime.Before(now)
-		ready := t.Status != "done" && !blocked && !deferred
-		infos = append(infos, taskEvalInfo{
-			task:            t,
-			projectArchived: archivedByProject[t.ProjectID],
-			blocked:         blocked,
-			leaf:            !hasChild[t.ID],
-			deferred:        deferred,
-			overdue:         overdue,
-			ready:           ready,
-			hasDue:          hasDue,
-			dueTime:         dueTime,
-			hasDefer:        hasDefer,
-			deferTime:       deferTime,
-			hasCreated:      hasCreated,
-			createdTime:     createdTime,
-			hasUpdated:      hasUpdated,
-			updatedTime:     updatedTime,
-			hasCompleted:    hasCompleted,
-			completedTime:   completedTime,
-		})
-	}
-	return revision, infos, nil
+	return "", nil, false
 }
 
 // FilterTasks evaluates a Saved Filter DSL expression against workspace tasks at now.
 func (s *Store) FilterTasks(ctx context.Context, expr string, projectID int64, now time.Time) (FilterResult, error) {
+	if projectID < 0 {
+		return FilterResult{}, InvalidInput("项目编号无效。")
+	}
 	parsed, err := parseFilterExpr(expr)
 	if err != nil {
 		return FilterResult{}, err
@@ -1062,10 +1380,111 @@ func (s *Store) FilterTasks(ctx context.Context, expr string, projectID int64, n
 	} else {
 		now = now.UTC()
 	}
-	revision, infos, err := s.loadEvalSnapshot(ctx, projectID, now, filterNeedsBody(parsed.root))
+
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return FilterResult{}, err
 	}
+	defer tx.Rollback()
+
+	var revision int64
+	if err := tx.QueryRowContext(ctx, "SELECT revision FROM workspace_meta").Scan(&revision); err != nil {
+		return FilterResult{}, err
+	}
+	projects, err := readProjects(ctx, tx, false)
+	if err != nil {
+		return FilterResult{}, err
+	}
+	archivedByProject := make(map[int64]bool, len(projects))
+	activeProj := make([]int64, 0, len(projects))
+	archivedProj := make([]int64, 0)
+	foundProject := projectID == 0
+	for _, p := range projects {
+		archivedByProject[p.ID] = p.Archived
+		if p.Archived {
+			archivedProj = append(archivedProj, p.ID)
+		} else {
+			activeProj = append(activeProj, p.ID)
+		}
+		if p.ID == projectID {
+			foundProject = true
+		}
+	}
+	if !foundProject {
+		return FilterResult{}, ErrNotFound
+	}
+	if projectID == 0 && !parsed.explicitArchived && len(activeProj) == 0 {
+		return FilterResult{
+			Expr:      strings.TrimSpace(expr),
+			ProjectID: projectID,
+			Tasks:     []Task{},
+			Total:     0,
+			Revision:  revision,
+		}, tx.Commit()
+	}
+
+	nowSec := now.Format(time.RFC3339)
+	nowHasNanos := now.Nanosecond() != 0
+
+	needBody := filterNeedsBody(parsed.root)
+	needBlocked := filterNeedsBlocked(parsed.root)
+	needLeaf := filterNeedsLeaf(parsed.root)
+
+	var clauses []string
+	var args []any
+	if projectID != 0 {
+		clauses = append(clauses, "t.project_id = ?")
+		args = append(args, projectID)
+	} else if !parsed.explicitArchived {
+		pf, pa := sqlProjectFilter("t.project_id", activeProj)
+		clauses = append(clauses, pf)
+		args = append(args, pa...)
+	}
+
+	if parsed.root != nil {
+		compiler := filterSQLCompiler{
+			now:            now,
+			nowUpperMargin: sqlMarginUpper(now),
+			nowLowerMargin: sqlMarginLower(now),
+			useFTS5:        s.fts5,
+			activeProj:     activeProj,
+			archivedProj:   archivedProj,
+		}
+		if sqlClause, sqlArgs, ok := compiler.compile(parsed.root); ok && sqlClause != "" {
+			clauses = append(clauses, sqlClause)
+			args = append(args, sqlArgs...)
+		}
+	}
+
+	cols := taskSummaryColumns
+	from := "tasks AS t"
+	if needBody {
+		cols = taskDetailColumns
+		from = taskDetailJoin
+	}
+	extraCols := ""
+	if needBlocked {
+		extraCols += ", CASE WHEN " + sqlTaskBlockedExpr + " THEN 1 ELSE 0 END"
+	} else {
+		extraCols += ", 0"
+	}
+	if needLeaf {
+		extraCols += ", CASE WHEN " + sqlTaskHasChildExpr + " THEN 1 ELSE 0 END"
+	} else {
+		extraCols += ", 0"
+	}
+
+	q := "SELECT " + cols + extraCols + " FROM " + from
+	if len(clauses) > 0 {
+		q += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	q += " ORDER BY t.id"
+
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return FilterResult{}, err
+	}
+
 	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	evalCtx := &filterEvalCtx{
 		now:         now,
@@ -1073,16 +1492,60 @@ func (s *Store) FilterTasks(ctx context.Context, expr string, projectID int64, n
 		endOfDay:    startOfDay.AddDate(0, 0, 1),
 		explicitArc: parsed.explicitArchived,
 	}
+
 	matched := []Task{}
-	for i := range infos {
-		info := &infos[i]
-		// Exclude archived projects by default unless scoped to a specific project or explicitly queried.
-		if projectID == 0 && !parsed.explicitArchived && info.projectArchived {
+	for rows.Next() {
+		var t Task
+		var isBlockedInt, hasChildInt int
+		if err := scanTaskV14WithExtra2(rows, &t, needBody, &isBlockedInt, &hasChildInt); err != nil {
+			rows.Close()
+			return FilterResult{}, err
+		}
+		if projectID == 0 && !parsed.explicitArchived && archivedByProject[t.ProjectID] {
 			continue
 		}
-		if parsed.root == nil || parsed.root.eval(evalCtx, info) {
-			matched = append(matched, info.task)
+		hasDue := t.DueAt != "" && (isCanonicalRFC3339UTC(t.DueAt) || func() bool { _, ok := parseOptionalRFC3339(t.DueAt); return ok }())
+		hasDefer := t.DeferUntil != "" && (isCanonicalRFC3339UTC(t.DeferUntil) || func() bool { _, ok := parseOptionalRFC3339(t.DeferUntil); return ok }())
+		blocked := isBlockedInt != 0
+		deferred := hasDefer && tsAfter(t.DeferUntil, now, nowSec)
+		overdue := t.Status != "done" && hasDue && tsBefore(t.DueAt, now, nowSec, nowHasNanos)
+		ready := t.Status != "done" && !blocked && !deferred
+
+		info := taskEvalInfo{
+			task:            t,
+			projectArchived: archivedByProject[t.ProjectID],
+			blocked:         blocked,
+			leaf:            hasChildInt == 0,
+			deferred:        deferred,
+			overdue:         overdue,
+			ready:           ready,
+			hasDue:          hasDue,
+			hasDefer:        hasDefer,
 		}
+		if parsed.root == nil || parsed.root.eval(evalCtx, &info) {
+			matched = append(matched, t)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return FilterResult{}, err
+	}
+	rows.Close()
+
+	if len(matched) > 0 {
+		byID := make(map[int64]int, len(matched))
+		for i := range matched {
+			byID[matched[i].ID] = i
+		}
+		if err := readDependenciesForTasks(ctx, tx, matched, byID, nil); err != nil {
+			return FilterResult{}, err
+		}
+		if err := fillSnapshotActiveRunsForProject(ctx, tx, projectID, matched, byID, nowSec); err != nil {
+			return FilterResult{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return FilterResult{}, err
 	}
 	return FilterResult{
 		Expr:      strings.TrimSpace(expr),
@@ -1093,22 +1556,127 @@ func (s *Store) FilterTasks(ctx context.Context, expr string, projectID int64, n
 	}, nil
 }
 
+func scanTaskV14WithExtra2(row scanner, t *Task, detail bool, extra1, extra2 *int) error {
+	t.DependsOn = emptyDependencies
+	var flags int64
+	var rawMarkers, owner, updatedAt, completedAt, dueAt, deferUntil, rawTags, snippet sql.NullString
+	var notes, link, rawLinks, rawCriteria sql.NullString
+	if detail {
+		if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &flags, &rawMarkers, &owner,
+			&t.Version, &t.ParentID, &t.Position, &t.SortKey, &t.CreatedAt, &updatedAt, &completedAt,
+			&dueAt, &deferUntil, &rawTags, &t.FocusSeconds, &snippet, &t.CoverImageID,
+			&notes, &link, &rawLinks, &rawCriteria, extra1, extra2); err != nil {
+			return err
+		}
+	} else {
+		if err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &flags, &rawMarkers, &owner,
+			&t.Version, &t.ParentID, &t.Position, &t.SortKey, &t.CreatedAt, &updatedAt, &completedAt,
+			&dueAt, &deferUntil, &rawTags, &t.FocusSeconds, &snippet, &t.CoverImageID, extra1, extra2); err != nil {
+			return err
+		}
+	}
+	applyPackedTaskFlags(t, flags)
+	if owner.Valid {
+		t.Owner = owner.String
+	}
+	if updatedAt.Valid {
+		t.UpdatedAt = updatedAt.String
+	} else {
+		t.UpdatedAt = t.CreatedAt
+	}
+	if completedAt.Valid {
+		t.CompletedAt = completedAt.String
+	}
+	if dueAt.Valid {
+		t.DueAt = dueAt.String
+	}
+	if deferUntil.Valid {
+		t.DeferUntil = deferUntil.String
+	}
+	if snippet.Valid {
+		t.NoteSnippet = snippet.String
+	}
+	if rawMarkers.Valid {
+		t.Markers = decodeMarkers(rawMarkers.String)
+	}
+	if rawTags.Valid {
+		t.Tags = decodeTags(rawTags.String)
+	}
+	if detail {
+		if notes.Valid {
+			t.Notes = notes.String
+		}
+		if link.Valid {
+			t.Link = link.String
+		}
+		if rawLinks.Valid {
+			t.Links = decodeTaskLinks(rawLinks.String)
+		}
+		if rawCriteria.Valid {
+			t.AcceptanceCriteria = decodeAcceptanceCriteria(rawCriteria.String)
+		}
+	}
+	return nil
+}
+
 // TodayView returns the Daily Smart View: overdue, due today, active doing,
 // unblocked review, and ready high-priority leaves.
 func (s *Store) TodayView(ctx context.Context, projectID int64, now time.Time) (TodayViewResult, error) {
+	if projectID < 0 {
+		return TodayViewResult{}, InvalidInput("项目编号无效。")
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
 		now = now.UTC()
 	}
-	revision, infos, err := s.loadEvalSnapshot(ctx, projectID, now, false)
+	nowSec := now.Format(time.RFC3339)
+	nowHasNanos := now.Nanosecond() != 0
+	endOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
+	endOfTodaySec := endOfToday.Format(time.RFC3339)
+
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return TodayViewResult{}, err
 	}
-	endOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
+	defer tx.Rollback()
+
+	var revision int64
+	if err := tx.QueryRowContext(ctx, "SELECT revision FROM workspace_meta").Scan(&revision); err != nil {
+		return TodayViewResult{}, err
+	}
+	var projIDs []int64
+	if projectID != 0 {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)", projectID).Scan(&exists); err != nil {
+			return TodayViewResult{}, err
+		}
+		if !exists {
+			return TodayViewResult{}, ErrNotFound
+		}
+		projIDs = []int64{projectID}
+	} else {
+		pRows, err := tx.QueryContext(ctx, "SELECT id FROM projects WHERE archived = 0 ORDER BY id")
+		if err != nil {
+			return TodayViewResult{}, err
+		}
+		for pRows.Next() {
+			var pid int64
+			if err := pRows.Scan(&pid); err != nil {
+				pRows.Close()
+				return TodayViewResult{}, err
+			}
+			projIDs = append(projIDs, pid)
+		}
+		if err := pRows.Err(); err != nil {
+			pRows.Close()
+			return TodayViewResult{}, err
+		}
+		pRows.Close()
+	}
 
 	res := TodayViewResult{
-		GeneratedAt: now.Format(time.RFC3339),
+		GeneratedAt: nowSec,
 		ProjectID:   projectID,
 		Revision:    revision,
 		Overdue:     []Task{},
@@ -1117,34 +1685,120 @@ func (s *Store) TodayView(ctx context.Context, projectID int64, now time.Time) (
 		Review:      []Task{},
 		ReadyLeaves: []Task{},
 	}
-	unique := make(map[int64]bool)
-	for i := range infos {
-		info := &infos[i]
-		if projectID == 0 && info.projectArchived {
-			continue
+	if len(projIDs) == 0 {
+		return res, tx.Commit()
+	}
+
+	pf, pa := sqlProjectFilter("project_id", projIDs)
+	pfNoIdx, _ := sqlProjectFilter("+project_id", projIDs)
+	endOfTodayUpper := sqlMarginUpper(endOfToday)
+	nowUpper := sqlMarginUpper(now)
+	args := make([]any, 0, len(pa)*3+3)
+	args = append(args, endOfTodayUpper)
+	args = append(args, pa...)
+	args = append(args, pa...)
+	args = append(args, nowUpper)
+	args = append(args, pa...)
+	args = append(args, nowUpper)
+
+	candQ := `WITH cand(id) AS (
+		SELECT id FROM tasks WHERE status != 'done' AND due_at != '' AND due_at < ? AND ` + pfNoIdx + `
+		UNION
+		SELECT id FROM tasks WHERE ` + pf + ` AND status IN ('doing', 'review') AND (defer_until = '' OR defer_until <= ?)
+		UNION
+		SELECT id FROM tasks WHERE ` + pf + ` AND status = 'todo' AND priority IN ('urgent', 'high') AND (defer_until = '' OR defer_until <= ?)
+	)
+	SELECT ` + taskSummaryColumns + `,
+		CASE WHEN ` + sqlTaskBlockedExpr + ` THEN 1 ELSE 0 END,
+		CASE WHEN ` + sqlTaskHasChildExpr + ` THEN 1 ELSE 0 END
+	FROM cand
+	JOIN tasks AS t ON t.id = cand.id
+	ORDER BY t.id`
+
+	rows, err := tx.QueryContext(ctx, candQ, args...)
+	if err != nil {
+		return TodayViewResult{}, err
+	}
+
+	type todayCand struct {
+		idx         int
+		overdue     bool
+		dueToday    bool
+		doing       bool
+		review      bool
+		readyLeaves bool
+	}
+	matched := make([]Task, 0, 32)
+	buckets := make([]todayCand, 0, 32)
+	for rows.Next() {
+		var t Task
+		var isBlockedInt, hasChildInt int
+		if err := scanTaskV14WithExtra2(rows, &t, false, &isBlockedInt, &hasChildInt); err != nil {
+			rows.Close()
+			return TodayViewResult{}, err
 		}
-		t := info.task
 		if t.Status == "done" {
 			continue
 		}
-		if info.overdue {
+		blocked := isBlockedInt != 0
+		leaf := hasChildInt == 0
+		deferred := tsAfter(t.DeferUntil, now, nowSec)
+		overdue := tsBefore(t.DueAt, now, nowSec, nowHasNanos)
+		dueToday := !overdue && t.DueAt != "" && tsAtOrAfter(t.DueAt, now, nowSec, nowHasNanos) && tsBefore(t.DueAt, endOfToday, endOfTodaySec, false) && !deferred
+		doing := t.Status == "doing" && !deferred
+		review := t.Status == "review" && !blocked && !deferred
+		readyLeaf := t.Status == "todo" && !blocked && !deferred && leaf && (t.Priority == "urgent" || t.Priority == "high")
+
+		if !overdue && !dueToday && !doing && !review && !readyLeaf {
+			continue
+		}
+		buckets = append(buckets, todayCand{
+			idx:         len(matched),
+			overdue:     overdue,
+			dueToday:    dueToday,
+			doing:       doing,
+			review:      review,
+			readyLeaves: readyLeaf,
+		})
+		matched = append(matched, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return TodayViewResult{}, err
+	}
+	rows.Close()
+
+	if len(matched) > 0 {
+		byID := make(map[int64]int, len(matched))
+		for i := range matched {
+			byID[matched[i].ID] = i
+		}
+		if err := readDependenciesForTasks(ctx, tx, matched, byID, nil); err != nil {
+			return TodayViewResult{}, err
+		}
+		if err := fillSnapshotActiveRunsForProject(ctx, tx, projectID, matched, byID, nowSec); err != nil {
+			return TodayViewResult{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return TodayViewResult{}, err
+	}
+
+	for _, b := range buckets {
+		t := matched[b.idx]
+		if b.overdue {
 			res.Overdue = append(res.Overdue, t)
-			unique[t.ID] = true
-		} else if info.hasDue && !info.dueTime.Before(now) && info.dueTime.Before(endOfToday) && !info.deferred {
+		} else if b.dueToday {
 			res.DueToday = append(res.DueToday, t)
-			unique[t.ID] = true
 		}
-		if t.Status == "doing" && !info.deferred {
+		if b.doing {
 			res.Doing = append(res.Doing, t)
-			unique[t.ID] = true
 		}
-		if t.Status == "review" && !info.blocked && !info.deferred {
+		if b.review {
 			res.Review = append(res.Review, t)
-			unique[t.ID] = true
 		}
-		if t.Status == "todo" && info.ready && info.leaf && (t.Priority == "urgent" || t.Priority == "high") {
+		if b.readyLeaves {
 			res.ReadyLeaves = append(res.ReadyLeaves, t)
-			unique[t.ID] = true
 		}
 	}
 
@@ -1186,7 +1840,7 @@ func (s *Store) TodayView(ctx context.Context, projectID int64, now time.Time) (
 		Doing:       len(res.Doing),
 		Review:      len(res.Review),
 		ReadyLeaves: len(res.ReadyLeaves),
-		TotalUnique: len(unique),
+		TotalUnique: len(matched),
 	}
 	return res, nil
 }
@@ -1194,6 +1848,9 @@ func (s *Store) TodayView(ctx context.Context, projectID int64, now time.Time) (
 // ReviewView returns the Weekly Review Smart View: completed in last windowDays (default 7),
 // blocked tasks, waiting tasks, overdue tasks, and summary counts.
 func (s *Store) ReviewView(ctx context.Context, projectID int64, windowDays int, now time.Time) (ReviewViewResult, error) {
+	if projectID < 0 {
+		return ReviewViewResult{}, InvalidInput("项目编号无效。")
+	}
 	if windowDays == 0 {
 		windowDays = 7
 	}
@@ -1205,14 +1862,56 @@ func (s *Store) ReviewView(ctx context.Context, projectID int64, windowDays int,
 	} else {
 		now = now.UTC()
 	}
-	revision, infos, err := s.loadEvalSnapshot(ctx, projectID, now, false)
+	nowSec := now.Format(time.RFC3339)
+	nowHasNanos := now.Nanosecond() != 0
+	nowUpper := sqlMarginUpper(now)
+	cutoff := now.AddDate(0, 0, -windowDays)
+	cutoffSec := cutoff.Format(time.RFC3339)
+	cutoffHasNanos := cutoff.Nanosecond() != 0
+	cutoffLower := sqlMarginLower(cutoff)
+
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ReviewViewResult{}, err
 	}
-	cutoff := now.AddDate(0, 0, -windowDays)
+	defer tx.Rollback()
+
+	var revision int64
+	if err := tx.QueryRowContext(ctx, "SELECT revision FROM workspace_meta").Scan(&revision); err != nil {
+		return ReviewViewResult{}, err
+	}
+	var projIDs []int64
+	if projectID != 0 {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)", projectID).Scan(&exists); err != nil {
+			return ReviewViewResult{}, err
+		}
+		if !exists {
+			return ReviewViewResult{}, ErrNotFound
+		}
+		projIDs = []int64{projectID}
+	} else {
+		pRows, err := tx.QueryContext(ctx, "SELECT id FROM projects WHERE archived = 0 ORDER BY id")
+		if err != nil {
+			return ReviewViewResult{}, err
+		}
+		for pRows.Next() {
+			var pid int64
+			if err := pRows.Scan(&pid); err != nil {
+				pRows.Close()
+				return ReviewViewResult{}, err
+			}
+			projIDs = append(projIDs, pid)
+		}
+		if err := pRows.Err(); err != nil {
+			pRows.Close()
+			return ReviewViewResult{}, err
+		}
+		pRows.Close()
+	}
 
 	res := ReviewViewResult{
-		GeneratedAt:       now.Format(time.RFC3339),
+		GeneratedAt:       nowSec,
 		WindowDays:        windowDays,
 		ProjectID:         projectID,
 		Revision:          revision,
@@ -1221,28 +1920,138 @@ func (s *Store) ReviewView(ctx context.Context, projectID int64, windowDays int,
 		Waiting:           []Task{},
 		Overdue:           []Task{},
 	}
-	for i := range infos {
-		info := &infos[i]
-		if projectID == 0 && info.projectArchived {
-			continue
+	if len(projIDs) == 0 {
+		return res, tx.Commit()
+	}
+
+	pf, pa := sqlProjectFilter("project_id", projIDs)
+	pfNoIdx, _ := sqlProjectFilter("+project_id", projIDs)
+	pfAlias, paAlias := sqlProjectFilter("t.project_id", projIDs)
+
+	// 1. Covering-index aggregate via tasks_by_proj_status_completed for Total/Done/Active counts.
+	cRows, err := tx.QueryContext(ctx, "SELECT status, count(*) FROM tasks WHERE "+pf+" GROUP BY status", pa...)
+	if err != nil {
+		return ReviewViewResult{}, err
+	}
+	for cRows.Next() {
+		var status string
+		var cnt int
+		if err := cRows.Scan(&status, &cnt); err != nil {
+			cRows.Close()
+			return ReviewViewResult{}, err
 		}
-		t := info.task
-		res.Counts.TotalTasks++
+		res.Counts.TotalTasks += cnt
+		if status == "done" {
+			res.Counts.DoneTasks += cnt
+		} else {
+			res.Counts.ActiveTasks += cnt
+		}
+	}
+	if err := cRows.Err(); err != nil {
+		cRows.Close()
+		return ReviewViewResult{}, err
+	}
+	cRows.Close()
+
+	// 2. Indexed UNION fetching ONLY the candidate tasks for the 4 ReviewView buckets.
+	args := make([]any, 0, len(pa)*4+2)
+	args = append(args, pa...)
+	args = append(args, cutoffLower)
+	args = append(args, pa...)
+	args = append(args, nowUpper)
+	args = append(args, pa...)
+	args = append(args, paAlias...)
+
+	candQ := `WITH cand(id) AS (
+		SELECT id FROM tasks WHERE ` + pf + ` AND status = 'done' AND completed_at != '' AND completed_at >= ?
+		UNION
+		SELECT id FROM tasks WHERE ` + pf + ` AND status = 'waiting'
+		UNION
+		SELECT id FROM tasks WHERE status != 'done' AND due_at != '' AND due_at < ? AND ` + pfNoIdx + `
+		UNION
+		SELECT DISTINCT t.id FROM tasks AS t
+		JOIN dependencies AS d ON d.task_id = t.id
+		JOIN tasks AS pre ON pre.id = d.prerequisite_id
+		WHERE ` + pfAlias + ` AND t.status IN ('todo', 'doing', 'waiting', 'review')
+		  AND d.kind IN ('blocks', 'waits_for', '') AND pre.status != 'done'
+	)
+	SELECT ` + taskSummaryColumns + `,
+		CASE WHEN t.status != 'done' AND ` + sqlTaskBlockedExpr + ` THEN 1 ELSE 0 END,
+		0
+	FROM cand
+	JOIN tasks AS t ON t.id = cand.id
+	ORDER BY t.id`
+
+	rows, err := tx.QueryContext(ctx, candQ, args...)
+	if err != nil {
+		return ReviewViewResult{}, err
+	}
+
+	type reviewCand struct {
+		idx       int
+		completed bool
+		blocked   bool
+		waiting   bool
+		overdue   bool
+	}
+	matched := make([]Task, 0, 32)
+	buckets := make([]reviewCand, 0, 32)
+	for rows.Next() {
+		var t Task
+		var isBlockedInt, dummy int
+		if err := scanTaskV14WithExtra2(rows, &t, false, &isBlockedInt, &dummy); err != nil {
+			rows.Close()
+			return ReviewViewResult{}, err
+		}
+		var b reviewCand
 		if t.Status == "done" {
-			res.Counts.DoneTasks++
-			if info.hasCompleted && !info.completedTime.Before(cutoff) {
-				res.CompletedRecently = append(res.CompletedRecently, t)
-			}
+			b.completed = tsAtOrAfter(t.CompletedAt, cutoff, cutoffSec, cutoffHasNanos)
+		} else {
+			b.blocked = isBlockedInt != 0
+			b.waiting = t.Status == "waiting"
+			b.overdue = tsBefore(t.DueAt, now, nowSec, nowHasNanos)
+		}
+		if !b.completed && !b.blocked && !b.waiting && !b.overdue {
 			continue
 		}
-		res.Counts.ActiveTasks++
-		if info.blocked {
+		b.idx = len(matched)
+		buckets = append(buckets, b)
+		matched = append(matched, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return ReviewViewResult{}, err
+	}
+	rows.Close()
+
+	if len(matched) > 0 {
+		byID := make(map[int64]int, len(matched))
+		for i := range matched {
+			byID[matched[i].ID] = i
+		}
+		if err := readDependenciesForTasks(ctx, tx, matched, byID, nil); err != nil {
+			return ReviewViewResult{}, err
+		}
+		if err := fillSnapshotActiveRunsForProject(ctx, tx, projectID, matched, byID, nowSec); err != nil {
+			return ReviewViewResult{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return ReviewViewResult{}, err
+	}
+
+	for _, b := range buckets {
+		t := matched[b.idx]
+		if b.completed {
+			res.CompletedRecently = append(res.CompletedRecently, t)
+		}
+		if b.blocked {
 			res.Blocked = append(res.Blocked, t)
 		}
-		if t.Status == "waiting" {
+		if b.waiting {
 			res.Waiting = append(res.Waiting, t)
 		}
-		if info.overdue {
+		if b.overdue {
 			res.Overdue = append(res.Overdue, t)
 		}
 	}

@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import Icon from './Icon.vue'
 import { inheritsCompletion, taskState, toggledCompletion } from './completion'
 import { t } from './locale'
-import { priorityLabels, statusLabels } from './model'
-import type { Change, Project, State, Status, Task, TaskBatch, TaskIndex } from './model'
+import { priorities, priorityLabels, statusLabels } from './model'
+import type { Change, Priority, Project, State, Status, Task, TaskBatch, TaskIndex } from './model'
 import { topicKey } from './outline'
-import type { Outline } from './outline'
+import type { Outline, TopicAction } from './outline'
 import { buildOutlineRowIndex, flattenOutlineRows, nextOutlineKey, toggleOutlineCollapsed } from './outlineView'
 import type { OutlineRow } from './outlineView'
 import { isComposing } from './shortcuts'
-import type { TaskWrite } from './taskUndo'
+import { placement } from './topicPlacement'
+import type { TaskMarks, TaskWrite } from './taskUndo'
+
+const DeleteTopicDialog = defineAsyncComponent(() => import('./DeleteTopicDialog.vue'))
+const noopRefresh = () => Promise.resolve()
 
 const rowStride = 38
 const rowOverscan = 10
@@ -19,12 +23,14 @@ const props = withDefaults(defineProps<{
   graph: Outline
   index: TaskIndex
   projects: ReadonlyMap<number, Project>
+  allTasks?: Task[]
   visibleTasks?: readonly Task[]
   selected: number | null
   busy: boolean
   singleKeyShortcuts?: boolean
   create: (batch: TaskBatch, published?: () => void) => Promise<Change>
   writeTask: (task: Task, mutation: TaskWrite) => Promise<Change | undefined>
+  refresh?: () => Promise<void>
 }>(), {
   singleKeyShortcuts: true,
 })
@@ -35,6 +41,7 @@ const emit = defineEmits<{
   toggleDetails: [id: number]
   locate: [id: number]
   status: [task: Task, status: Status]
+  marks: [task: Task, marks: TaskMarks]
 }>()
 
 const scroller = ref<HTMLElement>()
@@ -45,8 +52,10 @@ const collapsed = shallowRef<ReadonlySet<string>>(new Set())
 const activeKey = ref<string>(props.selected ? topicKey(props.selected) : '')
 const editing = shallowRef<
   | { mode: 'rename'; task: Task; key: string }
-  | { mode: 'create'; anchorKey: string; projectId: number; parentId: number; afterId?: number; depth: number }
+  | { mode: 'create'; anchorKey: string; projectId: number; parentId: number; afterId?: number; beforeId?: number; depth: number; beforeAnchor?: boolean }
 >()
+const pendingDeletion = shallowRef<Task>()
+const deletingBusy = ref(false)
 const draftTitle = ref('')
 const draftInput = ref<HTMLInputElement | HTMLInputElement[]>()
 const focusDraftInput = (select = false) => {
@@ -77,8 +86,11 @@ const draftAnchorIndex = computed(() => {
   if (cur?.mode !== 'create') return -1
   return rowIndex.value.get(cur.anchorKey) ?? -1
 })
+const draftBeforeAnchor = computed(() => editing.value?.mode === 'create' && Boolean(editing.value.beforeAnchor))
 const totalHeight = computed(() => (rows.value.length + (draftAnchorIndex.value >= 0 ? 1 : 0)) * rowStride)
-const draftTop = computed(() => draftAnchorIndex.value >= 0 ? (draftAnchorIndex.value + 1) * rowStride : -1)
+const draftTop = computed(() => draftAnchorIndex.value >= 0
+  ? (draftBeforeAnchor.value ? draftAnchorIndex.value : draftAnchorIndex.value + 1) * rowStride
+  : -1)
 
 interface VisibleOutlineEntry {
   row: OutlineRow
@@ -94,6 +106,7 @@ const visibleRows = computed<VisibleOutlineEntry[]>(() => {
   const list = rows.value
   if (!list.length) return []
   const draftIdx = draftAnchorIndex.value
+  const before = draftBeforeAnchor.value
   const band = scrollBand.value
   const start = Math.max(0, Math.floor(band / rowStride) - rowOverscan)
   const end = Math.min(list.length, Math.ceil((band + viewportHeight.value) / rowStride) + rowOverscan)
@@ -119,7 +132,8 @@ const visibleRows = computed<VisibleOutlineEntry[]>(() => {
   for (let i = 0; i < indices.length; i++) {
     const idx = indices[i]
     const row = list[idx]
-    const top = (draftIdx >= 0 && idx > draftIdx ? idx + 1 : idx) * rowStride
+    const shifted = draftIdx >= 0 && (before ? idx >= draftIdx : idx > draftIdx)
+    const top = (shifted ? idx + 1 : idx) * rowStride
     const task = row.task
     out[i] = {
       row,
@@ -184,7 +198,8 @@ function revealRowIndex(idx: number) {
   const el = scroller.value
   if (!el || idx < 0) return
   const draftIdx = draftAnchorIndex.value
-  const top = (draftIdx >= 0 && idx > draftIdx ? idx + 1 : idx) * rowStride
+  const shifted = draftIdx >= 0 && (draftBeforeAnchor.value ? idx >= draftIdx : idx > draftIdx)
+  const top = (shifted ? idx + 1 : idx) * rowStride
   const bottom = top + rowStride
   if (top < el.scrollTop) el.scrollTop = top
   else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, bottom - el.clientHeight)
@@ -224,7 +239,7 @@ function toggleFold(key: string) {
   collapsed.value = toggleOutlineCollapsed(collapsed.value, key)
 }
 
-function openCreate(row: OutlineRow, relation: 'child' | 'sibling') {
+function openCreate(row: OutlineRow, relation: 'child' | 'sibling' | 'before') {
   if (props.busy || saving.value) return
   inlineError.value = ''
   const projectId = row.projectId
@@ -237,6 +252,16 @@ function openCreate(row: OutlineRow, relation: 'child' | 'sibling') {
       projectId,
       parentId: row.task?.id ?? 0,
       depth: row.depth + 1,
+    }
+  } else if (relation === 'before' && row.task) {
+    editing.value = {
+      mode: 'create',
+      anchorKey: row.key,
+      projectId,
+      parentId: row.task.parentId,
+      beforeId: row.task.id,
+      depth: row.depth,
+      beforeAnchor: true,
     }
   } else {
     editing.value = {
@@ -306,6 +331,7 @@ async function commitEdit() {
         projectId: current.projectId,
         parentId: current.parentId,
         ...(current.afterId ? { afterId: current.afterId } : {}),
+        ...(current.beforeId ? { beforeId: current.beforeId } : {}),
         owner: '',
         status: 'todo',
         dependsOn: [],
@@ -323,6 +349,11 @@ async function commitEdit() {
   }
 }
 
+function onInputBlur() {
+  if (!editing.value || saving.value || inlineError.value || !document.hasFocus()) return
+  void commitEdit()
+}
+
 function onInputKeydown(event: KeyboardEvent) {
   if (isComposing(event)) return
   if (event.key === 'Escape') {
@@ -336,15 +367,55 @@ function onInputKeydown(event: KeyboardEvent) {
   }
 }
 
+async function arrangeRow(row: OutlineRow, action: TopicAction) {
+  if (!row.task || props.busy || saving.value) return
+  const target = placement(props.graph, row.key, action)
+  if (!target) return
+  saving.value = true
+  inlineError.value = ''
+  try {
+    await props.writeTask(row.task, { kind: 'placement', value: target })
+    await nextTick()
+    focusTask(row.task.id)
+  } catch (error) {
+    inlineError.value = error instanceof Error ? error.message : t('保存失败，请重试。')
+  } finally {
+    saving.value = false
+  }
+}
+
+function onDeletedTask() {
+  pendingDeletion.value = undefined
+  void nextTick(() => {
+    const key = activeKey.value
+    if (key && rowIndex.value.has(key)) focusRow(key)
+    else if (rows.value.length) focusRow(rows.value[0].key)
+  })
+}
+
+function onCancelDelete() {
+  const id = pendingDeletion.value?.id
+  pendingDeletion.value = undefined
+  if (id) void nextTick(() => focusTask(id))
+}
+
 function onRowKeydown(event: KeyboardEvent, row: OutlineRow) {
-  if (event.defaultPrevented || isComposing(event) || editing.value) return
+  if (event.defaultPrevented || isComposing(event) || editing.value || pendingDeletion.value) return
   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && row.task) {
     event.preventDefault()
     openRename(row)
     return
   }
-  if (event.metaKey || event.ctrlKey || event.altKey) return
   const k = event.key
+  if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && row.task) {
+    const dir = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'outdent', ArrowRight: 'indent' } as const)[k as 'ArrowUp']
+    if (dir) {
+      event.preventDefault()
+      void arrangeRow(row, dir)
+      return
+    }
+  }
+  if (event.metaKey || event.ctrlKey || event.altKey) return
   if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'Home' || k === 'End' || k === 'ArrowLeft' || k === 'ArrowRight') {
     event.preventDefault()
     const step = nextOutlineKey(rows.value, row.key, k, rowIndex.value)
@@ -357,19 +428,30 @@ function onRowKeydown(event: KeyboardEvent, row: OutlineRow) {
     toggleFold(row.key)
     return
   }
-  if (k === 'Enter' && !event.shiftKey) {
+  if (k === 'Enter') {
     event.preventDefault()
-    openCreate(row, row.kind === 'task' ? 'sibling' : 'child')
+    if (event.shiftKey && row.kind === 'task') openCreate(row, 'before')
+    else openCreate(row, row.kind === 'task' ? 'sibling' : 'child')
     return
   }
-  if (k === 'Tab' && !event.shiftKey) {
+  if (k === 'Tab') {
     event.preventDefault()
-    openCreate(row, 'child')
+    if (event.shiftKey) {
+      if (row.task) void arrangeRow(row, 'outdent')
+    } else {
+      openCreate(row, 'child')
+    }
     return
   }
   if (k === 'F2' && row.task) {
     event.preventDefault()
     openRename(row)
+    return
+  }
+  if ((k === 'Delete' || k === 'Backspace') && row.task && !props.busy && !saving.value) {
+    event.preventDefault()
+    inlineError.value = ''
+    pendingDeletion.value = row.task
     return
   }
   if (!props.singleKeyShortcuts || event.shiftKey) return
@@ -380,6 +462,10 @@ function onRowKeydown(event: KeyboardEvent, row: OutlineRow) {
   } else if (lower === 'i' && row.task) {
     event.preventDefault()
     emit('toggleDetails', row.task.id)
+  } else if (k >= '0' && k <= '4' && row.task && !props.busy) {
+    event.preventDefault()
+    const p: Priority = k === '0' ? '' : priorities[+k - 1]
+    if ((row.task.priority ?? '') !== p) emit('marks', row.task, { priority: p })
   }
 }
 
@@ -449,7 +535,7 @@ defineExpose({ focusTask })
             <form v-if="editing?.mode === 'rename' && editing.key === row.key" class="outline-inline-form" @submit.prevent="commitEdit">
               <input ref="draftInput" v-model="draftTitle" type="text" maxlength="140"
                 :aria-label="t('编辑标题')" :disabled="saving"
-                @keydown="onInputKeydown" @blur="commitEdit">
+                @input="inlineError = ''" @keydown="onInputKeydown" @blur="onInputBlur">
             </form>
             <span v-else class="outline-title" :class="{ done: state === 'done' }" :title="row.task.title">{{ row.task.title }}</span>
 
@@ -489,7 +575,7 @@ defineExpose({ focusTask })
           <form class="outline-inline-form" @submit.prevent="commitEdit">
             <input ref="draftInput" v-model="draftTitle" type="text" maxlength="140"
               :aria-label="t('新任务标题')" :placeholder="t('输入任务标题后按回车创建…')" :disabled="saving"
-              @keydown="onInputKeydown" @blur="commitEdit">
+              @input="inlineError = ''" @keydown="onInputKeydown" @blur="onInputBlur">
           </form>
         </div>
       </div>
@@ -499,7 +585,7 @@ defineExpose({ focusTask })
           <form class="outline-inline-form" @submit.prevent="commitEdit">
             <input ref="draftInput" v-model="draftTitle" type="text" maxlength="140"
               :aria-label="t('新任务标题')" :placeholder="t('输入任务标题后按回车创建…')" :disabled="saving"
-              @keydown="onInputKeydown" @blur="commitEdit">
+              @input="inlineError = ''" @keydown="onInputKeydown" @blur="onInputBlur">
           </form>
         </div>
         <template v-else>
@@ -511,6 +597,10 @@ defineExpose({ focusTask })
         </template>
       </div>
     </div>
+    <DeleteTopicDialog v-if="pendingDeletion" v-model:busy="deletingBusy" :task="pendingDeletion"
+      :tasks="allTasks ?? [...index.tasks.values()]" :write-task="writeTask"
+      :refresh="refresh ?? noopRefresh"
+      @deleted="onDeletedTask" @close="onCancelDelete" />
   </section>
 </template>
 
@@ -520,6 +610,7 @@ defineExpose({ focusTask })
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px 12px 48px;
   background: var(--ui-paper);
   scrollbar-width: thin;
@@ -621,7 +712,7 @@ defineExpose({ focusTask })
   cursor: pointer;
 }
 .outline-fold:hover { background: color-mix(in srgb, var(--ui-ink) 9%, transparent); color: var(--ui-ink); }
-[data-theme="dark"] .outline-fold:hover { background: color-mix(in srgb, #ffffff 12%, transparent); }
+[data-theme="dark"] .outline-fold:hover { background: color-mix(in srgb, var(--ui-ink) 12%, transparent); }
 .outline-fold svg,
 .outline-fold-locked svg { transition: transform .15s var(--motion-ease); }
 .outline-fold svg.open,
@@ -680,8 +771,6 @@ defineExpose({ focusTask })
 }
 .outline-title.done {
   color: var(--ui-done-title);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--ui-done-title) 45%, transparent);
 }
 .outline-meta {
   flex: none;
@@ -754,7 +843,7 @@ defineExpose({ focusTask })
   white-space: nowrap;
 }
 [data-theme="dark"] .outline-rollup {
-  background: color-mix(in srgb, #ffffff 7%, transparent);
+  background: color-mix(in srgb, var(--ui-ink) 7%, transparent);
 }
 .outline-rollup.complete {
   background: var(--ui-tint-done);
@@ -793,7 +882,7 @@ defineExpose({ focusTask })
   color: var(--ui-ink);
 }
 [data-theme="dark"] .outline-row-actions .icon-button:hover:not(:disabled) {
-  background: color-mix(in srgb, #ffffff 12%, transparent);
+  background: color-mix(in srgb, var(--ui-ink) 12%, transparent);
 }
 .outline-inline-form { flex: 1; min-width: 0; }
 .outline-inline-form input {
@@ -845,5 +934,6 @@ defineExpose({ focusTask })
   .outline-tree { --outline-indent: 16px; }
   .outline-row { gap: 6px; padding-right: 6px; }
   .outline-row-actions { min-width: 0; }
+  .outline-inline-form input { font-size: 16px; }
 }
 </style>

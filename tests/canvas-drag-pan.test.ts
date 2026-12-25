@@ -497,3 +497,33 @@ test('createMindDragController orchestrates dragover, folded auto-expand, leave,
   const noopCtx = new Proxy({}, { get: () => () => {} }) as unknown as CanvasRenderingContext2D
   paintDragAt(noopCtx, vp, { x: 0, y: 0 }, 1, scene, 't2', { point: { x: 150, y: 80 } }, n => ({ x: n.x, y: n.y }), false)
 })
+
+test('readDragPalette resolves semantic CSS custom properties when getComputedStyle is available', async context => {
+  const { readDragPalette } = await import('../web/src/canvasDrop.ts')
+  const prevGetComputedStyle = Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle')
+  const tokens: Record<string, string> = {
+    '--ui-brand': '#324e78',
+    '--ui-brand-strong': '#283f62',
+    '--ui-drop-line': '#5c80b8',
+    '--ui-drop-border': '#7796c9',
+    '--ui-selection': '#d9e7fc',
+    '--ui-paper': '#ffffff',
+    '--ui-ink': '#232a2e',
+    '--ui-muted': '#5c6870',
+    '--ui-font': 'Inter, sans-serif',
+  }
+  Object.defineProperty(globalThis, 'getComputedStyle', {
+    configurable: true,
+    value: () => ({ getPropertyValue: (name: string) => tokens[name] ?? '' }),
+  })
+  context.after(() => {
+    if (prevGetComputedStyle) Object.defineProperty(globalThis, 'getComputedStyle', prevGetComputedStyle)
+    else Reflect.deleteProperty(globalThis, 'getComputedStyle')
+  })
+  const palette = readDragPalette({} as Element, false)
+  assert.equal(palette.accent, '#5c80b8')
+  assert.equal(palette.badgeReadyBg, '#d9e7fc')
+  assert.equal(palette.badgeReadyStroke, '#324e78')
+  assert.equal(palette.badgeBg, 'rgba(255, 255, 255, 0.94)')
+  assert.equal(palette.font, 'Inter, sans-serif')
+})

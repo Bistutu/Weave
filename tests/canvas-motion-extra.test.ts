@@ -94,14 +94,15 @@ test('paints leaving links, trace pulses, completion sparks, and aligns distant 
   // When no traced cards are inside the viewport, falls back to full viewport width.
   assert.equal(paintTracePulse(ctx, paths, cards, new Set(['t1']), () => ({ x: 5000, y: 5000 }), view, 200), true)
 
-  const listeners = new Map<string, () => void>()
+  const listeners = new Map<string, (event?: Event) => void>()
   let removed = 0
   let appended: unknown
   const sparks = {
     className: '',
     attrs: new Map<string, string>(),
     setAttribute(k: string, v: string) { this.attrs.set(k, v) },
-    addEventListener(name: string, fn: () => void) { listeners.set(name, fn) },
+    addEventListener(name: string, fn: (event?: Event) => void) { listeners.set(name, fn) },
+    removeEventListener(name: string) { listeners.delete(name) },
     remove() { removed++ },
   }
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -121,9 +122,13 @@ test('paints leaving links, trace pulses, completion sparks, and aligns distant 
   assert.equal(appended, sparks)
   assert.equal(sparks.className, 'completion-sparks')
   assert.equal(sparks.attrs.get('aria-hidden'), 'true')
-  listeners.get('animationend')?.()
+  // Bubbled child .firework-spark animationend must NOT prematurely clear the container.
+  listeners.get('animationend')?.({ target: {} } as unknown as Event)
+  assert.equal(removed, 0)
+  // Container's own animationend removes once, and fallback timer is idempotent.
+  listeners.get('animationend')?.({ target: sparks } as unknown as Event)
   scheduled?.()
-  assert.equal(removed, 2)
+  assert.equal(removed, 1)
 
   // alignMotionArrival handles visible node (returns false) and offscreen arrival (resets visible poses together).
   const t1 = before.nodes.get('t1')!
@@ -154,7 +159,7 @@ test('paints leaving links, trace pulses, completion sparks, and aligns distant 
   assert.ok(flowOps.includes('stop:0.5:rgb(180 200 230 / 0.2)'))
   assert.ok(flowOps.includes('dash:4,4'))
 
-  // celebrateCompletion populates distinct mini firework sparks when DOM creates distinct elements.
+  // celebrateCompletion populates distinct mini firework sparks using semantic CSS tokens.
   const children: { className: string; vars: Map<string, string> }[] = []
   let created = 0
   const rootSpark = {
@@ -177,6 +182,7 @@ test('paints leaving links, trace pulses, completion sparks, and aligns distant 
   assert.equal(children.length, 9)
   assert.equal(children[0].className, 'firework-spark')
   assert.ok(children[0].vars.has('--dx'))
+  assert.ok(children.every(c => c.vars.get('--spark-color')?.startsWith('var(--ui-')))
 
   // completedCollectKey follows hover, then active, then visible, then first member.
   const doneTasks: Task[] = [
@@ -191,4 +197,50 @@ test('paints leaving links, trace pulses, completion sparks, and aligns distant 
   assert.equal(completedCollectKey(group, 't3', undefined, new Set(['t2'])), 't3')
   assert.equal(completedCollectKey(group, 't1', undefined, new Set(['t3'])), 't3')
   assert.equal(completedCollectKey(group, 't1', undefined, new Set(['t9'])), 't2')
+})
+
+test('canvasMotion animates two-sided left branches and org-chart vertical connectors with directional poses', async () => {
+  const { layoutExtraMindScene } = await import('../web/src/extraLayouts.ts')
+  const { departingLinksInMotion, movingLinks, stepCanvasMotion } = await import('../web/src/canvasMotion.ts')
+  const multiTasks: Task[] = [
+    { id: 1, projectId: 1, parentId: 0, position: 1, title: 'Root', status: 'todo', owner: '', version: 1, dependsOn: [] },
+    { id: 2, projectId: 1, parentId: 1, position: 2, title: 'Right Child', status: 'todo', owner: '', version: 1, dependsOn: [] },
+    { id: 3, projectId: 1, parentId: 1, position: 3, title: 'Left Child', status: 'todo', owner: '', version: 1, dependsOn: [] },
+    { id: 4, projectId: 1, parentId: 3, position: 4, title: 'Left Grandchild', status: 'todo', owner: '', version: 1, dependsOn: [] },
+  ]
+  const graph = outline(projects, multiTasks, { projectId: 1 })
+  const view = { x: 0, y: 0, width: 2000, height: 1500 }
+
+  // Two-sided: folding left child t3 produces rightward exit pose and keeps left-going moving links visible
+  const twoOpen = layoutOutline(graph, new Set(), { mindLayout: 'two-sided', extraLayout: layoutExtraMindScene })
+  const twoFolded = layoutOutline(graph, new Set(['t3']), { mindLayout: 'two-sided', extraLayout: layoutExtraMindScene })
+  const leftNode = twoOpen.nodes.get('t4')!
+  assert.equal(leftNode.side, 'left')
+  const twoPlan = planCanvasMotion(twoOpen, twoFolded, view, { x: 0, y: 0 }, { ghosts: [] }, 240, () => true)!
+  const leftGhost = twoPlan.removed.find(g => g.node.topic.key === 't4')!
+  assert.ok(leftGhost.exitX > leftGhost.x, 'left-side ghost exits toward center (+x)')
+  const twoRunning = beginCanvasMotion(twoPlan, 320, 0)
+  const twoStep = stepCanvasMotion(twoRunning, twoFolded, 40)!
+  const twoDeparting = departingLinksInMotion(twoRunning, twoFolded, twoStep.poses, twoStep.faded, twoStep.ghosts)
+  assert.ok(twoDeparting.some(l => l.to.topic.key === 't4' && l.points[0].x > l.points.at(-1)!.x), 'left departing link routes right-to-left')
+  const leftMoving = movingLinks(twoOpen.links, twoOpen, new Map([['t4', { x: leftNode.x - 10, y: leftNode.y }]]))
+  const movedLeft = leftMoving.find(l => l.to.topic.key === 't4')!
+  assert.ok(movedLeft && movedLeft.points[0].x > movedLeft.points.at(-1)!.x, 'left moving link stays routed right-to-left')
+
+  // Org-chart: folding child t3 produces upward exit pose and keeps vertical moving links visible
+  const orgOpen = layoutOutline(graph, new Set(), { mindLayout: 'org-chart', extraLayout: layoutExtraMindScene })
+  const orgFolded = layoutOutline(graph, new Set(['t3']), { mindLayout: 'org-chart', extraLayout: layoutExtraMindScene })
+  const downNode = orgOpen.nodes.get('t4')!
+  assert.equal(downNode.side, 'down')
+  const orgPlan = planCanvasMotion(orgOpen, orgFolded, view, { x: 0, y: 0 }, { ghosts: [] }, 240, () => true)!
+  const downGhost = orgPlan.removed.find(g => g.node.topic.key === 't4')!
+  assert.ok((downGhost.exitY ?? downGhost.y) < downGhost.y, 'org-chart ghost exits upward (-y)')
+  const orgRunning = beginCanvasMotion(orgPlan, 320, 0)
+  const orgStep = stepCanvasMotion(orgRunning, orgFolded, 40)!
+  assert.ok(orgStep.ghosts[0].y < downGhost.y, 'org-chart ghost interpolates y upward')
+  const orgDeparting = departingLinksInMotion(orgRunning, orgFolded, orgStep.poses, orgStep.faded, orgStep.ghosts)
+  assert.ok(orgDeparting.some(l => l.to.topic.key === 't4' && l.points[0].y < l.points.at(-1)!.y), 'org-chart departing link routes top-to-bottom')
+  const downMoving = movingLinks(orgOpen.links, orgOpen, new Map([['t4', { x: downNode.x, y: downNode.y + 8 }]]))
+  const movedDown = downMoving.find(l => l.to.topic.key === 't4')!
+  assert.ok(movedDown && movedDown.points[0].y < movedDown.points.at(-1)!.y, 'org-chart moving link stays routed top-to-bottom')
 })

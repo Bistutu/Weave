@@ -9,15 +9,12 @@ const DeleteTopicDialog = defineAsyncComponent(() => import('./DeleteTopicDialog
 
 const { ctrl } = defineProps<{ ctrl: MindController }>()
 const s = ctrl.state
-const hideLeaving = (el: Element) => el.setAttribute('aria-hidden', 'true')
 </script>
 
 <template>
-  <Transition name="task-menu" @before-leave="hideLeaving">
-    <component :is="s.markContent.value" v-if="s.markAnchor.value && s.activeTask.value"
-      :anchor="s.markAnchor.value" :task="s.activeTask.value" :changing="s.props.changing"
-      @marks="(task: Task, marks: TaskMarks) => s.emit('marks', task, marks)" @close="ctrl.closeActions" />
-  </Transition>
+  <component :is="s.markContent.value" v-if="s.markAnchor.value && s.activeTask.value"
+    :anchor="s.markAnchor.value" :task="s.activeTask.value" :changing="s.props.changing"
+    @marks="(task: Task, marks: TaskMarks) => s.emit('marks', task, marks)" @close="ctrl.closeActions" />
   <MoveTopicDialog v-if="s.chooser.value" :roots="s.chooser.value.roots" :graph="ctrl.moveGraph()"
     :busy="s.busy.value" :error="s.error.value"
     @move="target => s.chooser.value && ctrl.move(s.chooser.value.task, target, s.chooser.value.roots)"

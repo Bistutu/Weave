@@ -42,45 +42,103 @@ var (
 	ErrInvalidRunState = errors.New("该运行记录当前状态不支持此操作。")
 )
 
-type taskEdgeCollector struct {
-	all         map[int][]DependencyEdge
-	hasNonBlock map[int]bool
+const (
+	depKindCodeBlocks         = 0
+	depKindCodeWaitsFor       = 1
+	depKindCodeDiscoveredFrom = 2
+)
+
+var depKindByCode = [...]string{
+	depKindCodeBlocks:         DepKindBlocks,
+	depKindCodeWaitsFor:       DepKindWaitsFor,
+	depKindCodeDiscoveredFrom: DepKindDiscoveredFrom,
 }
 
-func newTaskEdgeCollector() *taskEdgeCollector {
-	return &taskEdgeCollector{
-		all:         make(map[int][]DependencyEdge),
-		hasNonBlock: make(map[int]bool),
-	}
+type taskEdgeCollector struct {
+	all map[int][]DependencyEdge
 }
 
 func (c *taskEdgeCollector) add(index int, task *Task, prerequisiteID int64, kind string) {
-	if kind == "" {
-		kind = DepKindBlocks
+	switch kind {
+	case "", DepKindBlocks:
+		c.addCode(index, task, prerequisiteID, depKindCodeBlocks)
+	case DepKindWaitsFor:
+		c.addCode(index, task, prerequisiteID, depKindCodeWaitsFor)
+	case DepKindDiscoveredFrom:
+		c.addCode(index, task, prerequisiteID, depKindCodeDiscoveredFrom)
+	default:
+		if isBlockingDependencyKind(kind) {
+			task.DependsOn = append(task.DependsOn, prerequisiteID)
+		}
+		c.ensureAll(index, task, prerequisiteID, kind)
 	}
-	if isBlockingDependencyKind(kind) {
+}
+
+func (c *taskEdgeCollector) addCode(index int, task *Task, prerequisiteID int64, kindCode int) {
+	if kindCode == depKindCodeBlocks {
+		task.DependsOn = append(task.DependsOn, prerequisiteID)
+		if c.all != nil {
+			if edges, tracked := c.all[index]; tracked {
+				c.all[index] = append(edges, DependencyEdge{PrerequisiteID: prerequisiteID, Kind: DepKindBlocks})
+			}
+		}
+		return
+	}
+	kind := DepKindBlocks
+	if kindCode >= 0 && kindCode < len(depKindByCode) {
+		kind = depKindByCode[kindCode]
+	}
+	c.ensureAll(index, task, prerequisiteID, kind)
+	if kindCode == depKindCodeWaitsFor {
 		task.DependsOn = append(task.DependsOn, prerequisiteID)
 	}
-	if kind != DepKindBlocks {
-		c.hasNonBlock[index] = true
+}
+
+func (c *taskEdgeCollector) ensureAll(index int, task *Task, prerequisiteID int64, kind string) {
+	if c.all == nil {
+		c.all = make(map[int][]DependencyEdge)
 	}
-	c.all[index] = append(c.all[index], DependencyEdge{PrerequisiteID: prerequisiteID, Kind: kind})
+	edges, tracked := c.all[index]
+	if !tracked {
+		edges = make([]DependencyEdge, len(task.DependsOn), len(task.DependsOn)+1)
+		for i, depID := range task.DependsOn {
+			edges[i] = DependencyEdge{PrerequisiteID: depID, Kind: DepKindBlocks}
+		}
+	}
+	c.all[index] = append(edges, DependencyEdge{PrerequisiteID: prerequisiteID, Kind: kind})
 }
 
 func (c *taskEdgeCollector) finalize(tasks []Task) {
-	for index := range c.hasNonBlock {
-		tasks[index].DependencyEdges = c.all[index]
+	for index, edges := range c.all {
+		tasks[index].DependencyEdges = edges
 	}
 }
 
 func fillSnapshotActiveRuns(ctx context.Context, tx *sql.Tx, tasks []Task, byID map[int64]int, now string) error {
+	return fillSnapshotActiveRunsForProject(ctx, tx, 0, tasks, byID, now)
+}
+
+func fillSnapshotActiveRunsForProject(ctx context.Context, tx *sql.Tx, projectID int64, tasks []Task, byID map[int64]int, now string) error {
 	if len(tasks) == 0 {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, task_id, agent_name, status, branch, lease_expires_at
-		FROM task_runs
-		WHERE status = 'review' OR (status = 'running' AND (lease_expires_at = '' OR lease_expires_at > ?))
-		ORDER BY id DESC`, now)
+	var rows *sql.Rows
+	var err error
+	if projectID != 0 {
+		rows, err = tx.QueryContext(ctx, `SELECT r.id, r.task_id, r.agent_name, r.status, r.branch, r.lease_expires_at
+			FROM task_runs AS r
+			JOIN tasks AS t ON t.id = r.task_id
+			WHERE t.project_id = ?
+			  AND r.status IN ('review', 'running')
+			  AND (r.status = 'review' OR (r.status = 'running' AND (r.lease_expires_at = '' OR r.lease_expires_at > ?)))
+			ORDER BY r.id DESC`, projectID, now)
+	} else {
+		rows, err = tx.QueryContext(ctx, `SELECT id, task_id, agent_name, status, branch, lease_expires_at
+			FROM task_runs
+			WHERE status IN ('review', 'running')
+			  AND (status = 'review' OR (status = 'running' AND (lease_expires_at = '' OR lease_expires_at > ?)))
+			ORDER BY id DESC`, now)
+	}
 	if err != nil {
 		return err
 	}
@@ -99,6 +157,109 @@ func fillSnapshotActiveRuns(ctx context.Context, tx *sql.Tx, tasks []Task, byID 
 		tasks[idx].ActiveRun = &summary
 	}
 	return rows.Err()
+}
+
+func readProjectDependencies(ctx context.Context, tx *sql.Tx, projectID int64, tasks []Task, byID map[int64]int) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT d.task_id, d.prerequisite_id,
+		CASE d.kind WHEN 'blocks' THEN 0 WHEN 'waits_for' THEN 1 WHEN 'discovered_from' THEN 2 ELSE 0 END
+		FROM dependencies AS d
+		JOIN tasks AS t ON t.id = d.task_id
+		WHERE t.project_id = ?
+		ORDER BY d.task_id, d.prerequisite_id`, projectID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var collector taskEdgeCollector
+	var lastTo int64
+	lastIdx := -1
+	for rows.Next() {
+		var to, from int64
+		var kindCode int
+		if err := rows.Scan(&to, &from, &kindCode); err != nil {
+			return err
+		}
+		var index int
+		if to == lastTo && lastIdx >= 0 {
+			index = lastIdx
+		} else {
+			var ok bool
+			index, ok = byID[to]
+			if !ok {
+				continue
+			}
+			lastTo = to
+			lastIdx = index
+		}
+		collector.addCode(index, &tasks[index], from, kindCode)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	collector.finalize(tasks)
+	return nil
+}
+
+func readDependenciesForTasks(ctx context.Context, tx *sql.Tx, tasks []Task, byID map[int64]int, allowedProjects []int64) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	var projFilter string
+	var projArgs []any
+	if len(allowedProjects) > 0 {
+		projFilter, projArgs = sqlProjectFilter("pre.project_id", allowedProjects)
+	}
+	var collector taskEdgeCollector
+	for start := 0; start < len(tasks); start += depQueryChunkSize {
+		end := min(start+depQueryChunkSize, len(tasks))
+		chunk := tasks[start:end]
+		args := make([]any, 0, len(chunk)+len(projArgs))
+		for _, t := range chunk {
+			args = append(args, t.ID)
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		var q string
+		if len(allowedProjects) > 0 {
+			args = append(args, projArgs...)
+			q = `SELECT d.task_id, d.prerequisite_id,
+				CASE d.kind WHEN 'blocks' THEN 0 WHEN 'waits_for' THEN 1 WHEN 'discovered_from' THEN 2 ELSE 0 END
+				FROM dependencies AS d
+				JOIN tasks AS pre ON pre.id = d.prerequisite_id
+				WHERE d.task_id IN (` + placeholders + `) AND ` + projFilter + `
+				ORDER BY d.task_id, d.prerequisite_id`
+		} else {
+			q = `SELECT task_id, prerequisite_id,
+				CASE kind WHEN 'blocks' THEN 0 WHEN 'waits_for' THEN 1 WHEN 'discovered_from' THEN 2 ELSE 0 END
+				FROM dependencies
+				WHERE task_id IN (` + placeholders + `)
+				ORDER BY task_id, prerequisite_id`
+		}
+		rows, err := tx.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var to, from int64
+			var kindCode int
+			if err := rows.Scan(&to, &from, &kindCode); err != nil {
+				rows.Close()
+				return err
+			}
+			if idx, ok := byID[to]; ok {
+				collector.addCode(idx, &tasks[idx], from, kindCode)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	collector.finalize(tasks)
+	return nil
 }
 
 func readTaskActiveRun(ctx context.Context, tx *sql.Tx, taskID int64, now string) (*ActiveRunSummary, error) {
@@ -179,15 +340,23 @@ func readBackupTaskRuns(ctx context.Context, source *sql.DB, tasks []Task) ([]Ta
 }
 
 func insertBackupTaskRuns(ctx context.Context, tx *sql.Tx, runs []TaskRun, idMap map[int64]int64) error {
+	if len(runs) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO task_runs (
+		task_id, agent_name, session_id, status, branch, commit_sha, diff_summary, test_summary,
+		artifact_links, review_note, lease_expires_at, heartbeat_at, started_at, finished_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
 	for _, run := range runs {
 		newTaskID := idMap[run.TaskID]
 		if newTaskID == 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_runs (
-			task_id, agent_name, session_id, status, branch, commit_sha, diff_summary, test_summary,
-			artifact_links, review_note, lease_expires_at, heartbeat_at, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		if _, err := stmt.ExecContext(ctx,
 			newTaskID, run.AgentName, run.SessionID, run.Status, run.Branch, run.CommitSHA,
 			run.DiffSummary, run.TestSummary, encodeTaskLinks(run.ArtifactLinks), run.ReviewNote,
 			run.LeaseExpiresAt, run.HeartbeatAt, run.StartedAt, run.FinishedAt); err != nil {
@@ -230,34 +399,44 @@ func (s *Store) ProjectSnapshot(ctx context.Context, projectID int64, detail boo
 	data.Project = project
 	data.Projects = []Project{project}
 
-	columns := taskSummaryColumns
-	from := "tasks AS t"
-	if detail {
-		columns = taskDetailColumns
-		from = taskDetailJoin
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+columns+" FROM "+from+" WHERE t.project_id = ? ORDER BY t.id", projectID)
-	if err != nil {
+	var taskCount int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM tasks WHERE project_id = ?", projectID).Scan(&taskCount); err != nil {
 		return data, false, err
 	}
-	byID := make(map[int64]int)
-	for rows.Next() {
-		var t Task
-		if err := scanTaskV14(rows, &t, detail); err != nil {
+	data.Tasks = make([]Task, 0, taskCount)
+	byID := make(map[int64]int, taskCount)
+
+	if taskCount > 0 {
+		columns := taskSummaryColumns
+		from := "tasks AS t"
+		if detail {
+			columns = taskDetailColumns
+			from = taskDetailJoin
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT "+columns+" FROM "+from+" WHERE t.project_id = ? ORDER BY t.id", projectID)
+		if err != nil {
+			return data, false, err
+		}
+		for rows.Next() {
+			var t Task
+			if err := scanTaskV14(rows, &t, detail); err != nil {
+				rows.Close()
+				return data, false, err
+			}
+			byID[t.ID] = len(data.Tasks)
+			data.Tasks = append(data.Tasks, t)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return data, false, err
 		}
-		byID[t.ID] = len(data.Tasks)
-		data.Tasks = append(data.Tasks, t)
-	}
-	if err := rows.Err(); err != nil {
-		return data, false, err
-	}
-	if err := readPageDependencies(ctx, tx, data.Tasks, 0); err != nil {
-		return data, false, err
-	}
-	if err := fillSnapshotActiveRuns(ctx, tx, data.Tasks, byID, nowUTC()); err != nil {
-		return data, false, err
+		rows.Close()
+		if err := readProjectDependencies(ctx, tx, projectID, data.Tasks, byID); err != nil {
+			return data, false, err
+		}
+		if err := fillSnapshotActiveRunsForProject(ctx, tx, projectID, data.Tasks, byID, nowUTC()); err != nil {
+			return data, false, err
+		}
 	}
 	views, err := readSavedViews(ctx, tx)
 	if err != nil {
@@ -456,35 +635,144 @@ func (s *Store) AgentSearchTasks(ctx context.Context, allowed []int64, q AgentSe
 	if err != nil {
 		return AgentTaskPage{}, err
 	}
-	now := time.Now().UTC()
-	_, infos, err := s.loadEvalSnapshot(ctx, q.ProjectID, now, len(terms) > 0)
+
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return AgentTaskPage{}, err
 	}
-	allowedSet := make(map[int64]bool, len(allowed))
-	for _, pid := range allowed {
-		allowedSet[pid] = true
+	defer tx.Rollback()
+
+	if q.ProjectID != 0 {
+		var found bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)", q.ProjectID).Scan(&found); err != nil {
+			return AgentTaskPage{}, err
+		}
+		if !found {
+			return AgentTaskPage{}, ErrNotFound
+		}
 	}
+
+	now := time.Now().UTC()
+	nowSec := now.Format(time.RFC3339)
+	nowUpperMargin := sqlMarginUpper(now)
+	nowLowerMargin := sqlMarginLower(now)
 	normTag := normalizeSearchText(strings.TrimSpace(q.Tag))
-	// Scope visible dependencies to allowed projects so foreign project task IDs are never leaked.
-	allowedTaskIDs := make(map[int64]bool, len(infos))
-	for _, info := range infos {
-		if allowedSet[info.task.ProjectID] {
-			allowedTaskIDs[info.task.ID] = true
+	needsBody := len(terms) > 0
+
+	var clauses []string
+	var args []any
+	if q.ProjectID != 0 {
+		clauses = append(clauses, "t.project_id = ?")
+		args = append(args, q.ProjectID)
+	} else {
+		pf, pa := sqlProjectFilter("t.project_id", allowed)
+		clauses = append(clauses, pf)
+		args = append(args, pa...)
+	}
+	if q.AfterID > 0 {
+		clauses = append(clauses, "t.id > ?")
+		args = append(args, q.AfterID)
+	}
+	if q.Status != "" {
+		clauses = append(clauses, "t.status = ?")
+		args = append(args, q.Status)
+	}
+	if q.Priority != "" {
+		clauses = append(clauses, "t.priority = ?")
+		args = append(args, q.Priority)
+	}
+	if normTag != "" {
+		appendTagSQLPrefilter(&clauses, &args, normTag)
+	}
+	if q.Leaf != nil {
+		if *q.Leaf {
+			clauses = append(clauses, "NOT "+sqlTaskHasChildExpr)
+		} else {
+			clauses = append(clauses, sqlTaskHasChildExpr)
 		}
 	}
-	results := make([]Task, 0, min(q.Limit, len(infos)))
-	for _, info := range infos {
-		t := info.task
-		if !allowedSet[t.ProjectID] || t.ID <= q.AfterID {
-			continue
+	if q.Blocked != nil {
+		if *q.Blocked {
+			clauses = append(clauses, sqlTaskBlockedExpr)
+		} else {
+			clauses = append(clauses, "NOT "+sqlTaskBlockedExpr)
 		}
-		if q.Status != "" && t.Status != q.Status {
-			continue
+	}
+	if q.Ready != nil {
+		if *q.Ready {
+			clauses = append(clauses, "t.status != 'done'")
+			clauses = append(clauses, "(t.defer_until = '' OR t.defer_until <= ?)")
+			args = append(args, nowUpperMargin)
+			if q.Blocked == nil {
+				clauses = append(clauses, "NOT "+sqlTaskBlockedExpr)
+			}
+		} else {
+			clauses = append(clauses, "(t.status = 'done' OR (t.defer_until != '' AND t.defer_until > ?) OR "+sqlTaskBlockedExpr+")")
+			args = append(args, nowLowerMargin)
 		}
-		if q.Priority != "" && t.Priority != q.Priority {
-			continue
+	}
+	if len(terms) > 0 {
+		maxID := int64(0)
+		for _, term := range terms {
+			if term.idPrefix != "" {
+				_ = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) FROM tasks").Scan(&maxID)
+				break
+			}
 		}
+		appendSearchSQLFilter(&clauses, &args, terms, s.fts5, maxID)
+	}
+
+	cols := taskSummaryColumns
+	from := "tasks AS t"
+	if needsBody {
+		cols = taskDetailColumns
+		from = taskDetailJoin
+	}
+	sqlQ := "SELECT " + cols + " FROM " + from + " WHERE " + strings.Join(clauses, " AND ") + " ORDER BY t.id"
+	needGoFilter := len(terms) > 0 || normTag != "" || q.Ready != nil
+	if !needGoFilter {
+		sqlQ += " LIMIT ?"
+		args = append(args, q.Limit+1)
+	}
+
+	rows, err := tx.QueryContext(ctx, sqlQ, args...)
+	if err != nil {
+		return AgentTaskPage{}, err
+	}
+
+	results := make([]Task, 0, q.Limit)
+	hasMore := false
+	for rows.Next() {
+		var t Task
+		if needsBody {
+			raw, err := scanTaskV14Raw(rows, &t, true)
+			if err != nil {
+				rows.Close()
+				return AgentTaskPage{}, err
+			}
+			rawTags := raw.tags
+			if rawTags == "" {
+				rawTags = "[]"
+			}
+			rawLinks := raw.links
+			if rawLinks == "" {
+				rawLinks = "[]"
+			}
+			matched, _, _ := matchTaskFields(t.ID, t.Title, raw.notes, t.Owner, raw.markers, rawTags, raw.link, rawLinks, terms)
+			if !matched {
+				continue
+			}
+			if raw.markers != "" {
+				t.Markers = decodeMarkers(raw.markers)
+			}
+			if raw.tags != "" {
+				t.Tags = decodeTags(raw.tags)
+			}
+		} else if err := scanTaskV14(rows, &t, false); err != nil {
+			rows.Close()
+			return AgentTaskPage{}, err
+		}
+
 		if normTag != "" {
 			hasTag := false
 			for _, tag := range t.Tags {
@@ -497,45 +785,58 @@ func (s *Store) AgentSearchTasks(ctx context.Context, allowed []int64, q AgentSe
 				continue
 			}
 		}
-		if q.Blocked != nil && info.blocked != *q.Blocked {
-			continue
-		}
-		if q.Ready != nil && info.ready != *q.Ready {
-			continue
-		}
-		if q.Leaf != nil && info.leaf != *q.Leaf {
-			continue
-		}
-		if len(terms) > 0 && !matchTaskDirect(t, terms) {
-			continue
-		}
-		// Summarize notes & strip foreign dependencies to preserve project scope isolation.
-		t.Notes = ""
-		t.Link = ""
-		t.Links = nil
-		t.AcceptanceCriteria = nil
-		filteredDeps := make([]int64, 0, len(t.DependsOn))
-		for _, dep := range t.DependsOn {
-			if allowedTaskIDs[dep] {
-				filteredDeps = append(filteredDeps, dep)
-			}
-		}
-		t.DependsOn = filteredDeps
-		if len(t.DependencyEdges) > 0 {
-			filteredEdges := make([]DependencyEdge, 0, len(t.DependencyEdges))
-			for _, edge := range t.DependencyEdges {
-				if allowedTaskIDs[edge.PrerequisiteID] {
-					filteredEdges = append(filteredEdges, edge)
+		if q.Ready != nil {
+			if *q.Ready {
+				if tsAfter(t.DeferUntil, now, nowSec) {
+					continue
+				}
+			} else if t.Status != "done" && t.DeferUntil != "" && !tsAfter(t.DeferUntil, now, nowSec) {
+				// defer_until within the ±15h SQL safety margin was not actually deferred; verify blocked.
+				var blk bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+					SELECT 1 FROM dependencies AS d JOIN tasks AS pre ON pre.id = d.prerequisite_id
+					WHERE d.task_id = ? AND d.kind IN ('blocks','waits_for','') AND pre.status != 'done'
+				)`, t.ID).Scan(&blk); err != nil {
+					rows.Close()
+					return AgentTaskPage{}, err
+				}
+				if !blk {
+					continue
 				}
 			}
-			t.DependencyEdges = filteredEdges
 		}
 		if len(results) == q.Limit {
-			return AgentTaskPage{Tasks: results, NextAfter: results[len(results)-1].ID}, nil
+			hasMore = true
+			break
 		}
 		results = append(results, t)
 	}
-	return AgentTaskPage{Tasks: results}, nil
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return AgentTaskPage{}, err
+	}
+	rows.Close()
+
+	if len(results) > 0 {
+		byID := make(map[int64]int, len(results))
+		for i := range results {
+			byID[results[i].ID] = i
+		}
+		if err := readDependenciesForTasks(ctx, tx, results, byID, allowed); err != nil {
+			return AgentTaskPage{}, err
+		}
+		if err := fillSnapshotActiveRuns(ctx, tx, results, byID, nowSec); err != nil {
+			return AgentTaskPage{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return AgentTaskPage{}, err
+	}
+	page := AgentTaskPage{Tasks: results}
+	if hasMore && len(results) > 0 {
+		page.NextAfter = results[len(results)-1].ID
+	}
+	return page, nil
 }
 
 type ReadyLeaf struct {
@@ -569,102 +870,177 @@ func (s *Store) ReadyLeaves(ctx context.Context, allowed []int64, projectID int6
 	} else {
 		now = now.UTC()
 	}
-	_, infos, err := s.loadEvalSnapshot(ctx, projectID, now, false)
+	nowSec := now.Format(time.RFC3339)
+	nowUpperMargin := sqlMarginUpper(now)
+
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ReadyLeavesResult{}, err
 	}
-	projects, err := s.AgentProjects(ctx, allowed)
+	defer tx.Rollback()
+
+	allowedFilter, allowedArgs := sqlProjectFilter("id", allowed)
+	pRows, err := tx.QueryContext(ctx, "SELECT id, name, archived FROM projects WHERE "+allowedFilter+" ORDER BY position, id", allowedArgs...)
 	if err != nil {
 		return ReadyLeavesResult{}, err
 	}
-	projectNames := make(map[int64]string, len(projects.Projects))
-	allowedSet := make(map[int64]bool, len(allowed))
-	for _, p := range projects.Projects {
-		if !p.Archived {
-			allowedSet[p.ID] = true
-			projectNames[p.ID] = p.Name
-		} else if projectID == p.ID {
-			allowedSet[p.ID] = true
-			projectNames[p.ID] = p.Name
+	projectNames := make(map[int64]string, len(allowed))
+	scopedProjects := make([]int64, 0, len(allowed))
+	foundAny := false
+	foundTarget := projectID == 0
+	for pRows.Next() {
+		var pid int64
+		var name string
+		var archivedInt int
+		if err := pRows.Scan(&pid, &name, &archivedInt); err != nil {
+			pRows.Close()
+			return ReadyLeavesResult{}, err
 		}
-	}
-	statusByID := make(map[int64]string, len(infos))
-	allowedTaskIDs := make(map[int64]bool, len(infos))
-	for _, info := range infos {
-		statusByID[info.task.ID] = info.task.Status
-		if allowedSet[info.task.ProjectID] {
-			allowedTaskIDs[info.task.ID] = true
+		foundAny = true
+		if pid == projectID {
+			foundTarget = true
 		}
-	}
-	candidates := make([]ReadyLeaf, 0)
-	for _, info := range infos {
-		t := info.task
-		if !allowedSet[t.ProjectID] {
-			continue
-		}
-		if !info.leaf || info.blocked || info.deferred {
-			continue
-		}
-		if t.Status != "todo" && t.Status != "doing" {
-			continue
-		}
-		// Skip actively leased tasks.
-		if t.ActiveRun != nil && t.ActiveRun.Status == "running" {
-			continue
-		}
-		// Filter dependencies to allowed projects.
-		filteredDeps := make([]int64, 0, len(t.DependsOn))
-		for _, dep := range t.DependsOn {
-			if allowedTaskIDs[dep] {
-				filteredDeps = append(filteredDeps, dep)
+		if archivedInt == 0 || pid == projectID {
+			projectNames[pid] = name
+			if projectID == 0 || pid == projectID {
+				scopedProjects = append(scopedProjects, pid)
 			}
 		}
-		t.DependsOn = filteredDeps
-		if len(t.DependencyEdges) > 0 {
-			filteredEdges := make([]DependencyEdge, 0, len(t.DependencyEdges))
-			for _, edge := range t.DependencyEdges {
-				if allowedTaskIDs[edge.PrerequisiteID] {
-					filteredEdges = append(filteredEdges, edge)
-				}
-			}
-			t.DependencyEdges = filteredEdges
-		}
-		parentDoing := t.ParentID != 0 && statusByID[t.ParentID] == "doing"
-		candidates = append(candidates, ReadyLeaf{
-			Task:        t,
-			ParentDoing: parentDoing,
-			ProjectName: projectNames[t.ProjectID],
-		})
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if a.ParentDoing != b.ParentDoing {
-			return a.ParentDoing
-		}
-		aDoing, bDoing := a.Task.Status == "doing", b.Task.Status == "doing"
-		if aDoing != bDoing {
-			return aDoing
-		}
-		pa, pb := priorityRank(a.Task.Priority), priorityRank(b.Task.Priority)
-		if pa != pb {
-			return pa > pb
-		}
-		if a.Task.DueAt != b.Task.DueAt {
-			if a.Task.DueAt == "" {
-				return false
-			}
-			if b.Task.DueAt == "" {
-				return true
-			}
-			return a.Task.DueAt < b.Task.DueAt
-		}
-		return a.Task.ID < b.Task.ID
-	})
-	total := len(candidates)
-	if len(candidates) > limit {
-		candidates = candidates[:limit]
+	if err := pRows.Err(); err != nil {
+		pRows.Close()
+		return ReadyLeavesResult{}, err
 	}
-	return ReadyLeavesResult{Leaves: candidates, Total: total}, nil
+	pRows.Close()
+	if !foundAny || !foundTarget {
+		return ReadyLeavesResult{}, ErrNotFound
+	}
+	if len(scopedProjects) == 0 {
+		return ReadyLeavesResult{Leaves: []ReadyLeaf{}, Total: 0}, tx.Commit()
+	}
+
+	// Dependencies are visible across non-archived allowed projects (plus explicit projectID).
+	visibleDepProjects := make([]int64, 0, len(projectNames))
+	for pid := range projectNames {
+		visibleDepProjects = append(visibleDepProjects, pid)
+	}
+
+	projFilter, projArgs := sqlProjectFilter("t.project_id", scopedProjects)
+	args := make([]any, 0, len(projArgs)+3)
+	args = append(args, nowSec)
+	args = append(args, projArgs...)
+	args = append(args, nowUpperMargin, nowSec)
+
+	// Rank and count all ready leaves scanning only (id, parentDoing, boundary/non-canonical defer_until),
+	// then hydrate full Task structs ONLY for the top `limit` winners.
+	rankQ := `SELECT t.id, COALESCE(parent.status = 'doing', 0),
+		CASE WHEN t.defer_until != '' AND (t.defer_until > ? OR length(t.defer_until) != 20) THEN t.defer_until ELSE '' END
+		FROM tasks AS t
+		LEFT JOIN tasks AS parent ON parent.id = t.parent_id
+		WHERE ` + projFilter + `
+		  AND t.status IN ('todo', 'doing')
+		  AND (t.defer_until = '' OR t.defer_until <= ?)
+		  AND NOT ` + sqlTaskHasChildExpr + `
+		  AND NOT ` + sqlTaskBlockedExpr + `
+		  AND COALESCE((
+		    SELECT r.status FROM task_runs AS r
+		    WHERE r.task_id = t.id
+		      AND r.status IN ('review', 'running')
+		      AND (r.status = 'review' OR (r.status = 'running' AND (r.lease_expires_at = '' OR r.lease_expires_at > ?)))
+		    ORDER BY r.id DESC LIMIT 1
+		  ), '') != 'running'
+		ORDER BY
+		  COALESCE(parent.status = 'doing', 0) DESC,
+		  (t.status = 'doing') DESC,
+		  CASE t.priority WHEN 'urgent' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC,
+		  (t.due_at = '') ASC,
+		  t.due_at ASC,
+		  t.id ASC`
+
+	rows, err := tx.QueryContext(ctx, rankQ, args...)
+	if err != nil {
+		return ReadyLeavesResult{}, err
+	}
+	type rankedID struct {
+		id          int64
+		parentDoing bool
+	}
+	winners := make([]rankedID, 0, limit)
+	total := 0
+	for rows.Next() {
+		var id int64
+		var parentDoingInt int
+		var deferCheck string
+		if err := rows.Scan(&id, &parentDoingInt, &deferCheck); err != nil {
+			rows.Close()
+			return ReadyLeavesResult{}, err
+		}
+		if deferCheck != "" && tsAfter(deferCheck, now, nowSec) {
+			continue
+		}
+		total++
+		if len(winners) < limit {
+			winners = append(winners, rankedID{id: id, parentDoing: parentDoingInt != 0})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return ReadyLeavesResult{}, err
+	}
+	rows.Close()
+
+	if len(winners) == 0 {
+		return ReadyLeavesResult{Leaves: []ReadyLeaf{}, Total: 0}, tx.Commit()
+	}
+
+	idArgs := make([]any, len(winners))
+	for i, w := range winners {
+		idArgs[i] = w.id
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(winners)), ",")
+	taskRows, err := tx.QueryContext(ctx, "SELECT "+taskSummaryColumns+" FROM tasks AS t WHERE t.id IN ("+placeholders+") ORDER BY t.id", idArgs...)
+	if err != nil {
+		return ReadyLeavesResult{}, err
+	}
+	tasks := make([]Task, 0, len(winners))
+	byID := make(map[int64]int, len(winners))
+	for taskRows.Next() {
+		var t Task
+		if err := scanTaskV14(taskRows, &t, false); err != nil {
+			taskRows.Close()
+			return ReadyLeavesResult{}, err
+		}
+		byID[t.ID] = len(tasks)
+		tasks = append(tasks, t)
+	}
+	if err := taskRows.Err(); err != nil {
+		taskRows.Close()
+		return ReadyLeavesResult{}, err
+	}
+	taskRows.Close()
+
+	if err := readDependenciesForTasks(ctx, tx, tasks, byID, visibleDepProjects); err != nil {
+		return ReadyLeavesResult{}, err
+	}
+	if err := fillSnapshotActiveRuns(ctx, tx, tasks, byID, nowSec); err != nil {
+		return ReadyLeavesResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ReadyLeavesResult{}, err
+	}
+
+	leaves := make([]ReadyLeaf, 0, len(winners))
+	for _, w := range winners {
+		if idx, ok := byID[w.id]; ok {
+			t := tasks[idx]
+			leaves = append(leaves, ReadyLeaf{
+				Task:        t,
+				ParentDoing: w.parentDoing,
+				ProjectName: projectNames[t.ProjectID],
+			})
+		}
+	}
+	return ReadyLeavesResult{Leaves: leaves, Total: total}, nil
 }
 
 // AgentTaskInProjects reads a single task if it belongs to one of allowedProjects,

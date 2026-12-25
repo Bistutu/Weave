@@ -217,6 +217,7 @@ watch(() => props.active, active => {
   background: color-mix(in srgb, var(--ui-control) 42%, var(--ui-surface-subtle));
   max-height: 156px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 .settings-snapshot-loading {

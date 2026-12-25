@@ -9,9 +9,6 @@ import type { TaskWrite } from './taskUndo'
 const DeleteTopicDialog = defineAsyncComponent(() => import('./DeleteTopicDialog.vue'))
 
 const hideEmptyKey = 'weave.board.hideEmpty'
-function readHideEmpty() {
-  try { return localStorage.getItem(hideEmptyKey) === '1' } catch { return false }
-}
 
 const props = defineProps<{
   tasks: Task[]; allTasks: Task[]; projects: Map<number, Project>; projectId?: number; selected: number | null
@@ -23,38 +20,38 @@ const emit = defineEmits<{ select: [number]; move: [Task, Status]; add: [Status]
 const dragging = ref<number | null>(null)
 const pendingDeletion = shallowRef<Task>()
 const deletingBusy = ref(false)
-const hideEmpty = ref(readHideEmpty())
+const hideEmpty = ref((() => { try { return localStorage.getItem(hideEmptyKey) === '1' } catch { return false } })())
 const columnOrder = shallowRef<Partial<Record<Status, number[]>>>({})
 const columns = ref<InstanceType<typeof BoardColumn>[]>([])
 const columnFor = (task: Task, completed: ReadonlySet<number>) => completed.has(task.id) ? 'done' : task.status
+let latestIndex = props.index
+const completionKey = computed(() => (latestIndex = props.index, props.index.completionRev ?? props.index.completed))
 const completedIds = computed<ReadonlySet<number>>(prev => {
-  const completed = props.index.completed
+  void completionKey.value
+  const completed = latestIndex.completed
   if (!completed.size) return prev?.size === 0 ? prev : new Set()
   const ids: number[] = []
-  for (let i = 0; i < props.tasks.length; i++) {
-    const id = props.tasks[i].id
-    if (completed.has(id)) ids.push(id)
-  }
-  if (prev && prev.size === ids.length && ids.every(id => prev.has(id))) return prev
-  return new Set(ids)
+  for (const task of props.tasks) if (completed.has(task.id)) ids.push(task.id)
+  return prev && prev.size === ids.length && ids.every(id => prev.has(id)) ? prev : new Set(ids)
 })
-const groups = computed(() => {
+const defaultCompare = (a: Task, b: Task) => a.position - b.position || a.id - b.id
+const groups = computed<Record<Status, Task[]>>(prev => {
   const completed = completedIds.value
   const byStatus: Record<Status, Task[]> = { todo: [], doing: [], waiting: [], review: [], done: [] }
-  for (let i = 0; i < props.tasks.length; i++) {
-    const task = props.tasks[i]
-    byStatus[columnFor(task, completed)].push(task)
-  }
+  for (const task of props.tasks) byStatus[columnFor(task, completed)].push(task)
+  let allSame = Boolean(prev)
   for (const status of statuses) {
+    const list = byStatus[status]
     const custom = columnOrder.value[status]
-    if (custom?.length) {
-      const rank = new Map(custom.map((id, idx) => [id, idx]))
-      byStatus[status].sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER) || a.position - b.position || a.id - b.id)
-    } else {
-      byStatus[status].sort((a, b) => a.position - b.position || a.id - b.id)
-    }
+    const rank = custom?.length ? new Map(custom.map((id, i) => [id, i])) : undefined
+    const compare = rank
+      ? (a: Task, b: Task) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || defaultCompare(a, b)
+      : defaultCompare
+    for (let i = 1; i < list.length; i++) if (compare(list[i - 1], list[i]) > 0) { list.sort(compare); break }
+    if (prev && prev[status].length === list.length && prev[status].every((t, i) => t === list[i])) byStatus[status] = prev[status]
+    else allSame = false
   }
-  return byStatus
+  return allSame && prev ? prev : byStatus
 })
 const emptyCount = computed(() => statuses.filter(s => !groups.value[s].length).length)
 const visibleStatuses = computed(() => {
@@ -69,38 +66,34 @@ function toggleHideEmpty() {
   try { localStorage.setItem(hideEmptyKey, hideEmpty.value ? '1' : '0') } catch { /* ignore */ }
 }
 
-async function reorderInColumn(status: Status, draggedTask: Task, targetTask: Task, position: 'before' | 'after') {
-  if (draggedTask.id === targetTask.id || props.busy) return
-  if (draggedTask.projectId === targetTask.projectId && draggedTask.parentId === targetTask.parentId) {
-    await props.writeTask(draggedTask, {
+async function reorderInColumn(status: Status, dragged: Task, target: Task, position: 'before' | 'after') {
+  if (dragged.id === target.id || props.busy) return
+  if (dragged.projectId === target.projectId && dragged.parentId === target.parentId) {
+    await props.writeTask(dragged, {
       kind: 'placement',
       value: {
-        projectId: draggedTask.projectId,
-        parentId: draggedTask.parentId,
-        ...(position === 'before' ? { beforeId: targetTask.id } : { afterId: targetTask.id }),
+        projectId: dragged.projectId,
+        parentId: dragged.parentId,
+        [position === 'before' ? 'beforeId' : 'afterId']: target.id,
       },
     })
     return
   }
-  const ids = groups.value[status].map(task => task.id).filter(id => id !== draggedTask.id)
-  const targetIdx = ids.indexOf(targetTask.id)
-  if (targetIdx < 0) return
-  ids.splice(position === 'before' ? targetIdx : targetIdx + 1, 0, draggedTask.id)
+  const ids = groups.value[status].map(task => task.id).filter(id => id !== dragged.id)
+  const at = ids.indexOf(target.id)
+  if (at < 0) return
+  ids.splice(at + (position === 'after' ? 1 : 0), 0, dragged.id)
   columnOrder.value = { ...columnOrder.value, [status]: ids }
 }
 
 async function focusTask(id: number) {
   const task = props.index.tasks.get(id)
-  if (!task) return false
-  return await column(columnFor(task, completedIds.value))?.focusTask(id) ?? false
+  return task ? (await column(columnFor(task, completedIds.value))?.focusTask(id) ?? false) : false
 }
 function navigate(current: Status, step: -1 | 1, offset: number) {
   const list = visibleStatuses.value
-  for (let index = list.indexOf(current) + step; index >= 0 && index < list.length; index += step) {
-    const status = list[index]
-    if (!groups.value[status].length) continue
-    column(status)?.focusNear(offset)
-    return
+  for (let i = list.indexOf(current) + step; i >= 0 && i < list.length; i += step) {
+    if (groups.value[list[i]].length) { column(list[i])?.focusNear(offset); return }
   }
 }
 
@@ -116,11 +109,10 @@ defineExpose({ focusTask })
       </button>
     </div>
     <div class="board-shell" role="region" :aria-label="t('任务看板')">
-      <BoardColumn v-for="status in visibleStatuses" :key="status" ref="columns" :status="status" :tasks="groups[status]"
-        :index="index" :projects="projects" :project-id="projectId" :selected="selected" :dragging="dragging" :busy="busy" :card-font-size="cardFontSize"
-        :single-key-shortcuts="singleKeyShortcuts"
+      <BoardColumn v-for="status in visibleStatuses" :key="status" ref="columns" :status :tasks="groups[status]"
+        :index :projects :project-id :selected :dragging :busy :card-font-size :single-key-shortcuts
         @start="dragging = $event" @select="emit('select', $event)" @move="(task, next) => emit('move', task, next)"
-        @reorder="(draggedTask, targetTask, pos) => reorderInColumn(status, draggedTask, targetTask, pos)"
+        @reorder="(a, b, pos) => reorderInColumn(status, a, b, pos)"
         @add="emit('add', $event)" @remove="pendingDeletion = $event" @navigate="navigate" />
       <DeleteTopicDialog v-if="pendingDeletion" v-model:busy="deletingBusy" :task="pendingDeletion" :tasks="allTasks" :write-task :refresh
         @deleted="pendingDeletion = undefined" @close="pendingDeletion = undefined" />

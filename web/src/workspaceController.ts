@@ -11,7 +11,8 @@ import { isComposing, isEditingTarget } from './shortcuts.ts'
 import type { CommitTask, createTaskHistoryReplay, TaskWriteModule } from './taskHistoryReplay.ts'
 import type { HistoryCommand, HistoryStep, TaskDetails, TaskMarks, TaskUndo, TaskWrite } from './taskUndo.ts'
 import type { AppActionHost, EditorState, TaskCommands, WorkspaceWriteState } from './workspaceActions.ts'
-import { handleDesktopCommand, handleWorkspaceKey } from './workspaceKeyboard.ts'
+import { handleDesktopCommand, handleWorkspaceKey, runWorkspaceCommand } from './workspaceKeyboard.ts'
+import type { WorkspaceCommand } from './workspaceCommands.ts'
 import type { MainWorkspaceView, WorkspaceView } from './workspaceViews.ts'
 
 export interface WorkspaceAppRefs {
@@ -36,6 +37,7 @@ export interface WorkspaceAppRefs {
   error: Ref<string>
   changing: ComputedRef<boolean>
   navOpen: Ref<boolean>
+  sidebarFocusPending?: Ref<boolean>
   canDockSidebar: Ref<boolean>
   sidebarDocked: ComputedRef<boolean>
   sidebarOverlay: ComputedRef<boolean>
@@ -80,6 +82,7 @@ export interface WorkspaceAppRefs {
   mind: ComputedRef<WorkspaceAppRefs['canvas']['value']>
   board: Ref<{ focusTask: (id: number) => Promise<boolean> | boolean } | undefined>
   outline: Ref<{ focusTask: (id: number) => boolean } | undefined>
+  timeline?: Ref<{ focusTask: (id: number) => boolean } | undefined>
   inspector: Ref<{ taskId: number; resetTrail: () => void; focusClose: () => void; destinationInDiagram: (branch?: number | null) => Partial<ViewState> | undefined } | undefined>
   writeState: WorkspaceWriteState
   isDisposed: () => boolean
@@ -99,6 +102,7 @@ export interface WorkspaceAppRefs {
 const projectDragType = 'application/x-weave-project'
 const focusEl = (el?: HTMLElement | null) => el?.focus({ preventScroll: true })
 const openDialog = () => document.querySelector('dialog[open]')
+const openModal = () => document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
 const canRestoreFocus = (focused: Element | null) => document.activeElement === focused || document.activeElement === document.body
 
 export function createWorkspaceController(app: WorkspaceAppRefs) {
@@ -133,7 +137,11 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
   }
   function focusWorkspace() { app.mind.value ? app.mind.value.focusCanvas() : focusEl(app.emptyAdd.value ?? app.navButton.value) }
   function focusWorkspaceSelection() { app.state.task ? void run('runFocusTaskResult', app.state.task, true, true) : focusWorkspace() }
-  function closeNavigation(focus = true) { app.navOpen.value = false; if (focus) void nextTick(() => focusEl(app.navButton.value)) }
+  function closeNavigation(focus = true) {
+    app.navOpen.value = false
+    if (app.sidebarFocusPending) app.sidebarFocusPending.value = false
+    if (focus) void nextTick(() => focusEl(app.navButton.value))
+  }
   function closeOptions(focus = false) { if (!app.optionsOpen.value) return; app.optionsOpen.value = false; if (focus) void nextTick(() => focusEl(app.optionsButton.value)) }
   const closePopups = () => { app.projectMenu.value = undefined; closeNavigation(false); closeOptions() }
   function closeSearch() {
@@ -488,9 +496,9 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
 
   const actionHost: AppActionHost = {
     state: app.state, graph: app.graph, scope: app.scope, visible: app.visible, detailsOpen: app.detailsOpen,
-    searchOpen: app.searchOpen, navOpen: app.navOpen, resumed: app.resumed, sidebarDocked: app.sidebarDocked,
+    searchOpen: app.searchOpen, navOpen: app.navOpen, sidebarFocusPending: app.sidebarFocusPending, resumed: app.resumed, sidebarDocked: app.sidebarDocked,
     canDockSidebar: app.canDockSidebar, error: app.error, changing: app.changing, index: app.index,
-    projectIndex: app.projectIndex, search: app.search, board: app.board, outline: app.outline, mind: app.mind, inspector: app.inspector,
+    projectIndex: app.projectIndex, search: app.search, board: app.board, outline: app.outline, timeline: app.timeline, mind: app.mind, inspector: app.inspector,
     selected: app.selected, settingsOpen: app.settingsOpen, shortcutsOpen, editor: app.editor, openingEditor,
     rememberDialogFocus, loadTaskEditor, loadTaskWrites, writeState: app.writeState,
     isDisposed: app.isDisposed, leaveCanvas, captureViewFocus, canRestoreFocus,
@@ -514,7 +522,9 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     cockpitOpen: () => app.cockpitOpen.value,
     singleKeyShortcuts: () => app.preferences.value.singleKeyShortcuts,
     navOpen: () => app.navOpen.value, optionsOpen: () => app.optionsOpen.value,
-    projectMenuOpen: () => Boolean(app.projectMenu.value), searchActive: () => searchHasFocus() || app.searchOpen.value,
+    projectMenuOpen: () => Boolean(app.projectMenu.value),
+    searchHasFocus,
+    searchActive: () => searchHasFocus() || app.searchOpen.value || Boolean(app.state.query),
     showInspector: () => Boolean(app.showInspector.value),
     hasBranch: () => Boolean(app.state.branch), hasSelected: () => Boolean(app.selected.value),
     replayTaskChange, openSettings: () => { void run('runOpenSettings') }, openPalette, openQuickCapture: () => openQuickCapture(),
@@ -536,7 +546,7 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     selectTask, editProject, archiveProject, handleTaskReviewed, handleInteropImported, cloneSelectedBranch, createLocalSnapshot, cycleTheme, toggleMindAlign, setMindLayout, exportRoadmapHtml, jumpToTask, addTask, editTask, returnToMap, acceptImages, saveNewTasks, saveTaskDetails,
     writeTask, writeTopicGroups, changeStatus, changeMarks, pastePlan, replayTaskChange,
     openSettings: () => run('runOpenSettings'),
-    toggleOptions: () => run('runToggleOptions', app.optionsOpen, () => focusEl(app.optionsButton.value)),
+    toggleOptions: () => run('runToggleOptions', app.optionsOpen),
     resetFilters: () => run('runResetFilters'),
     startProjectDrag, projectDrop, clearProjectHint, projectKey, moveProject,
     removeTask: (task: Task, descendants: TaskVersion[]) => writeTask(task, { kind: 'delete', descendants }),
@@ -547,9 +557,16 @@ export function createWorkspaceController(app: WorkspaceAppRefs) {
     desktopCommand(event: Event) {
       if (handleDesktopCommand((event as CustomEvent<unknown>).detail, document.activeElement, keyHost)) event.preventDefault()
     },
+    runShortcut(command: WorkspaceCommand, target: EventTarget | null, repeat = false) {
+      runWorkspaceCommand(command, target, keyHost, repeat)
+    },
     keyboard(event: KeyboardEvent) { handleWorkspaceKey(event, keyHost) },
     pendingPanelKey(event: KeyboardEvent) {
-      if ((app.settingsOpen.value || shortcutsOpen.value || app.mind.value?.helpOpen) && !openDialog()) { handleWorkspaceKey(event, keyHost); event.stopPropagation() }
+      if ((app.settingsOpen.value || shortcutsOpen.value || app.paletteOpen.value || app.cockpitOpen.value ||
+          app.quickCaptureDialog.value || app.interopDialog.value || app.mind.value?.helpOpen) && !openModal()) {
+        handleWorkspaceKey(event, keyHost)
+        event.stopPropagation()
+      }
     },
   }
 }

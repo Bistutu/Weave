@@ -175,6 +175,12 @@ def check_linux(path, arch, version, metadata, assets=None):
                 check_version(binary, metadata, path)
                 if assets is not None:
                     check_assets(binary, assets, path.name)
+        cli_entry = next(
+            (member for member in contents.getmembers() if member.name.removeprefix("./") == "usr/bin/weave"),
+            None,
+        )
+        require(cli_entry is not None and cli_entry.issym() and cli_entry.linkname == "/usr/lib/parallel-workspace/parallel-core",
+                f"{path.name} 缺少指向 /usr/lib/parallel-workspace/parallel-core 的 /usr/bin/weave 符号链接")
 
 
 def checksum_receipt(path, digest):

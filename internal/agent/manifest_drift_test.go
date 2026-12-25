@@ -31,6 +31,48 @@ func TestManifestDrift(t *testing.T) {
 		t.Fatalf("unexpected trailing JSON data in %s: %v", manifestPath, err)
 	}
 
+	if decoded.StandardVersion != agentcontract.StandardVersion {
+		t.Fatalf("manifest standardVersion = %q, want %q", decoded.StandardVersion, agentcontract.StandardVersion)
+	}
+	if decoded.HTTPProtocolVersion != agentcontract.HTTPProtocolVersion {
+		t.Fatalf("manifest httpProtocolVersion = %q, want %q", decoded.HTTPProtocolVersion, agentcontract.HTTPProtocolVersion)
+	}
+	if decoded.SchemaVersion != agentcontract.SchemaVersion {
+		t.Fatalf("manifest schemaVersion = %d, want %d", decoded.SchemaVersion, agentcontract.SchemaVersion)
+	}
+	if decoded.SchemaVersion != 14 {
+		t.Fatalf("manifest schemaVersion = %d, want 14", decoded.SchemaVersion)
+	}
+	if decoded.ServerName != agentcontract.ServerName || decoded.ServerTitle != agentcontract.ServerTitle {
+		t.Fatalf("manifest server identity = (%q, %q), want (%q, %q)", decoded.ServerName, decoded.ServerTitle, agentcontract.ServerName, agentcontract.ServerTitle)
+	}
+	if decoded.Limits.SSERingSize != agentcontract.DefaultLimits().SSERingSize {
+		t.Fatalf("manifest limits.sseRingSize = %d, want DefaultLimits()=%d", decoded.Limits.SSERingSize, agentcontract.DefaultLimits().SSERingSize)
+	}
+	if decoded.Limits.SSERingSize != 4096 {
+		t.Fatalf("manifest limits.sseRingSize = %d, want 4096", decoded.Limits.SSERingSize)
+	}
+	if len(decoded.Tools) != 22 || len(decoded.Resources) != 6 || len(decoded.Prompts) != 4 || len(decoded.Clients) != 6 || len(decoded.Errors) != 14 {
+		t.Fatalf(
+			"unexpected manifest catalog counts: tools=%d resources=%d prompts=%d clients=%d errors=%d",
+			len(decoded.Tools), len(decoded.Resources), len(decoded.Prompts), len(decoded.Clients), len(decoded.Errors),
+		)
+	}
+	var coreTools, mediaTools, legacyTools int
+	for _, tool := range decoded.Tools {
+		switch tool.Tier {
+		case agentcontract.ToolTierCore:
+			coreTools++
+		case agentcontract.ToolTierMedia:
+			mediaTools++
+		case agentcontract.ToolTierLegacy:
+			legacyTools++
+		}
+	}
+	if coreTools != 15 || mediaTools != 2 || legacyTools != 5 {
+		t.Fatalf("unexpected tool tier counts: core=%d media=%d legacy=%d (want 15/2/5)", coreTools, mediaTools, legacyTools)
+	}
+
 	var gotMap map[string]any
 	if err := json.Unmarshal(raw, &gotMap); err != nil {
 		t.Fatalf("unmarshal %s into map: %v", manifestPath, err)

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import Icon from './Icon.vue'
 import { api, message } from './api'
-import { buildRescheduleDetails, localTodayIso, projectTimelineTasks, shiftIsoDate } from './timelineLayout'
+import { buildRescheduleDetails, projectTimelineTasks, shiftIsoDate } from './timelineLayout'
 import type { TimelineBar, TimelineSpan } from './timelineLayout'
+import { useTodayIso } from './todayDate'
 import { toDateInputValue } from './dailyViews'
 import type { Project, Task, TaskIndex } from './model'
 import type { TaskDetails } from './taskUndo'
@@ -28,18 +29,19 @@ const emit = defineEmits<{
 }>()
 
 const weekdayLabels = ['日', '一', '二', '三', '四', '五', '六'] as const
-const todayIso = localTodayIso()
+const todayIso = useTodayIso()
 const span = ref<TimelineSpan>(14)
-const anchorDate = ref(shiftIsoDate(todayIso, -2))
+const anchorDate = ref(shiftIsoDate(todayIso.value, -2))
 const savingId = ref<number | null>(null)
 const error = ref('')
 const showAllOverdue = ref(false)
+const shell = ref<HTMLElement>()
 const scroller = ref<HTMLElement>()
 const scrollTop = ref(0)
 const viewportHeight = ref(720)
 
 const projection = computed(() =>
-  projectTimelineTasks(props.tasks, props.index, anchorDate.value, span.value, todayIso))
+  projectTimelineTasks(props.tasks, props.index, anchorDate.value, span.value, todayIso.value))
 
 const visibleOverdue = computed(() =>
   showAllOverdue.value ? projection.value.overdue : projection.value.overdue.slice(0, overdueChipLimit))
@@ -99,14 +101,14 @@ const rangeLabel = computed(() => {
   return `${start} – ${end}`
 })
 
-const atToday = computed(() => anchorDate.value === shiftIsoDate(todayIso, -2))
+const atToday = computed(() => anchorDate.value === shiftIsoDate(todayIso.value, -2))
 
 function moveWindow(deltaDays: number) {
   anchorDate.value = shiftIsoDate(anchorDate.value, deltaDays)
 }
 
 function jumpToday() {
-  anchorDate.value = shiftIsoDate(todayIso, -2)
+  anchorDate.value = shiftIsoDate(todayIso.value, -2)
 }
 
 async function reschedule(task: Task, patch: { dueAt?: string; deferUntil?: string }) {
@@ -144,10 +146,46 @@ function pickDate(task: Task, nextDate: string) {
     void reschedule(task, { deferUntil: nextDate })
   }
 }
+
+function onRowKeydown(event: KeyboardEvent, id: number) {
+  if (event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    emit('select', id)
+  }
+}
+
+function focusTask(id: number): boolean {
+  const barIdx = projection.value.bars.findIndex(item => item.task.id === id)
+  if (barIdx >= 0) {
+    const el = scroller.value
+    if (el) {
+      const top = barIdx * rowHeight
+      if (top < el.scrollTop) el.scrollTop = top
+      else if (top + rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, top + rowHeight - el.clientHeight)
+      scrollTop.value = el.scrollTop
+    }
+    void nextTick(() => {
+      shell.value?.querySelector<HTMLElement>(`.timeline-row[data-task="${id}"] .timeline-task-cell`)?.focus({ preventScroll: true })
+    })
+    return true
+  }
+  const overdueIdx = projection.value.overdue.findIndex(item => item.task.id === id)
+  if (overdueIdx >= 0) {
+    if (overdueIdx >= overdueChipLimit) showAllOverdue.value = true
+    void nextTick(() => {
+      shell.value?.querySelector<HTMLElement>(`.timeline-overdue-chip[data-task="${id}"]`)?.focus({ preventScroll: true })
+    })
+    return true
+  }
+  return false
+}
+
+defineExpose({ focusTask })
 </script>
 
 <template>
-  <section class="timeline-shell" :aria-label="t('时间轴')" data-testid="timeline-view">
+  <section ref="shell" class="timeline-shell" :aria-label="t('时间轴')" data-testid="timeline-view">
     <header class="timeline-header">
       <div class="timeline-controls">
         <div class="timeline-span-tabs" role="group" :aria-label="t('时间跨度')">
@@ -181,7 +219,8 @@ function pickDate(task: Task, nextDate: string) {
       </div>
       <div class="timeline-overdue-items">
         <div v-for="item in visibleOverdue" :key="item.task.id" class="timeline-overdue-chip"
-          :class="{ selected: selected === item.task.id }" :data-task="item.task.id" @click="emit('select', item.task.id)">
+          :class="{ selected: selected === item.task.id }" :data-task="item.task.id" tabindex="0"
+          @click="emit('select', item.task.id)" @keydown="onRowKeydown($event, item.task.id)">
           <Icon :name="item.state" :size="14" />
           <span class="timeline-overdue-title" :title="item.task.title">{{ item.task.title }}</span>
           <small class="timeline-overdue-date" :title="item.dueDate">{{ t('逾期 {count} 天', { count: item.overdueDays }) }}</small>
@@ -222,7 +261,8 @@ function pickDate(task: Task, nextDate: string) {
             :class="{ selected: selected === bar.task.id }" :data-task="bar.task.id" :data-state="bar.state"
             :style="{ transform: 'translateY(' + top + 'px)' }"
             data-testid="timeline-row">
-            <div class="timeline-label-col timeline-task-cell" @click="emit('select', bar.task.id)">
+            <div class="timeline-label-col timeline-task-cell" tabindex="0"
+              @click="emit('select', bar.task.id)" @keydown="onRowKeydown($event, bar.task.id)">
               <div class="timeline-task-top">
                 <span class="task-state" :data-state="bar.state"><Icon :name="bar.state" :size="14" /></span>
                 <span class="timeline-task-title" :title="bar.task.title">{{ bar.task.title }}</span>
@@ -273,7 +313,7 @@ function pickDate(task: Task, nextDate: string) {
 
 <style>
 .timeline-shell {
-  --tl-label-w: 268px;
+  --tl-label-w: 288px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -361,12 +401,14 @@ function pickDate(task: Task, nextDate: string) {
 }
 .timeline-overdue-chip:hover { border-color: color-mix(in srgb, var(--ui-blocked) 45%, var(--ui-line)); background: var(--ui-surface-subtle); }
 .timeline-overdue-chip.selected { border-color: var(--ui-brand); background: var(--ui-selection); }
+.timeline-overdue-chip:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
 .timeline-overdue-title { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 540; }
 .timeline-overdue-date { color: var(--ui-blocked); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .timeline-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-card);
   background: var(--ui-paper);
@@ -475,6 +517,7 @@ function pickDate(task: Task, nextDate: string) {
   cursor: pointer;
   transition: background-color .12s ease;
 }
+.timeline-task-cell:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
 .timeline-task-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .timeline-task-title {
   flex: 1;
@@ -534,7 +577,7 @@ function pickDate(task: Task, nextDate: string) {
 .timeline-row.selected .timeline-shift-group,
 .timeline-row:focus-within .timeline-shift-group { opacity: 1; }
 .timeline-quick-btn {
-  height: 22px;
+  height: 24px;
   padding: 0 5px;
   border: 1px solid var(--ui-line-subtle);
   border-radius: var(--ui-radius-xs);
@@ -552,14 +595,15 @@ function pickDate(task: Task, nextDate: string) {
 }
 .timeline-quick-btn:hover:not(:disabled) { background: var(--ui-hover); border-color: var(--ui-line); color: var(--ui-brand); }
 .timeline-date-input {
-  height: 22px;
-  width: 104px;
-  padding: 0 4px;
+  height: 24px;
+  min-width: 124px;
+  width: 126px;
+  padding: 0 5px;
   border: 1px solid var(--ui-line-subtle);
   border-radius: var(--ui-radius-xs);
   background: transparent;
   color: var(--ui-muted);
-  font-size: 10.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   transition: background-color .12s ease, border-color .12s ease, color .12s ease;
 }
@@ -637,7 +681,8 @@ function pickDate(task: Task, nextDate: string) {
   .timeline-shift-group { opacity: 1; }
 }
 @media (max-width: 640px) {
-  .timeline-shell { --tl-label-w: 184px; padding: 2px 0 14px; }
-  .timeline-date-input { width: 88px; }
+  .timeline-shell { --tl-label-w: 224px; padding: 2px 0 14px; }
+  .timeline-task-actions .inline-project { display: none; }
+  .timeline-shift-group { margin-inline-start: 0; }
 }
 </style>

@@ -16,7 +16,8 @@ import type { HistoryStep } from './taskUndo'
 import { api, message, workspaceResourceURL } from './api'
 import { scopedOutline, topicsInScope } from './outline'
 import type { Outline } from './outline'
-import { shortcutLabel } from './shortcuts'
+import { isComposing, isEditingTarget, shortcutLabel } from './shortcuts'
+import { shortcutCommand } from './workspaceCommands'
 import { activeAgentCountFromIndex, filterLabels, indexTasks, matches, matchesPriority, parseView, priorityLabels, taskQuery, viewQuery, workspaceCounts } from './model'
 import type { Project, Task, TaskIndex, ViewState } from './model'
 import type { EditorState, WorkspaceWriteState } from './workspaceActions'
@@ -72,11 +73,15 @@ const writeState: WorkspaceWriteState = {
 }
 const changing = computed(() => pendingTaskWrite.value !== undefined)
 const navOpen = ref(false)
+const sidebarFocusPending = ref(false)
 const canDockSidebar = useMediaQuery('(min-width: 820px)')
 const sidebarDocked = computed(() => canDockSidebar.value && preferences.value.sidebarPinned)
 const sidebarOverlay = computed(() => navOpen.value && !sidebarDocked.value)
 watch(sidebarDocked, docked => { if (docked) navOpen.value = false })
 const searchOpen = ref(false)
+const searchDraft = ref(state.query)
+let searchComposing = false
+let searchCommitFrame = 0
 const workspaceOverlay = ref<HTMLElement>()
 const workspaceActions = ref<HTMLElement>()
 const optionsButton = ref<HTMLButtonElement>()
@@ -90,6 +95,7 @@ const searchHasFocus = () => document.activeElement === search.value
 const canvas = ref<InstanceType<typeof MindMap>>()
 const board = ref<InstanceType<typeof TaskBoard>>()
 const outline = ref<InstanceType<typeof OutlineView>>()
+const timeline = ref<InstanceType<typeof TimelineView>>()
 let boardFocus: ((view: NonNullable<typeof board.value>) => void) | undefined
 watch(board, view => { if (view) { boardFocus?.(view); boardFocus = undefined } })
 const inspector = ref<InstanceType<typeof TaskInspector>>()
@@ -199,6 +205,12 @@ watch(() => state.view, view => {
   if (!isDailyWorkspaceView(view)) lastFilterable = view
   else { optionsOpen.value = false; searchOpen.value = false }
 })
+watch(() => state.query, value => {
+  if (!searchComposing && searchDraft.value !== value) searchDraft.value = value
+})
+watch(searchOpen, open => {
+  if (!open) { cancelPendingSearch(); searchComposing = false; searchDraft.value = state.query }
+})
 const emptyView = computed(() => !isDailyView.value && (projectionPending.value || !visible.value.length &&
   (!projects.value.length || state.view === 'board' || filtering.value)))
 const mind = computed(() => emptyView.value || !isDiagramView.value ? undefined : canvas.value)
@@ -231,15 +243,46 @@ const activeFilterChips = computed(() => isDailyView.value ? [] : ([
   state.owner ? ['owner', state.owner] as const : null,
 ]).filter((x): x is readonly ['filter' | 'priority' | 'owner', string] => x !== null))
 const clearFilterChip = (key: 'filter' | 'priority' | 'owner') => { detailsOpen.value = false; navigate({ [key]: key === 'filter' ? 'all' : '', task: null }, true) }
-const queryChanged = (event: Event) => { detailsOpen.value = false; navigate({ query: (event.target as HTMLInputElement).value, task: null }, true) }
-const clearMindFilters = () => navigate({ filter: 'all', priority: '', query: '', owner: '' }, true)
+function cancelPendingSearch() {
+  cancelAnimationFrame(searchCommitFrame)
+  searchCommitFrame = 0
+}
+function commitSearchDraft(value: string) {
+  cancelPendingSearch()
+  if (state.query === value) return
+  detailsOpen.value = false
+  navigate({ query: value, task: null }, true)
+}
+function queryChanged(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  searchDraft.value = value
+  if (searchComposing || (event as InputEvent).isComposing) return
+  if (!value) { commitSearchDraft(''); return }
+  cancelPendingSearch()
+  searchCommitFrame = requestAnimationFrame(() => {
+    searchCommitFrame = 0
+    if (!searchComposing) commitSearchDraft(searchDraft.value)
+  })
+}
+function onSearchCompositionEnd(event: CompositionEvent) {
+  searchComposing = false
+  const value = (event.target as HTMLInputElement).value
+  searchDraft.value = value
+  commitSearchDraft(value)
+}
+function onSearchEnter(event: KeyboardEvent) {
+  if (searchComposing || isComposing(event)) return
+  commitSearchDraft(searchDraft.value)
+  act('searchConfirm', event)
+}
+const clearMindFilters = () => { cancelPendingSearch(); navigate({ filter: 'all', priority: '', query: '', owner: '' }, true) }
 const focusMindBranch = (branch: number | null) => navigate({ branch })
 
 const appRefs = {
   state, preferences, motion, theme, systemReduced, snapshot, projects, allTasks, projectIndex, project, index, counts,
-  graph, scope, visible, selected, filtering, resumed, error, changing, navOpen, canDockSidebar, sidebarDocked,
+  graph, scope, visible, selected, filtering, resumed, error, changing, navOpen, sidebarFocusPending, canDockSidebar, sidebarDocked,
   sidebarOverlay, searchOpen, optionsOpen, detailsOpen, settingsOpen, shortcutsOpen, paletteOpen, cockpitOpen, focusTaskId, interopDialog, quickCaptureDialog, editor, projectMenu, toast, showInspector,
-  workspaceActions, optionsButton, searchButton, navButton, emptyAdd, search, canvas, mind, board, outline, inspector,
+  workspaceActions, optionsButton, searchButton, navButton, emptyAdd, search, canvas, mind, board, outline, timeline, inspector,
   writeState, isDisposed: () => disposed, getRouteRevision: () => routeRevision, bumpRouteRevision: () => { routeRevision++ },
   lastFilterableView: () => lastFilterable,
   rememberLeavingView, previousView, navigate, updatePreferences, refresh, adoptSnapshot,
@@ -271,8 +314,15 @@ const captureViewFocus = () => {
   return () => !disposed && revision === routeRevision && (document.activeElement === focused || document.activeElement === document.body)
 }
 function onKeyboard(event: KeyboardEvent) {
+  if (searchComposing || isComposing(event)) return
   if (ctrl.value) { ctrl.value.keyboard(event); return }
-  if ((event.metaKey || event.ctrlKey) && !event.altKey) event.preventDefault()
+  const cmd = shortcutCommand(event)
+  if (cmd) {
+    if ((cmd === 'undo' || cmd === 'redo' || cmd === 'zoomIn' || cmd === 'zoomOut' || cmd === 'zoomActual') && isEditingTarget(event.target)) return
+    event.preventDefault()
+    void loadCtrl().then(c => c?.runShortcut(cmd, event.target, event.repeat))
+    return
+  }
   void loadCtrl().then(c => c?.keyboard(event))
 }
 onMounted(() => {
@@ -302,6 +352,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  cancelPendingSearch()
   clearTimeout(searchTimer)
   searchAbort?.abort()
   windowEvents.abort()
@@ -322,10 +373,12 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
     <Transition name="sidebar-panel" @before-leave="hideLeavingPanel">
       <WorkspaceSidebar v-if="sidebarOverlay || sidebarDocked"
         :state :sidebar-docked="sidebarDocked" :has-snapshot="Boolean(snapshot)" :has-mind="Boolean(mind)"
-        :inert="Boolean(settingsOpen || shortcutsOpen || paletteOpen || interopDialog || quickCaptureDialog || cockpitOpen)"
+        :inert="Boolean(settingsOpen || shortcutsOpen || paletteOpen || interopDialog || quickCaptureDialog || cockpitOpen || editor)"
+        :focus-on-mount="sidebarFocusPending"
         :project :active-projects="activeProjects" :archived-projects="archivedProjects" :counts :agent-count="agentCount" :ctrl
         :set-nav-button="setSidebarNavButton"
         @toggle-navigation="act('run', 'runToggleNavigation')"
+        @focused="sidebarFocusPending = false"
         @switch-view="v => act('switchView', v)"
         @navigate-scope="(f, pid) => act('navigateScope', f, pid)"
         @edit-project="act('editProject')"
@@ -336,7 +389,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
         @open-help="act('run', 'runOpenHelp')" />
     </Transition>
 
-    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || shortcutsOpen || paletteOpen || cockpitOpen || !!interopDialog || !!quickCaptureDialog || undefined">
+    <main class="main-workspace" :class="{ inspecting: showInspector }" :inert="sidebarOverlay || settingsOpen || shortcutsOpen || paletteOpen || cockpitOpen || !!interopDialog || !!quickCaptureDialog || !!editor || undefined">
       <header class="workspace-overlay">
         <div ref="workspaceOverlay" class="workspace-context">
           <button v-if="!sidebarDocked && !sidebarOverlay" ref="navButton" class="document-trigger" type="button"
@@ -366,7 +419,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
           </button>
           <button v-if="!isDailyView && (activeFilterChips.length >= 2 || (filtering && Boolean(state.branch)))"
             type="button" class="filter-chip filter-chip-clear" :title="t('重置筛选')"
-            @click="searchOpen = false; act('resetFilters')">
+            @click="searchOpen = false; cancelPendingSearch(); act('resetFilters')">
             <span>{{ t('清除全部') }}</span>
           </button>
           <button v-if="state.branch" type="button" class="mind-back" :title="t('返回全图') + ' · Esc'" @click="act('returnToMap')">
@@ -385,10 +438,11 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
           <Transition name="task-menu" @before-leave="hideLeavingPanel">
             <form v-if="!isDailyView && (searchOpen || state.query) && !optionsOpen" class="search-field document-search" role="search" @submit.prevent>
               <Icon name="search" :size="16" />
-              <input ref="search" :aria-label="t('搜索任务')" type="search" :value="state.query" maxlength="140" :placeholder="t('搜索任务')"
-                @input="queryChanged" @keydown.enter="act('searchConfirm', $event)">
+              <input ref="search" :aria-label="t('搜索任务')" type="search" :value="searchDraft" maxlength="140" :placeholder="t('搜索任务')"
+                @compositionstart="searchComposing = true" @compositionend="onSearchCompositionEnd"
+                @input="queryChanged" @keydown.enter="onSearchEnter">
               <span v-if="state.query" class="search-count">{{ visible.length }}</span>
-              <button class="icon-button" type="button" :aria-label="t('关闭搜索')" @click="act('closeSearch')"><Icon name="close" :size="15" /></button>
+              <button class="icon-button" type="button" :aria-label="t('关闭搜索')" @click="cancelPendingSearch(); act('closeSearch')"><Icon name="close" :size="15" /></button>
             </form>
           </Transition>
           <Transition name="task-menu" @before-leave="hideLeavingPanel">
@@ -441,7 +495,7 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             :hide-project-heading="Boolean(canDockSidebar && !sidebarDocked && !sidebarOverlay && project && !state.branch && !filtering && state.view === 'mind')"
             :results="filtering ? visible : undefined" :project-id="project?.id" :branch="state.branch" :selected="state.task"
             :positions="canvasPositions" :folds :resume-position="resumed"
-            :toolbar="workspaceOverlay" :tools="workspaceActions" :inspecting="Boolean(showInspector)"
+            :toolbar="workspaceOverlay" :tools="workspaceActions" :inspecting="Boolean(showInspector)" :search-active="searchOpen || Boolean(state.query)"
             :create="(b, p) => actAsync('saveNewTasks', b, p)" :paste-plan="(tx, pid, pa) => actAsync('pastePlan', tx, pid, pa)"
             :write-task="(tk, m) => actAsync('writeTask', tk, m)" :write-topic-groups="(mv, id) => actAsync('writeTopicGroups', mv, id)"
             :capture-view-focus="captureViewFocus" :refresh
@@ -456,23 +510,24 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
             @edit-project="id => act('editProject', projectIndex.get(id))" />
           <DailyFocusView v-else-if="isDailyView" :mode="state.view === 'review' ? 'review' : 'today'"
             :project-id="project?.id" :projects="projectIndex" :index :selected="state.task" :busy="changing"
-            :revision="snapshot?.revision"
+            :revision="snapshot?.revision" :saved-views="snapshot?.savedViews"
             @select="id => act('selectTask', id)" @locate="id => act('run', 'runLocateInDiagram', id)"
             @status="(tk, st) => act('changeStatus', tk, st)" @switch-mode="m => act('switchView', m)"
             @start-focus="id => act('startFocus', id)" />
-          <TimelineView v-else-if="state.view === 'timeline' && !emptyView" :tasks="visible" :projects="projectIndex" :index
+          <TimelineView v-else-if="state.view === 'timeline' && !emptyView" ref="timeline" :tasks="visible" :projects="projectIndex" :index
             :selected="state.task" :busy="changing"
             :save-details="(tk, d) => actAsync('saveTaskDetails', tk, d)"
             @select="id => act('selectTask', id)" @locate="id => act('run', 'runLocateInDiagram', id)" />
           <OutlineView v-else-if="state.view === 'outline' && !emptyView" ref="outline"
-            :graph :index :projects="projectIndex" :visible-tasks="filtering ? visible : undefined"
+            :graph :index :projects="projectIndex" :all-tasks="allTasks" :visible-tasks="filtering ? visible : undefined"
             :selected="state.task" :busy="changing" :single-key-shortcuts="preferences.singleKeyShortcuts"
             :create="(b, p) => actAsync('saveNewTasks', b, p)"
-            :write-task="(tk, m) => actAsync('writeTask', tk, m)"
+            :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
             @select="id => act('pickMindTask', id)" @details="id => act('inspectMindTask', id)"
             @toggle-details="id => act('toggleMindDetails', id)"
             @locate="id => act('run', 'runLocateInDiagram', id)"
-            @status="(tk, st) => act('changeStatus', tk, st)" />
+            @status="(tk, st) => act('changeStatus', tk, st)"
+            @marks="(tk, mk) => act('changeMarks', tk, mk)" />
           <TaskBoard v-else-if="!emptyView" ref="board" :key="project?.id ?? 0" :tasks="visible" :all-tasks="allTasks" :projects="projectIndex" :project-id="project?.id" :index :selected="state.task" :busy="changing"
             :card-font-size="preferences.cardFontSize" :single-key-shortcuts="preferences.singleKeyShortcuts"
             :write-task="(tk, m) => actAsync('writeTask', tk, m)" :refresh
@@ -494,8 +549,10 @@ onUnmounted(() => { if (editor.value?.type === 'task') editor.value.draft.releas
           </Transition>
         </div>
       </div>
-      <FocusTimerPill v-if="focusTask" :task="focusTask" :busy="changing" :inspecting="Boolean(showInspector)"
-        @close="act('closeFocus')" @logged="res => act('handleFocusLogged', res)" @jump-task="id => act('jumpToTask', id)" />
+      <Transition name="focus-pill" @before-leave="hideLeavingPanel">
+        <FocusTimerPill v-if="focusTask" :task="focusTask" :busy="changing" :inspecting="Boolean(showInspector)"
+          @close="act('closeFocus')" @logged="res => act('handleFocusLogged', res)" @jump-task="id => act('jumpToTask', id)" />
+      </Transition>
       <WorkspaceNotice v-if="toast !== undefined" :feedback="toast" :changing :offset-for-focus="Boolean(focusTask)" @dismiss="toast = null" @replay="c => act('replayTaskChange', c)" />
     </main>
 

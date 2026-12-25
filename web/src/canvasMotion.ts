@@ -4,12 +4,26 @@ import { pendingLinkDash } from './canvasLinks.ts'
 import type { FlowLink, LineStyle, MindNode, MindScene } from './outline.ts'
 import type { Box, Point } from './layout.ts'
 
-export interface Ghost { node: MindNode; x: number; y: number; opacity: number; exitX: number }
+export interface Ghost { node: MindNode; x: number; y: number; opacity: number; exitX: number; exitY?: number }
 export type PaintedLink = FlowLink & { opacity?: number }
 
 type DepartingLink = { link: FlowLink; gap: number; columnRight: number }
 
-const entryPose = (node: MindNode): Point => ({ x: node.x-22, y: node.y+8 })
+function entryPose(node: MindNode): Point {
+  if (node.side === 'left') return { x: node.x + 22, y: node.y + 8 }
+  if (node.side === 'down') return { x: node.x, y: node.y - 22 }
+  return { x: node.x - 22, y: node.y + 8 }
+}
+function delayedEntryPose(node: MindNode): Point {
+  if (node.side === 'left') return { x: node.x + 14, y: node.y }
+  if (node.side === 'down') return { x: node.x, y: node.y - 14 }
+  return { x: node.x - 14, y: node.y }
+}
+function exitTarget(node: MindNode, point: Point): { exitX: number; exitY: number } {
+  if (node.side === 'left') return { exitX: point.x + 24, exitY: point.y }
+  if (node.side === 'down') return { exitX: point.x, exitY: point.y - 24 }
+  return { exitX: point.x - 24, exitY: point.y }
+}
 const exitEnd = .37
 
 function easeBetween(progress: number, start: number, end: number) {
@@ -70,7 +84,7 @@ export function planCanvasMotion(previous: MindScene, next: MindScene, box: Box,
     if (next.nodes.has(ghost.node.topic.key) || ghost.opacity <= 0) continue
     const point = rebase(ghost)
     if (!intersects({ ...ghost.node, ...point }, box)) continue
-    removed.push({ ...ghost, ...point, exitX: ghost.exitX+offset.x })
+    removed.push({ ...ghost, ...point, exitX: ghost.exitX+offset.x, exitY: (ghost.exitY ?? ghost.y)+offset.y })
   }
   for (const node of departing) {
     if (removed.length === limit) break
@@ -79,7 +93,8 @@ export function planCanvasMotion(previous: MindScene, next: MindScene, box: Box,
     const alpha = live.faded?.get(key) ?? 1
     if (alpha <= 0) continue
     const point = rebase(live.poses?.get(key) ?? node)
-    removed.push({ node, ...point, opacity: alpha, exitX: point.x-24 })
+    const target = exitTarget(node, point)
+    removed.push({ node, ...point, opacity: alpha, exitX: target.exitX, exitY: target.exitY })
   }
   if (!from.size && !entries.size && !removed.length && !layoutChanged) return
 
@@ -92,7 +107,7 @@ export function planCanvasMotion(previous: MindScene, next: MindScene, box: Box,
     for (const [key, start] of from) {
       if (!arrivingKeys.has(key)) occupied.push(sweptBox(next.nodes.get(key)!, start))
     }
-    const exits = removed.map(ghost => sweptBox(ghost.node, ghost, { x: ghost.exitX, y: ghost.y }))
+    const exits = removed.map(ghost => sweptBox(ghost.node, ghost, { x: ghost.exitX, y: ghost.exitY ?? ghost.y }))
     waitForExits = occupied.some(box => exits.some(exit => intersects(box, exit)))
     for (const node of arrivals) {
       const key = node.topic.key
@@ -101,7 +116,7 @@ export function planCanvasMotion(previous: MindScene, next: MindScene, box: Box,
       // Completed summaries already wait for departures, and only need a later reveal when a row is still moving.
       const crossesExit = !node.completed && exits.some(box => intersects(path, box))
       if (!previous.foldedTasks?.has(key) && !crossesCard && !crossesExit) continue
-      from.set(key, { x: node.x-14, y: node.y })
+      from.set(key, delayedEntryPose(node))
       entries.set(key, 0)
       delayedEntries.add(key)
     }
@@ -122,7 +137,7 @@ export function planCanvasMotion(previous: MindScene, next: MindScene, box: Box,
   const departingLinks = layoutChanged ? [] : live.departingLinks?.filter(({ link }) => hasDepartingEnd(link)).slice(0, limit) ?? []
   if (!layoutChanged && removedKeys.size && departingLinks.length < limit) {
     const links = visibleLinks(previous.links, oldBox, hasDepartingEnd, limit - departingLinks.length)
-    for (const link of links) departingLinks.push({ link, gap: previous.gap, columnRight: previous.columns[link.from.rank].right })
+    for (const link of links) departingLinks.push({ link, gap: previous.gap, columnRight: previous.columns[link.from.rank]?.right ?? (link.from.x + link.from.width) })
   }
   const oldLinks = layoutChanged ? visibleLinks(previous.links, oldBox) : []
   const links = next.links.length > limit ? visibleLinks(next.links, box) : undefined
@@ -142,13 +157,40 @@ export function beginCanvasMotion(plan: CanvasMotionPlan, duration: number, now 
   return { ...plan, startedAt: now, lastFrame: now, elapsed: 0, duration }
 }
 
+function routeLeftLink(from: Box, to: Box, gap: number): Point[] {
+  const start: Point = { x: from.x - 2, y: from.y + from.height / 2 }
+  const end: Point = { x: to.x + to.width + 2, y: to.y + to.height / 2 }
+  if (Math.abs(start.y - end.y) < .1) return [start, end]
+  const midX = Math.max(end.x + 5, Math.min((start.x + end.x) / 2, from.x - gap * .36))
+  return [start, { x: midX, y: start.y }, { x: midX, y: end.y }, end]
+}
+
+function routeDownLink(from: Box, to: Box): Point[] {
+  const start: Point = { x: from.x + from.width / 2, y: from.y + from.height + 2 }
+  const end: Point = { x: to.x + to.width / 2, y: to.y - 2 }
+  if (Math.abs(start.x - end.x) < .5) return [start, end]
+  const midY = start.y + (end.y - start.y) / 2
+  return [start, { x: start.x, y: midY }, { x: end.x, y: midY }, end]
+}
+
 function projectedLink(link: FlowLink, from: Box, to: Box, opacity: number, gap: number, columnRight: number): PaintedLink | undefined {
+  if (opacity <= 0) return
+  if (link.to.side === 'down') {
+    const space = to.y - (from.y + from.height) - 9
+    if (space <= 0) return
+    return { ...link, points: routeDownLink(from, to), opacity: opacity * Math.min(1, space / 12) }
+  }
+  if (link.to.side === 'left' || (link.from.side === 'center' && to.x + to.width <= from.x)) {
+    const space = from.x - (to.x + to.width) - 9
+    if (space <= 0) return
+    return { ...link, points: routeLeftLink(from, to, gap), opacity: opacity * Math.min(1, space / 12) }
+  }
   // Shorten and fade the line as the two cards meet.
   const space = to.x - from.x - from.width - 9
-  if (space <= 0 || opacity <= 0) return
+  if (space <= 0) return
   return {
     ...link,
-    points: routeLink(from, to, link.to.rank-link.from.rank, gap, columnRight+from.x-link.from.x),
+    points: routeLink(from, to, Math.max(1, link.to.rank-link.from.rank), gap, columnRight+from.x-link.from.x),
     opacity: opacity*Math.min(1, space/12),
   }
 }
@@ -164,7 +206,7 @@ export function movingLinks(links: FlowLink[], scene: MindScene, poses: Readonly
     const opacity = Math.min(faded?.get(fromKey) ?? 1, faded?.get(toKey) ?? 1)
     if (!start && !end && opacity === 1) { result.push(link); continue }
     const painted = projectedLink(link, { ...link.from, ...start }, { ...link.to, ...end },
-      opacity, scene.gap, scene.columns[link.from.rank].right)
+      opacity, scene.gap, scene.columns[link.from.rank]?.right ?? (link.from.x + link.from.width))
     if (painted) result.push(painted)
   }
   return result
@@ -205,6 +247,14 @@ export function paintLeavingLinks(ctx: CanvasRenderingContext2D, motion: Running
   }
   if (motion.layoutChanged) ctx.globalAlpha = Math.min(1, .25+progress/.55)
   paint(departingLinksInMotion(motion, scene, poses, faded, ghosts), box)
+}
+
+function defaultPulseColor(): string {
+  if (typeof document !== 'undefined' && typeof getComputedStyle === 'function' && document.documentElement) {
+    const token = getComputedStyle(document.documentElement).getPropertyValue('--ui-ink-pulse').trim()
+    if (token) return token
+  }
+  return '#dce7f7'
 }
 
 function tintAlpha(color: string, alpha: number) {
@@ -269,7 +319,7 @@ export function paintTracePulse(
   position: (node: MindNode) => Point,
   view: Box,
   elapsed: number,
-  color = '#dce7f7',
+  color = defaultPulseColor(),
 ) {
   const duration = 620
   if (elapsed >= duration) return false
@@ -287,7 +337,7 @@ export function paintFlowStream(
   position: (node: MindNode) => Point,
   view: Box,
   elapsed: number,
-  color = '#dce7f7',
+  color = defaultPulseColor(),
 ) {
   const duration = 460
   if (elapsed >= duration) return false
@@ -299,15 +349,15 @@ export function paintFlowStream(
 }
 
 const fireworkParticles: readonly [dx: number, dy: number, color: string, delay: number][] = [
-  [-28, 12, '#5aa37e', 0],
-  [-18, 22, '#6e95d4', 20],
-  [-8, 28, '#9b89cc', 10],
-  [0, 30, '#5aa37e', 0],
-  [9, 27, '#d9a86c', 25],
-  [19, 21, '#6e95d4', 15],
-  [29, 11, '#5aa37e', 5],
-  [-13, 14, '#d9a86c', 30],
-  [14, 13, '#9b89cc', 20],
+  [-28, 12, 'var(--ui-done)', 0],
+  [-18, 22, 'var(--ui-doing)', 20],
+  [-8, 28, 'var(--ui-review)', 10],
+  [0, 30, 'var(--ui-done)', 0],
+  [9, 27, 'var(--ui-waiting)', 25],
+  [19, 21, 'var(--ui-doing)', 15],
+  [29, 11, 'var(--ui-done)', 5],
+  [-13, 14, 'var(--ui-waiting)', 30],
+  [14, 13, 'var(--ui-review)', 20],
 ]
 
 export function celebrateCompletion(card: Element) {
@@ -325,8 +375,18 @@ export function celebrateCompletion(card: Element) {
     sparks.append?.(dot)
   }
   card.append(sparks)
-  const clear = () => sparks.remove()
-  sparks.addEventListener('animationend', clear, { once: true })
+  let cleared = false
+  const clear = () => {
+    if (cleared) return
+    cleared = true
+    sparks.removeEventListener?.('animationend', onEnd)
+    sparks.remove()
+  }
+  const onEnd = (event?: Event) => {
+    if (event && event.target !== sparks) return
+    clear()
+  }
+  sparks.addEventListener('animationend', onEnd)
   window.setTimeout(clear, 620)
 }
 
@@ -377,6 +437,7 @@ export function stepCanvasMotion(motion: RunningCanvasMotion, scene: MindScene, 
   const ghosts = exit === 1 ? [] : motion.removed.map(ghost => ({
     ...ghost, opacity: ghost.opacity*(1-exit),
     x: ghost.x+(ghost.exitX-ghost.x)*exit,
+    y: ghost.exitY !== undefined ? ghost.y+(ghost.exitY-ghost.y)*exit : ghost.y,
   }))
   return { poses, faded, ghosts }
 }

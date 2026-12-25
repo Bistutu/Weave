@@ -80,7 +80,7 @@ flowchart LR
 
 - **协议修订**：当前通过 `go-sdk v1.3.1` 协商 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`（`2026-07-28` 计划在后续 SDK 升级中支持）。
 - **结构化自恢复错误**：HTTP 与 MCP `isError: true` 均返回 `{ error, code, status, retryable, recoveryHint, details }`，便于 Agent 对 `version_conflict`、`lease_conflict`、`lease_ownership_mismatch`、`invalid_run_state` 精确决策。
-- **256 步 SSE 环形缓冲流式同步**：连续写入实时推送到 Weave 画布，无需整库重载。
+- **4096 步 SSE 环形缓冲流式同步**：连续写入实时推送到 Weave 画布，无需整库重载。
 - **一键人工审批（`task_runs`）**：在 `待验收` 任务详情中审阅证据后点击 **通过验收**（标记完成并自动解除下游阻塞）或 **打回修改**（附批注退回进行中）；终态 run 不可被覆盖。
 - **随时一键回滚**：每次 Agent 写入前都在 **任务详情 → 历史** 自动留存完整快照。
 

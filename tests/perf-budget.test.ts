@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { test } from 'node:test'
-import { hitTestLodNode, lodZoomThreshold, paintLodNodes } from '../web/src/canvasLod.ts'
+import { hitTestLodNode, lodZoomThreshold, paintLodNodes, paintLodOverlay } from '../web/src/canvasLod.ts'
 import type { LodPalette } from '../web/src/canvasLod.ts'
 import { layoutFlexTree } from '../web/src/flextree.ts'
 import type { FlexTreeInput } from '../web/src/flextree.ts'
@@ -100,7 +100,7 @@ test('5,000-task flextree layout finishes within budget with zero overlaps', () 
   }
 })
 
-test('5,000-task outline + canvasLod at zoom=0.25 suppresses DOM cards and computes LOD primitives cleanly', () => {
+test('5,000-task outline + canvasLod at zoom=0.25 uses placeholder bars and zoom=0.45 draws readable text', () => {
   const { projects, tasks } = generateTreeTasks(5000)
   const idx = indexTasks(tasks)
   const graph = outline(projects, tasks)
@@ -128,6 +128,7 @@ test('5,000-task outline + canvasLod at zoom=0.25 suppresses DOM cards and compu
     let fills = 0
     let strokes = 0
     let rects = 0
+    let strokeRects = 0
     let texts = 0
     const ctx = {
       font: '', fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1,
@@ -137,6 +138,7 @@ test('5,000-task outline + canvasLod at zoom=0.25 suppresses DOM cards and compu
       fill() { fills++ },
       stroke() { strokes++ },
       fillRect() { rects++ },
+      strokeRect() { strokeRects++ },
       fillText() { texts++ },
     } as unknown as CanvasRenderingContext2D
 
@@ -156,15 +158,92 @@ test('5,000-task outline + canvasLod at zoom=0.25 suppresses DOM cards and compu
       tracedNodes: new Set([topicKey(2)]),
     })
 
-    assert.ok(fills > 0, 'LOD should paint rounded card fills')
-    assert.ok(strokes > 0, 'LOD should paint card borders')
-    assert.ok(rects > 0, 'LOD should paint status stripes and text/progress bars')
-    assert.ok(texts > 0, 'LOD at zoom=0.25 with 14px font (3.5px screen font) renders readable labels')
+    assert.ok(fills > 0, 'LOD at zoom=0.25 should paint rounded card fills')
+    assert.equal(strokes, 0, 'LOD at zoom=0.25 skips hairline base borders on tiny sub-threshold cards')
+    assert.ok(rects > 0, 'LOD at zoom=0.25 paints status stripes and placeholder text bars')
+    assert.equal(texts, 0, 'LOD at zoom=0.25 (3.5px < 6px) renders placeholder bars instead of illegible fillText')
     assert.ok(fills < 500, `LOD viewport culling should paint only visible slice, painted ${fills}`)
 
+    // At zoom=0.45 with 14px font (6.3px >= 6px), readable labels and card borders render cleanly.
+    fills = strokes = rects = strokeRects = texts = 0
+    paintLodNodes(ctx, scene, viewportBox, idx, palette, {
+      zoom: 0.45,
+      density: 2,
+      cardFontSize: 14,
+    })
+    assert.ok(fills > 0 && strokes > 0 && texts > 0, 'LOD at zoom=0.45 (6.3px >= 6px) renders borders and readable labels')
+
+    // Below 1.5px screen corner radius (zoom=0.12 => 0.96px), cards switch to fast fillRect with zero Path2D fills.
+    fills = strokes = rects = strokeRects = texts = 0
+    paintLodNodes(ctx, scene, viewportBox, idx, palette, {
+      zoom: 0.12,
+      density: 1,
+      cardFontSize: 14,
+    })
+    assert.equal(fills, 0, 'LOD below 1.5px screen corner radius should use fillRect instead of Path2D')
+    assert.ok(rects > 0)
+
+    // O(1) overlay selection ring paints only active/traced nodes without touching base cards.
     const sampleNode = scene.nodes.get(topicKey(1))!
+    fills = strokes = rects = strokeRects = texts = 0
+    paintLodOverlay(ctx, scene, { x: sampleNode.x - 100, y: sampleNode.y - 100, width: 600, height: 400 }, idx, palette, {
+      zoom,
+      density: 2,
+      activeKey: sampleNode.topic.key,
+      tracedNodes: new Set([topicKey(2)]),
+    })
+    assert.equal(fills, 1, 'paintLodOverlay fills only the active selection tint')
+    assert.ok(strokes >= 1 && strokes <= 2, 'paintLodOverlay strokes only active/traced nodes')
+
     const hit = hitTestLodNode(scene, { x: sampleNode.x + 12, y: sampleNode.y + 12 })
     assert.equal(hit?.topic.key, sampleNode.topic.key)
+  } finally {
+    globalThis.Path2D = prevPath2D
+  }
+})
+
+test('10,000-node zoomed-out canvasLod paint stays fast with zero fillText and minimal state changes', () => {
+  const { projects, tasks } = generateTreeTasks(10_000)
+  const idx = indexTasks(tasks)
+  const scene = layoutOutline(outline(projects, tasks), new Set(), { index: idx })
+  const prevPath2D = globalThis.Path2D
+  class FastPath2D { moveTo() {} arcTo() {} closePath() {} }
+  globalThis.Path2D = FastPath2D as unknown as typeof Path2D
+  try {
+    let alphaSets = 0
+    let texts = 0
+    let fillRects = 0
+    const ctx = {
+      font: '', fillStyle: '', strokeStyle: '', lineWidth: 1, textBaseline: '', textAlign: '',
+      _alpha: 1,
+      get globalAlpha() { return this._alpha },
+      set globalAlpha(v: number) { alphaSets++; this._alpha = v },
+      save() {}, restore() {}, fill() {}, stroke() {},
+      fillRect() { fillRects++ }, strokeRect() {}, fillText() { texts++ },
+    } as unknown as CanvasRenderingContext2D
+    const palette: LodPalette = {
+      surface: { todo: '#f4f5f6', doing: '#e8f2fd', waiting: '#fdf8ee', review: '#f6f3fb', done: '#eef8f1', blocked: '#fdf2f0' },
+      accent: { todo: '#606972', doing: '#1d63b8', waiting: '#9a6718', review: '#67509d', done: '#26744c', blocked: '#b54333' },
+      contextSurface: '#fafafa', contextInk: '#888', ink: '#232a2e', doneTitle: '#315641',
+      muted: '#5c6870', line: '#e3e8e8', brand: '#324e78', selection: '#e8effa', font: 'system-ui',
+    }
+    const wholeScene = { x: 0, y: 0, width: scene.width, height: scene.height }
+    // Warm up JIT, then measure best of 3 runs to filter GC and coverage spikes.
+    paintLodNodes(ctx, scene, wholeScene, idx, palette, { zoom: 0.25, density: 2, cardFontSize: 14 })
+    let bestMs = Infinity
+    for (let run = 0; run < 3; run++) {
+      alphaSets = texts = fillRects = 0
+      const start = performance.now()
+      paintLodNodes(ctx, scene, wholeScene, idx, palette, { zoom: 0.25, density: 2, cardFontSize: 14 })
+      const elapsedMs = performance.now() - start
+      if (elapsedMs < bestMs) bestMs = elapsedMs
+    }
+    const coverageMode = process.execArgv.includes('--experimental-test-coverage')
+    const budgetMs = process.env.CI || coverageMode ? 100 : 30
+    assert.equal(texts, 0)
+    assert.ok(fillRects >= 20_000, 'draws stripes and placeholder bars for all 10k nodes')
+    assert.ok(alphaSets <= 4, `expected batched globalAlpha updates <= 4, got ${alphaSets}`)
+    assert.ok(bestMs < budgetMs, `10k full-scene LOD paint took ${bestMs.toFixed(2)}ms (budget < ${budgetMs}ms)`)
   } finally {
     globalThis.Path2D = prevPath2D
   }

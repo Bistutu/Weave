@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,18 +20,73 @@ type syncStateController struct {
 	mu            sync.Mutex
 	memCfg        *weavesync.Config
 	syncBusy      sync.Mutex
+	rawSig        [sha256.Size]byte
+	hasRawAdapter bool
+	rawAdapter    weavesync.FileAdapter
 	encPassphrase string
 	encAdapter    *weavesync.EncryptedAdapter
 }
 
-func (c *syncStateController) buildAdapter(cfg weavesync.Config) (weavesync.FileAdapter, error) {
-	rawCfg := cfg
-	rawCfg.Encrypted = false
-	rawCfg.Passphrase = ""
-	rawAdapter, err := weavesync.NewAdapterFromConfig(rawCfg)
-	if err != nil {
-		return nil, err
+func syncRawConfigSignature(cfg weavesync.Config) [sha256.Size]byte {
+	pathStyle := true
+	if cfg.S3PathStyle != nil {
+		pathStyle = *cfg.S3PathStyle
 	}
+	h := sha256.New()
+	writePart := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	writePart(cfg.Provider)
+	writePart(cfg.LocalDir)
+	writePart(cfg.WebDAVURL)
+	writePart(cfg.WebDAVUsername)
+	writePart(cfg.WebDAVPassword)
+	writePart(cfg.WebDAVToken)
+	writePart(cfg.S3Endpoint)
+	writePart(cfg.S3Region)
+	writePart(cfg.S3Bucket)
+	writePart(cfg.S3Prefix)
+	writePart(cfg.S3AccessKey)
+	writePart(cfg.S3SecretKey)
+	if pathStyle {
+		writePart("1")
+	} else {
+		writePart("0")
+	}
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return sum
+}
+
+func (c *syncStateController) buildAdapter(cfg weavesync.Config) (weavesync.FileAdapter, error) {
+	sig := syncRawConfigSignature(cfg)
+
+	c.mu.Lock()
+	var rawAdapter weavesync.FileAdapter
+	rawChanged := false
+	if c.hasRawAdapter && c.rawSig == sig && c.rawAdapter != nil {
+		rawAdapter = c.rawAdapter
+	}
+	c.mu.Unlock()
+
+	if rawAdapter == nil {
+		rawCfg := cfg
+		rawCfg.Encrypted = false
+		rawCfg.Passphrase = ""
+		built, err := weavesync.NewAdapterFromConfig(rawCfg)
+		if err != nil {
+			return nil, err
+		}
+		rawAdapter = built
+		rawChanged = true
+		c.mu.Lock()
+		c.rawSig = sig
+		c.rawAdapter = rawAdapter
+		c.hasRawAdapter = true
+		c.mu.Unlock()
+	}
+
 	if !cfg.Encrypted {
 		c.mu.Lock()
 		c.encPassphrase = ""
@@ -41,7 +97,9 @@ func (c *syncStateController) buildAdapter(cfg weavesync.Config) (weavesync.File
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.encAdapter != nil && c.encPassphrase == cfg.Passphrase {
-		c.encAdapter.SwapInner(rawAdapter)
+		if rawChanged || c.encAdapter.Inner() != rawAdapter {
+			c.encAdapter.SwapInner(rawAdapter)
+		}
 		return c.encAdapter, nil
 	}
 	enc, err := weavesync.NewEncryptedAdapter(rawAdapter, cfg.Passphrase)
@@ -55,6 +113,9 @@ func (c *syncStateController) buildAdapter(cfg weavesync.Config) (weavesync.File
 
 func (c *syncStateController) invalidateEncCache() {
 	c.mu.Lock()
+	c.rawSig = [sha256.Size]byte{}
+	c.hasRawAdapter = false
+	c.rawAdapter = nil
 	c.encPassphrase = ""
 	c.encAdapter = nil
 	c.mu.Unlock()
@@ -80,6 +141,12 @@ func (c *syncStateController) loadConfig(store *workspace.Store) (*weavesync.Con
 func (c *syncStateController) saveConfig(store *workspace.Store, cfg weavesync.Config) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	nextSig := syncRawConfigSignature(cfg)
+	if !c.hasRawAdapter || c.rawSig != nextSig {
+		c.rawSig = [sha256.Size]byte{}
+		c.hasRawAdapter = false
+		c.rawAdapter = nil
+	}
 	if !cfg.Encrypted || c.encPassphrase != cfg.Passphrase {
 		c.encPassphrase = ""
 		c.encAdapter = nil
@@ -97,6 +164,9 @@ func (c *syncStateController) deleteConfig(store *workspace.Store) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.memCfg = nil
+	c.rawSig = [sha256.Size]byte{}
+	c.hasRawAdapter = false
+	c.rawAdapter = nil
 	c.encPassphrase = ""
 	c.encAdapter = nil
 	if store.DBPath() == "" {

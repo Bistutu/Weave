@@ -8,7 +8,9 @@ import type { FlowLink, LineStyle } from './outline'
 const inkBleed = 8
 type InkLink = Pick<FlowLink, 'style' | 'points'>
 type Segment = { level: number; start: number; end: number }
-type EdgeInk = { horizontal: Segment[]; vertical: Segment[]; tips: Point[] }
+type TipDir = 'left' | 'down' | 'up'
+type InkTip = Point & { dir?: TipDir }
+type EdgeInk = { horizontal: Segment[]; vertical: Segment[]; tips: InkTip[] }
 const denseInkByLinks = new WeakMap<readonly InkLink[], ReadonlyMap<LineStyle, EdgeInk>>()
 
 export function zoomInkTransform(raster: CameraFrame, visible: CameraFrame, shift: Point, scale: number) {
@@ -48,14 +50,14 @@ function mergeSegments(segments: Segment[]) {
   segments.length = used
 }
 
-function dedupTips(tips: Point[]): Point[] {
+function dedupTips(tips: InkTip[]): InkTip[] {
   if (tips.length <= 1) return tips
-  tips.sort((a, b) => a.y - b.y || a.x - b.x)
+  tips.sort((a, b) => a.y - b.y || a.x - b.x || (a.dir ?? '').localeCompare(b.dir ?? ''))
   let used = 1
   for (let i = 1; i < tips.length; i++) {
     const prev = tips[used - 1]
     const cur = tips[i]
-    if (cur.y !== prev.y || cur.x !== prev.x) tips[used++] = cur
+    if (cur.y !== prev.y || cur.x !== prev.x || cur.dir !== prev.dir) tips[used++] = cur
   }
   tips.length = used
   return tips
@@ -75,14 +77,33 @@ export function denseLinkInk(links: readonly InkLink[], initialView?: Box) {
     const lastIdx = points.length - 1
     for (let i = 1; i < points.length; i++) {
       const from = points[i - 1], to = points[i]
+      const trim = i === lastIdx ? 5 : 0
       if (from.y === to.y) {
-        const end = to.x - (i === lastIdx ? 5 : 0)
-        if (end > from.x) group.horizontal.push({ level: from.y, start: from.x, end })
+        if (to.x >= from.x) {
+          const end = to.x - trim
+          if (end > from.x) group.horizontal.push({ level: from.y, start: from.x, end })
+        } else {
+          const start = to.x + trim
+          if (from.x > start) group.horizontal.push({ level: from.y, start, end: from.x })
+        }
+      } else if (to.y >= from.y) {
+        const end = to.y - trim
+        if (end > from.y) group.vertical.push({ level: from.x, start: from.y, end })
       } else {
-        group.vertical.push({ level: from.x, start: from.y < to.y ? from.y : to.y, end: from.y > to.y ? from.y : to.y })
+        const start = to.y + trim
+        if (from.y > start) group.vertical.push({ level: from.x, start, end: from.y })
       }
     }
-    if (lastIdx >= 0) group.tips.push(points[lastIdx])
+    if (lastIdx >= 0) {
+      const end = points[lastIdx]
+      const prev = lastIdx > 0 ? points[lastIdx - 1] : undefined
+      const dx = prev ? end.x - prev.x : 1
+      const dy = prev ? end.y - prev.y : 0
+      let dir: TipDir | undefined
+      if (Math.abs(dy) > Math.abs(dx)) dir = dy < 0 ? 'up' : 'down'
+      else if (dx < 0) dir = 'left'
+      group.tips.push(dir ? { x: end.x, y: end.y, dir } : { x: end.x, y: end.y })
+    }
   }
   for (const group of byStyle.values()) {
     mergeSegments(group.horizontal)
@@ -119,9 +140,16 @@ export function paintDenseInk(ctx: CanvasRenderingContext2D, links: readonly Ink
     const arrows = new Path2D()
     appendInkSegments(lines, horizontal, box)
     appendInkSegments(lines, vertical, box, true)
-    const fromTip = firstAtOrAfter(tips, box.y, tip => tip.y)
-    for (let i = fromTip; i < tips.length && tips[i].y <= bottom; i++) {
-      if (tips[i].x >= box.x && tips[i].x <= right+6) appendInkArrow(arrows, tips[i])
+    const fromTip = firstAtOrAfter(tips, box.y - 6, tip => tip.y)
+    for (let i = fromTip; i < tips.length && tips[i].y <= bottom + 6; i++) {
+      const tip = tips[i]
+      if (tip.x >= box.x - 6 && tip.x <= right + 6) {
+        const prev = tip.dir === 'left' ? { x: tip.x + 1, y: tip.y }
+          : tip.dir === 'down' ? { x: tip.x, y: tip.y - 1 }
+          : tip.dir === 'up' ? { x: tip.x, y: tip.y + 1 }
+          : undefined
+        appendInkArrow(arrows, tip, prev)
+      }
     }
     paintGroup(ctx, style, lines, arrows)
   }

@@ -28,6 +28,7 @@ export interface Outline {
   filtered: boolean
   projectTasks?: Task[]
   structureRev?: number
+  geometryRev?: number
   contentRev?: number
 }
 export interface OutlineOptions {
@@ -41,8 +42,10 @@ interface OutlineCacheMeta {
   projectId?: number
   branch?: number | null
   structureRev?: number
+  geometryRev?: number
   contentRev?: number
   tasksRef?: readonly Task[]
+  projectTaskIndices?: Map<number, number>
 }
 
 const outlineMeta = new WeakMap<Outline, OutlineCacheMeta>()
@@ -135,25 +138,36 @@ export function scopedOutline(
         sameProjectRefs(meta.projects, projects)) {
       if (meta.tasksRef === tasks) return previous
       const delta = getIndexChangedTasks(index)
-      if (delta && meta.contentRev !== undefined && meta.contentRev === index.contentRev) {
-        return previous
-      }
       if (delta && delta.removed.length === 0) {
         let updated = false
+        let updatedInProject: Task[] | undefined
         for (const task of delta.changed) {
           const tTopic = previous.topics.get(topicKey(task.id))
           if (!tTopic || tTopic.task === task) continue
           tTopic.task = task
           tTopic.title = task.title
           updated = true
+          if (previous.projectTasks) (updatedInProject ??= []).push(task)
         }
-        const nextProjectTasks = previous.projectTasks && updated
-          ? previous.projectTasks.map(item => index.tasks.get(item.id) ?? item)
-          : previous.projectTasks
         if (!updated) {
           meta.tasksRef = tasks
+          meta.geometryRev = index.geometryRev
           meta.contentRev = index.contentRev
           return previous
+        }
+        let nextProjectTasks = previous.projectTasks
+        if (previous.projectTasks && updatedInProject) {
+          let indices = meta.projectTaskIndices
+          if (!indices) {
+            indices = new Map<number, number>()
+            for (let i = 0; i < previous.projectTasks.length; i++) indices.set(previous.projectTasks[i].id, i)
+            meta.projectTaskIndices = indices
+          }
+          nextProjectTasks = previous.projectTasks.slice()
+          for (const task of updatedInProject) {
+            const idx = indices.get(task.id)
+            if (idx !== undefined) nextProjectTasks[idx] = task
+          }
         }
         const nextOutline: Outline = {
           root: previous.root,
@@ -161,6 +175,7 @@ export function scopedOutline(
           filtered: false,
           ...(nextProjectTasks ? { projectTasks: nextProjectTasks } : {}),
           structureRev: index.structureRev,
+          geometryRev: index.geometryRev,
           contentRev: index.contentRev,
         }
         outlineMeta.set(nextOutline, {
@@ -168,8 +183,10 @@ export function scopedOutline(
           projectId: options.projectId,
           branch: options.branch,
           structureRev: index.structureRev,
+          geometryRev: index.geometryRev,
           contentRev: index.contentRev,
           tasksRef: tasks,
+          projectTaskIndices: meta.projectTaskIndices,
         })
         return nextOutline
       }
@@ -183,10 +200,11 @@ export function scopedOutline(
     const result = outline(projects, tasks, options)
     if (index) {
       result.structureRev = index.structureRev
+      result.geometryRev = index.geometryRev
       result.contentRev = index.contentRev
       outlineMeta.set(result, {
         projects, projectId: options.projectId, branch: options.branch,
-        structureRev: index.structureRev, contentRev: index.contentRev, tasksRef: tasks,
+        structureRev: index.structureRev, geometryRev: index.geometryRev, contentRev: index.contentRev, tasksRef: tasks,
       })
     }
     return result
@@ -200,10 +218,11 @@ export function scopedOutline(
   const result: Outline = { ...outline([project], scoped, options), projectTasks: scoped }
   if (index) {
     result.structureRev = index.structureRev
+    result.geometryRev = index.geometryRev
     result.contentRev = index.contentRev
     outlineMeta.set(result, {
       projects, projectId: options.projectId, branch: options.branch,
-      structureRev: index.structureRev, contentRev: index.contentRev, tasksRef: tasks,
+      structureRev: index.structureRev, geometryRev: index.geometryRev, contentRev: index.contentRev, tasksRef: tasks,
     })
   }
   return result
@@ -285,34 +304,12 @@ export function outlineSpacing(viewport: number): OutlineSpacing {
   return viewport <= 600 ? compactSpacing : regularSpacing
 }
 
-export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, options: {
-  viewport?: number
-  spacing?: OutlineSpacing
-  layout?: FlowLayout
-  mindAlign?: MindAlign
-  mindLayout?: MindLayout
-  flextree?: (roots: readonly FlexTreeInput[], rowGap: number, startY: number) => Map<string, number>
-  extraLayout?: (scene: MindScene, mode: Exclude<MindLayout, 'right'>) => MindScene
-  index?: TaskIndex
-  completed?: ReadonlySet<number>
-  cardSize?: CardSize
-  cardWidth?: number | null
-  cardHeight?: number | null
-  cardFontSize?: number
-  hideProjectHeading?: boolean
-} = {}): MindScene {
-  const { viewport = 1280, layout = 'mind', index, cardSize = 'compact', hideProjectHeading = false } = options
-  const completed = options.completed ?? index?.completed
-  const cardWidth = options.cardWidth ?? defaultCardWidth(cardSize)
-  const cardHeight = options.cardHeight ?? defaultCardHeight(options.cardFontSize ?? 14)
-  const { margin, gap } = options.spacing ?? outlineSpacing(viewport)
+function computeOutlineStatus(
+  graph: Outline,
+  index?: TaskIndex,
+  completed?: Readonly<{ has(id: number): boolean }>,
+) {
   const rootTopic = graph.topics.get(graph.root)!
-  const nodes = new Map<string, MindNode>()
-  const headings: MindNode[] = []
-  const expanded = (key: string) => graph.filtered || !collapsed.has(key) || (key === graph.root && !!rootTopic.task)
-  const childrenOf = (topic: Topic) => expanded(topic.key) ? topic.children : []
-  const rootProjects = graph.root === workspaceKey ? childrenOf(rootTopic) : [graph.root]
-  const ranks = new Set<number>()
   const totals = new Map<number, { done: number; count: number }>()
   const done = (task?: Task) => Boolean(task && (completed?.has(task.id) ?? task.status === 'done'))
   for (const { task, context } of graph.topics.values()) {
@@ -355,6 +352,71 @@ export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, op
     }
     if (totalCount > 0) rollups.set(topic.key, { done: doneCount, total: totalCount, blocked: blockedCount })
   }
+  return { totals, rollups, done }
+}
+
+export function refreshOutlineStatus(
+  scene: MindScene,
+  graph: Outline,
+  options: { index?: TaskIndex; completed?: ReadonlySet<number> } = {},
+): MindScene {
+  const completed = options.completed ?? options.index?.completed
+  const { totals, rollups, done } = computeOutlineStatus(graph, options.index, completed)
+  let changed = false
+  for (const heading of scene.headings) {
+    const next = totals.get(heading.topic.projectId) ?? { done: 0, count: 0 }
+    if (heading.progress?.done !== next.done || heading.progress?.count !== next.count) {
+      heading.progress = next
+      changed = true
+    }
+  }
+  for (const node of scene.nodes.values()) {
+    if (node.rank < 0) continue
+    const topic = graph.topics.get(node.topic.key) ?? node.topic
+    node.topic = topic
+    const nextDone = done(topic.task)
+    const nextRollup = rollups.get(topic.key)
+    if (node.done !== nextDone) {
+      node.done = nextDone
+      changed = true
+    }
+    if (node.rollup?.done !== nextRollup?.done || node.rollup?.total !== nextRollup?.total || node.rollup?.blocked !== nextRollup?.blocked) {
+      node.rollup = nextRollup
+      changed = true
+    }
+  }
+  return changed ? { ...scene } : scene
+}
+
+export function layoutOutline(graph: Outline, collapsed: ReadonlySet<string>, options: {
+  viewport?: number
+  spacing?: OutlineSpacing
+  layout?: FlowLayout
+  mindAlign?: MindAlign
+  mindLayout?: MindLayout
+  flextree?: (roots: readonly FlexTreeInput[], rowGap: number, startY: number) => Map<string, number>
+  extraLayout?: (scene: MindScene, mode: Exclude<MindLayout, 'right'>) => MindScene
+  index?: TaskIndex
+  completed?: ReadonlySet<number>
+  cardSize?: CardSize
+  cardWidth?: number | null
+  cardHeight?: number | null
+  cardFontSize?: number
+  hideProjectHeading?: boolean
+} = {}): MindScene {
+  const { viewport = 1280, layout = 'mind', index, cardSize = 'compact', hideProjectHeading = false } = options
+  const completed = options.completed ?? index?.completed
+  const cardWidth = options.cardWidth ?? defaultCardWidth(cardSize)
+  const cardHeight = options.cardHeight ?? defaultCardHeight(options.cardFontSize ?? 14)
+  const { margin, gap } = options.spacing ?? outlineSpacing(viewport)
+  const rootTopic = graph.topics.get(graph.root)!
+  const nodes = new Map<string, MindNode>()
+  const headings: MindNode[] = []
+  const expanded = (key: string) => graph.filtered || !collapsed.has(key) || (key === graph.root && !!rootTopic.task)
+  const childrenOf = (topic: Topic) => expanded(topic.key) ? topic.children : []
+  const rootProjects = graph.root === workspaceKey ? childrenOf(rootTopic) : [graph.root]
+  const ranks = new Set<number>()
+  const { totals, rollups, done } = computeOutlineStatus(graph, index, completed)
 
   const lanes = rootProjects.map((key, laneIndex) => {
     const anchor = graph.topics.get(key)!

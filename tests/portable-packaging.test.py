@@ -294,10 +294,65 @@ runpy.run_path(packager, run_name="__main__")
                     self.assertIn(f"{RELEASE} · Windows {label}", guide)
                     self.assertIn("设置 → 数据", guide)
                     self.assertIn("双击 Weave.exe", guide)
+                    self.assertIn("[English Quick Start]", guide)
+                    self.assertIn("parallel-core.exe mcp install", guide)
                     self.assertEqual(archive.read(f"{folder}/THIRD_PARTY_NOTICES.txt"), b"Notices\n")
                     for line in archive.read(f"{folder}/SHA256SUMS").decode("ascii").splitlines():
                         digest, filename = line.split("  ")
                         self.assertEqual(digest, hashlib.sha256(archive.read(f"{folder}/{filename}")).hexdigest())
+
+    def test_prebuilt_web_dist_mode_verifies_presence_and_embedded_assets(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "tools").mkdir()
+            (root / "desktop").mkdir()
+            (root / "sysroot").mkdir()
+            (root / "package.json").write_bytes(METADATA)
+            builder = root / "tools/build-portable.sh"
+            shutil.copyfile(ROOT / "tools/build-portable.sh", builder)
+            shutil.copyfile(ROOT / "tools/verified_frontend.py", root / "tools/verified_frontend.py")
+            script = """#!/bin/sh
+step=${0##*/}
+while [ "$#" -gt 1 ]; do
+    if [ "$1" = -o ]; then
+        cat "$PARALLEL_FAKE_PAYLOAD" > "$2"
+        exit 0
+    fi
+    shift
+done
+exit 1
+"""
+            for step in ("core", "launcher"):
+                path = root / step
+                path.write_text(script)
+                path.chmod(0o755)
+            payload = root / "payload.bin"
+            payload.write_bytes(METADATA + b"".join(FRONTEND.values()))
+            env = {**os.environ, "PARALLEL_CORE_GO": str(root / "core"), "PARALLEL_DESKTOP_GO": str(root / "launcher"),
+                   "PARALLEL_LINUX_SYSROOT": str(root / "sysroot"), "PKG_CONFIG": "/usr/bin/true",
+                   "PARALLEL_FAKE_PAYLOAD": str(payload)}
+
+            # Missing web/dist must fail fast when --skip-frontend-build is requested.
+            missing = subprocess.run(
+                ["/bin/sh", builder, "linux", "arm64", root / "missing-out", "--core-only", "--skip-frontend-build"],
+                env=env, capture_output=True, text=True, timeout=8,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("web/dist/index.html", missing.stderr)
+
+            # With matching web/dist and embedded assets, PARALLEL_PREBUILT_WEB_DIST=1 succeeds without npm.
+            for name, contents in FRONTEND.items():
+                target = root / "web/dist" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(contents)
+            out = root / "ok-out"
+            ok = subprocess.run(
+                ["/bin/sh", builder, "linux", "arm64", out, "--core-only"],
+                env={**env, "PARALLEL_PREBUILT_WEB_DIST": "1"},
+                capture_output=True, text=True, check=True, timeout=8,
+            )
+            self.assertIn("已核对 2 个前端文件", ok.stdout)
+            self.assertEqual((out / "parallel-core").read_bytes(), payload.read_bytes())
 
     def test_rejects_wrong_architecture_missing_resources_and_truncated_files(self):
         cases = [
@@ -327,23 +382,28 @@ runpy.run_path(packager, run_name="__main__")
                 tree = root / "package"
                 PACKAGING["stage_linux"](tree, RELEASE, architecture, launcher, core, "Notices\n")
                 entry_file, = (tree / "usr/share/applications").glob("*.desktop")
-                settings = configparser.ConfigParser()
+                settings = configparser.ConfigParser(interpolation=None)
                 settings.read(entry_file, encoding="utf-8")
                 entry = settings["Desktop Entry"]
                 self.assertEqual(entry["Type"], "Application")
                 self.assertEqual(entry["Name"], "Weave")
                 self.assertFalse(entry.getboolean("Terminal"))
-                self.assertEqual(entry["Exec"], entry["TryExec"])
+                self.assertEqual(entry["Exec"], f'{entry["TryExec"]} %u')
+                self.assertEqual(entry["MimeType"], "x-scheme-handler/weave;")
                 self.assertEqual(entry_file.stem, entry["Icon"])
                 app_host = (ROOT / "desktop/cmd/parallel/main.go").read_text(encoding="utf-8")
                 self.assertIn(f'ApplicationID: "{entry_file.stem}"', app_host)
-                path = tree / entry["Exec"].lstrip("/")
+                path = tree / entry["TryExec"].lstrip("/")
                 for binary, source in ((path, launcher), (path.with_name("parallel-core"), core)):
                     self.assertEqual(binary.read_bytes(), source.read_bytes())
                     self.assertEqual(stat.S_IMODE(binary.stat().st_mode), 0o755)
+                cli_link = tree / "usr/bin/weave"
+                self.assertTrue(cli_link.is_symlink())
+                self.assertEqual(os.readlink(cli_link), "/usr/lib/parallel-workspace/parallel-core")
                 icon = tree / "usr/share/icons/hicolor/scalable/apps" / (entry["Icon"] + ".svg")
                 self.assertEqual(icon.read_bytes(), (ROOT / "web/public/brand.svg").read_bytes())
                 control = (tree / "DEBIAN/control").read_text(encoding="utf-8")
+                self.assertIn("Provides: weave\n", control)
                 self.assertIn(f"Architecture: {architecture}\n", control)
                 self.assertIn(f"Version: {RELEASE}\n", control)
                 self.assertIn("libwebkit2gtk-4.1-0", control)
@@ -368,12 +428,18 @@ runpy.run_path(packager, run_name="__main__")
                 ):
                     archive = subprocess.check_output(["ar", "-p", package, member])
                     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as compressed:
-                        files = {entry.name.removeprefix("./"): entry for entry in compressed if entry.isfile()}
+                        members = compressed.getmembers()
+                        files = {entry.name.removeprefix("./"): entry for entry in members if entry.isfile()}
                         self.assertEqual(set(files), expected)
                         for name, entry in files.items():
                             self.assertEqual((entry.uid, entry.gid), (0, 0))
                             self.assertEqual(entry.mode, stat.S_IMODE((base / name).stat().st_mode))
                             self.assertEqual(compressed.extractfile(entry).read(), (base / name).read_bytes())
+                        if member == "data.tar.gz":
+                            symlinks = {entry.name.removeprefix("./"): entry for entry in members if entry.issym()}
+                            self.assertIn("usr/bin/weave", symlinks)
+                            self.assertEqual(symlinks["usr/bin/weave"].linkname, "/usr/lib/parallel-workspace/parallel-core")
+                            self.assertEqual((symlinks["usr/bin/weave"].uid, symlinks["usr/bin/weave"].gid), (0, 0))
 
     def test_accepts_only_frontend_bytes_present_in_the_verified_service(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -546,7 +612,61 @@ runpy.run_path(packager, run_name="__main__")
                     self.assertEqual(hashlib.sha256((download_dir / name).read_bytes()).hexdigest(), entry["sha256"])
 
 
+class PrepareReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.prepare = runpy.run_path(str(ROOT / "tools/prepare-release.py"))
+
+    def make_repo(self, root: Path, version="1.0.0", build="42"):
+        (root / "package.json").write_text(
+            json.dumps({"name": "parallel-workspace", "version": version, "macosBuildVersion": build}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        contracts = root / "contracts"
+        contracts.mkdir(parents=True, exist_ok=True)
+        (contracts / "agent-contract.json").write_text(
+            json.dumps({"standardVersion": "1.0.0", "schemaVersion": 14, "appVersion": version}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    def test_computes_semver_bumps_and_prerelease_tags(self):
+        compute_plan = self.prepare["compute_plan"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_repo(root, "1.2.3", "45")
+            self.assertEqual(compute_plan(root, bump="patch")["tag"], "v1.2.4")
+            self.assertEqual(compute_plan(root, bump="patch")["build"], "46")
+            self.assertEqual(compute_plan(root, bump="minor")["tag"], "v1.3.0")
+            self.assertEqual(compute_plan(root, bump="major")["tag"], "v2.0.0")
+            rc = compute_plan(root, bump="minor", prerelease=True)
+            self.assertEqual(rc["tag"], "v1.3.0-rc.1")
+            self.assertTrue(rc["prerelease"])
+            explicit = compute_plan(root, bump="explicit", explicit_version="1.5.0", prerelease_suffix="beta.2")
+            self.assertEqual(explicit["tag"], "v1.5.0-beta.2")
+            self.assertTrue(explicit["prerelease"])
+            with self.assertRaises(ValueError):
+                compute_plan(root, bump="explicit", explicit_version="not-semver")
+            with self.assertRaises(ValueError):
+                compute_plan(root, bump="explicit", explicit_version="1.5.0", explicit_tag="v1.4.0")
+
+    def test_dry_run_preserves_files_and_apply_updates_package_and_contract(self):
+        main = self.prepare["main"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_repo(root, "1.0.0", "42")
+            gh_out = root / "github_output.txt"
+            rc = main(["--root", str(root), "--bump", "patch", "--dry-run", "--skip-checks",
+                       "--github-output", str(gh_out), "--json"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads((root / "package.json").read_text())["version"], "1.0.0")
+            self.assertIn("tag=v1.0.1\n", gh_out.read_text(encoding="utf-8"))
+
+            rc = main(["--root", str(root), "--bump", "minor", "--skip-checks", "--json"])
+            self.assertEqual(rc, 0)
+            pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
+            self.assertEqual((pkg["version"], pkg["macosBuildVersion"]), ("1.1.0", "43"))
+            contract = json.loads((root / "contracts/agent-contract.json").read_text(encoding="utf-8"))
+            self.assertEqual(contract["appVersion"], "1.1.0")
+
+
 if __name__ == "__main__":
-    if sys.platform != "darwin":
-        raise SystemExit("请在本机 Mac 上运行 Weave 验收。")
     unittest.main(verbosity=2)

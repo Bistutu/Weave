@@ -68,11 +68,11 @@ See the full **[Keyboard Shortcuts Cheat Sheet](./shortcuts.md)** (or press <kbd
 </div>
 
 - **Markdown Notes & Checklists (Inspector <kbd>I</kbd>)**: Write lightweight Markdown notes with clickable `- [ ]` inline checklists, attach **multiple reference links**, set **due / defer dates & recurrence rules**, and organize with structured **tags**.
-- **HITL Agent Review Panel**: When an AI Agent submits work for review via MCP v2, inspect branch, commit SHA, diff/test summaries, and artifacts right in the inspector — then **Approve** (marks `Done` and automatically unlocks downstream `Blocked` tasks) or **Reject with note**.
+- **HITL Agent Review Panel**: When an AI Agent submits work for review via Weave Agent Standard v1.0.0 (MCP), inspect branch, commit SHA, diff/test summaries, and artifacts right in the inspector — then **Approve** (marks `Done` and automatically unlocks downstream `Blocked` tasks) or **Reject with note**.
 - **Local Image Attachments**: Drag, paste screenshots, or upload **PNG, JPEG, WebP, or GIF** (up to **8 per task**, **10 MB / 25 MP** each), stored directly in SQLite with `320 px` thumbnails, keyboard gallery preview (<kbd>←</kbd> / <kbd>→</kbd>), and original download.
 - **Version History**: Every manual or AI Agent edit writes a pre-change snapshot under **Task Details → History**. Restore full versions in one click, or pick **Restore content only** when original placement changed.
 - **Built-in Project Templates & Open Formats**: Start new projects from **Blank**, **Release Checklist**, **AI Agent Feature Spec**, or **Trip / Event Plan**. Import & export **Markdown**, **XMind (`.xmind`)**, **OPML**, and **Mermaid** natively in the Go backend, or export **SVG**, **PNG**, and self-contained **static HTML roadmaps**.
 
 ---
 
-Next: [Keyboard Shortcuts →](./shortcuts.md) · [AI Agents & MCP v2 →](./agent.md) · [Sync, Backup, Privacy & FAQ →](./faq.md)
+Next: [Keyboard Shortcuts →](./shortcuts.md) · [AI Agents & Agent Standard v1.0.0 →](./agent.md) · [Sync, Backup, Privacy & FAQ →](./faq.md)

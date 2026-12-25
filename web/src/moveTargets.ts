@@ -12,18 +12,15 @@ export function findMoveTargets(graph: Outline, excluded: ReadonlySet<string>, i
 
   const idQuery = query.startsWith('#') ? query.replace(/^#0+(?=\d)/, '#') : undefined
   const matchesTask = taskQuery(query)
-  const terms = idQuery ? [] : query.split(/[\s›>]+/).filter(Boolean)
-  const exact: Topic[] = []
-  const matches: Topic[] = []
-  const paths: Topic[] = []
-  const pending = projectKeys.slice().reverse().map(key => ({ key, terms }))
+  const terms: readonly string[] = idQuery ? [] : query.split(/[\s›>]+/).filter(Boolean)
+  const exact: Topic[] = [], matches: Topic[] = [], paths: Topic[] = []
+  const pending: { key: string; terms: readonly string[] }[] = projectKeys.slice().reverse().map(key => ({ key, terms }))
   while (pending.length) {
     const entry = pending.pop()!
     const topic = graph.topics.get(entry.key)
     if (!topic || entry.key === draftKey || excluded.has(entry.key)) continue
-    const task = topic.task
-    const name = topic.title.toLowerCase()
-    const remaining = entry.terms.length ? entry.terms.filter(term => !name.includes(term)) : entry.terms
+    const task = topic.task, name = topic.title.toLowerCase()
+    const remaining = entry.terms.some(term => name.includes(term)) ? entry.terms.filter(term => !name.includes(term)) : entry.terms
     if (idQuery) {
       if (task && '#' + task.id === idQuery) exact.push(topic)
       else if (task && matchesTask(task)) matches.push(topic)
@@ -35,9 +32,14 @@ export function findMoveTargets(graph: Outline, excluded: ReadonlySet<string>, i
   return exact.concat(matches, paths)
 }
 
+export function duplicateMoveTargetTitles(topics: readonly Topic[]): Set<string> {
+  const seen = new Set<string>(), duplicates = new Set<string>()
+  for (const { title } of topics) seen.has(title) ? duplicates.add(title) : seen.add(title)
+  return duplicates
+}
+
 export function moveTargetPath(graph: Outline, topic: Topic) {
-  const names: string[] = []
-  const keys: string[] = []
+  const names: string[] = [], keys: string[] = []
   for (let key = topic.parentKey; key && key !== workspaceKey;) {
     const parent = graph.topics.get(key)
     if (!parent) break

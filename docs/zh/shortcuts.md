@@ -56,4 +56,4 @@
 
 ---
 
-← [使用指南](./guide.md) · 下一篇：[接入 AI Agent（MCP v2）→](./agent.md)
+← [使用指南](./guide.md) · 下一篇：[接入 AI Agent（Agent Standard v1.0.0）→](./agent.md)

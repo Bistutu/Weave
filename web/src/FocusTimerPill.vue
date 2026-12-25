@@ -34,11 +34,13 @@ const logging = ref(false)
 const confirmingClose = ref(false)
 const error = ref('')
 let timerId = 0
+let accumulatedMs = 0
+let startedAt = 0
 
 const targetSeconds = computed(() => focusModeSeconds(mode.value))
 const finished = computed(() => targetSeconds.value > 0 && elapsedSeconds.value >= targetSeconds.value)
 const displayClock = computed(() => formatTimerClock(computeDisplaySeconds(mode.value, elapsedSeconds.value)))
-const progressPct = computed(() => `${Math.round(computeProgressRatio(mode.value, elapsedSeconds.value) * 100)}%`)
+const progressRatio = computed(() => computeProgressRatio(mode.value, elapsedSeconds.value))
 
 function modeLabel(m: FocusTimerMode) {
   if (m === '25m') return '25:00'
@@ -46,27 +48,64 @@ function modeLabel(m: FocusTimerMode) {
   return t('正计时')
 }
 
-function selectMode(next: FocusTimerMode) {
-  mode.value = next
+function syncElapsed(now = Date.now()) {
+  if (paused.value || finished.value || !startedAt) return
+  const totalMs = accumulatedMs + Math.max(0, now - startedAt)
+  const nextSeconds = Math.floor(totalMs / 1000)
+  const target = targetSeconds.value
+  if (target > 0 && nextSeconds >= target) {
+    accumulatedMs = target * 1000
+    startedAt = 0
+    elapsedSeconds.value = target
+    paused.value = true
+    return
+  }
+  if (elapsedSeconds.value !== nextSeconds) elapsedSeconds.value = nextSeconds
+}
+
+function resetClock() {
+  accumulatedMs = 0
+  startedAt = Date.now()
   elapsedSeconds.value = 0
   paused.value = false
   confirmingClose.value = false
   error.value = ''
 }
 
+function selectMode(next: FocusTimerMode) {
+  mode.value = next
+  resetClock()
+}
+
+function togglePause() {
+  const now = Date.now()
+  if (paused.value) {
+    if (finished.value) return
+    startedAt = now
+    paused.value = false
+  } else {
+    syncElapsed(now)
+    if (startedAt) {
+      accumulatedMs += Math.max(0, now - startedAt)
+      startedAt = 0
+    }
+    paused.value = true
+  }
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') syncElapsed()
+}
+
 function startTicker() {
   clearInterval(timerId)
-  timerId = window.setInterval(() => {
-    if (paused.value || finished.value) return
-    elapsedSeconds.value++
-    if (targetSeconds.value > 0 && elapsedSeconds.value >= targetSeconds.value) {
-      paused.value = true
-    }
-  }, 1000)
+  if (!startedAt && !paused.value && !finished.value) startedAt = Date.now()
+  timerId = window.setInterval(() => syncElapsed(), 250)
 }
 
 function requestClose() {
   if (logging.value) return
+  syncElapsed()
   if (elapsedSeconds.value >= 60 && !confirmingClose.value) {
     confirmingClose.value = true
     return
@@ -82,18 +121,28 @@ function onEscape() {
   requestClose()
 }
 
-watch(() => props.task.id, () => {
-  elapsedSeconds.value = 0
-  paused.value = false
-  confirmingClose.value = false
-  error.value = ''
-})
+function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  onEscape()
+}
 
-onMounted(startTicker)
-onBeforeUnmount(() => clearInterval(timerId))
+watch(() => props.task.id, resetClock)
+
+onMounted(() => {
+  startedAt = Date.now()
+  startTicker()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+onBeforeUnmount(() => {
+  clearInterval(timerId)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 
 async function doneAndLog() {
   if (logging.value || props.busy) return
+  syncElapsed()
   logging.value = true
   confirmingClose.value = false
   error.value = ''
@@ -111,9 +160,9 @@ async function doneAndLog() {
 
 <template>
   <aside class="focus-pill" :class="{ finished, inspecting }" role="region" :aria-label="t('专注计时器')"
-    data-testid="focus-timer-pill" tabindex="-1" @keydown.esc.stop.prevent="onEscape">
+    data-testid="focus-timer-pill" tabindex="-1" @keydown="onKeydown">
     <div class="focus-pill-progress" v-if="mode !== 'stopwatch'">
-      <span :style="{ width: progressPct }"></span>
+      <span :style="{ transform: `scaleX(${progressRatio})` }"></span>
     </div>
     <div class="focus-pill-main">
       <div class="focus-pill-top">
@@ -123,7 +172,7 @@ async function doneAndLog() {
           <Icon name="timer" :size="13" />
           <span>{{ task.title }}</span>
         </button>
-        <button type="button" class="icon-button focus-pill-close" :aria-label="t('取消专注')" :title="t('取消专注') + ' · Esc'"
+        <button type="button" class="icon-button focus-pill-close" :aria-label="t('取消专注')" :title="t('取消专注')"
           :disabled="logging" @click="requestClose">
           <Icon name="close" :size="14" />
         </button>
@@ -143,7 +192,7 @@ async function doneAndLog() {
         </div>
         <div class="focus-pill-actions">
           <button v-if="!finished" type="button" class="button quiet focus-action-btn" data-testid="focus-pause-btn"
-            @click="paused = !paused">{{ t(paused ? '继续' : '暂停') }}</button>
+            @click="togglePause">{{ t(paused ? '继续' : '暂停') }}</button>
           <button type="button" class="button primary focus-action-btn" data-testid="focus-log-btn"
             :disabled="logging || busy" @click="doneAndLog">
             <Icon name="check" :size="13" />{{ t(logging ? '正在记录…' : '完成并记录') }}
@@ -157,36 +206,58 @@ async function doneAndLog() {
 
 <style>
 .focus-pill {
+  --pill-sidebar: 0px;
+  --pill-detail: 0px;
+  --pill-shift: calc((var(--pill-sidebar) - var(--pill-detail)) / 2);
   position: fixed;
   left: 50%;
   bottom: 16px;
-  transform: translateX(-50%);
+  transform: translate3d(calc(-50% + var(--pill-shift)), 0, 0);
   z-index: 28;
-  width: min(364px, calc(100vw - 24px));
+  width: min(364px, calc(100vw - var(--pill-sidebar) - var(--pill-detail) - 24px));
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-panel);
   background: var(--ui-paper);
   box-shadow: var(--ui-shadow-dialog);
   overflow: hidden;
-  transition: border-color .18s ease, left .2s var(--motion-ease);
+  transition: transform var(--panel-enter-time) var(--motion-ease), border-color .18s ease;
+}
+.app-shell.sidebar-docked .focus-pill {
+  --pill-sidebar: var(--sidebar-width, 222px);
 }
 .focus-pill.finished {
+  border-color: var(--ui-done);
   border-color: color-mix(in srgb, var(--ui-done) 48%, var(--ui-line));
 }
 @media (min-width: 761px) {
   .focus-pill.inspecting {
-    left: calc(50% - var(--detail-width, 300px) / 2);
+    --pill-detail: var(--detail-width, 300px);
   }
+}
+.focus-pill-enter-active {
+  transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease);
+}
+.focus-pill-leave-active {
+  transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease;
+  pointer-events: none;
+}
+.focus-pill-enter-from,
+.focus-pill-leave-to {
+  opacity: 0;
+  transform: translate3d(calc(-50% + var(--pill-shift)), 12px, 0) scale(.97);
 }
 .focus-pill-progress {
   height: 2.5px;
   background: var(--ui-line-subtle);
+  overflow: hidden;
 }
 .focus-pill-progress span {
   display: block;
+  width: 100%;
   height: 100%;
+  transform-origin: left center;
   background: var(--ui-brand);
-  transition: width .4s ease, background-color .2s ease;
+  transition: transform .35s var(--motion-ease), background-color .2s ease;
 }
 .focus-pill.finished .focus-pill-progress span { background: var(--ui-done); }
 .focus-pill-main {
@@ -234,6 +305,7 @@ async function doneAndLog() {
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
 }
 .focus-pill-task:hover { background: var(--ui-hover); color: var(--ui-ink); }
 .focus-pill-task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -268,10 +340,13 @@ async function doneAndLog() {
   font-size: 11px;
   font-weight: 560;
   cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
 }
+.focus-mode-btn:hover:not([aria-pressed="true"]) { color: var(--ui-ink); }
 .focus-mode-btn[aria-pressed="true"] {
   background: var(--ui-paper);
   color: var(--ui-brand);
+  box-shadow: 0 1px 2px var(--ui-card-hairline);
 }
 .focus-pill-actions { display: inline-flex; align-items: center; gap: 5px; }
 .focus-action-btn {
@@ -283,4 +358,12 @@ async function doneAndLog() {
   gap: 4px;
 }
 .focus-pill-error { margin: 0; font-size: 11.5px; color: var(--ui-danger); }
+[data-motion="reduced"] .focus-pill,
+[data-motion="reduced"] .focus-pill-progress span,
+[data-motion="reduced"] .focus-pill-enter-active,
+[data-motion="reduced"] .focus-pill-leave-active,
+[data-motion="reduced"] .focus-pill-task,
+[data-motion="reduced"] .focus-mode-btn {
+  transition: none;
+}
 </style>

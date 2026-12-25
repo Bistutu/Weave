@@ -53,15 +53,21 @@ class ControlledMacPhase(unittest.TestCase):
     def test_uses_the_same_exclusive_lock_as_macos_lockf(self):
         with tempfile.TemporaryDirectory() as directory:
             lock = Path(directory) / "run.lock"
+            if Path("/usr/bin/lockf").exists():
+                probe = ["/usr/bin/lockf", "-k", "-s", "-t", "0", str(lock), "/usr/bin/true"]
+            else:
+                probe = [
+                    sys.executable, "-c",
+                    "import fcntl, sys\n"
+                    "with open(sys.argv[1], 'a+') as fh:\n"
+                    "    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)\n",
+                    str(lock),
+                ]
             with patch.dict(os.environ, PARALLEL_MAC_LOCK=str(lock)):
                 with mac_lock():
-                    competing = subprocess.run(
-                        ["/usr/bin/lockf", "-k", "-s", "-t", "0", lock, "/usr/bin/true"],
-                        timeout=5, check=False, capture_output=True,
-                    )
+                    competing = subprocess.run(probe, timeout=5, check=False, capture_output=True)
                     self.assertNotEqual(competing.returncode, 0)
-                subprocess.run(["/usr/bin/lockf", "-k", "-s", "-t", "0", lock, "/usr/bin/true"],
-                               timeout=5, check=True)
+                subprocess.run(probe, timeout=5, check=True)
 
     def test_timeout_reaps_the_owned_detached_process_and_removes_temporary_files(self):
         source = """
@@ -313,9 +319,11 @@ class NativeAppCleanup(unittest.TestCase):
                 return {"bundles": [str(workspace / "ParallelVerification.app")], "remaining": []}
 
             script = "import os,pathlib; (pathlib.Path(os.environ['TMPDIR'])/'parallel-desktop-test-fixture').mkdir(); raise SystemExit(3)"
-            with patch("qa_mac.unregister_test_bundles", side_effect=cleanup):
-                receipt = MacGuard().run([sys.executable, "-c", script], cwd=evidence,
-                                         evidence=evidence, name="leftover-app", limit=12)
+            guard = MacGuard()
+            with (patch.object(guard, "read_host", return_value={"pressure": 1, "competing": []}),
+                  patch("qa_mac.unregister_test_bundles", side_effect=cleanup)):
+                receipt = guard.run([sys.executable, "-c", script], cwd=evidence,
+                                    evidence=evidence, name="leftover-app", limit=12)
             self.assertEqual(receipt["exitCode"], 3)
             self.assertEqual(receipt["nativeAppCleanup"]["remaining"], [])
             self.assertTrue(receipt["temporaryDirectoryRemoved"])

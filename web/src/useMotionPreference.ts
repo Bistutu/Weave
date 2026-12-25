@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { Preferences } from './preferences.ts'
 
@@ -14,5 +14,8 @@ export function useMediaQuery(query: string) {
 export function useMotionPreference(preferences: Ref<Preferences>) {
   const systemReduced = useMediaQuery('(prefers-reduced-motion: reduce)')
   const motion = computed(() => systemReduced.value ? 'reduced' : preferences.value.motion)
+  watch(motion, mode => {
+    if (typeof document !== 'undefined') document.documentElement.dataset.motion = mode
+  }, { immediate: true })
   return { motion, systemReduced }
 }

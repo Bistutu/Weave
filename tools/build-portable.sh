@@ -2,14 +2,34 @@
 set -eu
 export GOMAXPROCS="${GOMAXPROCS:-2}"
 
-if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
-  printf 'Usage: %s (windows|linux) (amd64|arm64) output-directory [--qa|--warm-sqlite|--core-only|--launcher-only]\n' "$0" >&2
+if [ "$#" -lt 3 ] || [ "$#" -gt 5 ]; then
+  printf 'Usage: %s (windows|linux) (amd64|arm64) output-directory [--qa|--warm-sqlite|--core-only|--launcher-only] [--skip-frontend-build]\n' "$0" >&2
   exit 2
 fi
 
 platform=$1
 architecture=$2
-mode=${4:-}
+output_arg=$3
+shift 3
+mode=
+skip_frontend=${PARALLEL_PREBUILT_WEB_DIST:-0}
+for extra in "$@"; do
+  case "$extra" in
+    --skip-frontend-build) skip_frontend=1 ;;
+    --qa|--warm-sqlite|--core-only|--launcher-only)
+      if [ -n "$mode" ]; then
+        printf 'Multiple build modes specified: %s and %s\n' "$mode" "$extra" >&2
+        exit 2
+      fi
+      mode=$extra
+      ;;
+    *)
+      printf 'Unsupported argument: %s\n' "$extra" >&2
+      exit 2
+      ;;
+  esac
+done
+
 core_go=${PARALLEL_CORE_GO:-go}
 desktop_go=${PARALLEL_DESKTOP_GO:-go}
 tags=production
@@ -48,7 +68,7 @@ case "$platform:$mode" in
   *) printf 'Unsupported platform or build mode: %s %s\n' "$platform" "$mode" >&2; exit 2 ;;
 esac
 
-output=$(mkdir -p "$3" && cd "$3" && pwd)
+output=$(mkdir -p "$output_arg" && cd "$output_arg" && pwd)
 root=$(cd "$(dirname "$0")/.." && pwd)
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
@@ -108,6 +128,21 @@ build_core() {
     PARALLEL_SQLITE_LIBDIR="$sqlite_libdir" "$core_go" build -p 1 -trimpath "$@"
 }
 
+verify_prebuilt_web_dist() {
+  python3 -B - "$root/web/dist" <<'PY'
+from pathlib import Path
+import sys
+
+dist = Path(sys.argv[1])
+index = dist / "index.html"
+if not index.is_file() or index.stat().st_size == 0:
+    raise SystemExit("Prebuilt web/dist/index.html is missing or empty; build frontend or download web-dist artifact first.")
+js_files = [p for p in dist.rglob("*.js") if p.is_file() and p.stat().st_size > 0]
+if not js_files:
+    raise SystemExit("Prebuilt web/dist contains no non-empty JavaScript assets.")
+PY
+}
+
 if [ "$mode" != --launcher-only ]; then
   if [ "$platform" = linux ]; then
     "${PKG_CONFIG:-pkg-config}" --atleast-version=3.40.1 sqlite3 || {
@@ -121,10 +156,15 @@ if [ "$mode" != --launcher-only ]; then
   fi
   if [ -n "${PARALLEL_VERIFIED_CORE:-}" ]; then
     python3 -B "$root/tools/verified_frontend.py" "$PARALLEL_VERIFIED_CORE"
+  elif [ "$skip_frontend" = "1" ] || [ "$skip_frontend" = "true" ]; then
+    verify_prebuilt_web_dist
   else
     npm run build
   fi
   build_core -ldflags "$core_ldflags" -o "$staging/parallel-core$extension" .
+  if [ -z "${PARALLEL_VERIFIED_CORE:-}" ] && { [ "$skip_frontend" = "1" ] || [ "$skip_frontend" = "true" ]; }; then
+    python3 -B "$root/tools/verified_frontend.py" "$staging/parallel-core$extension"
+  fi
   if [ "$mode" = --core-only ]; then
     install -m 755 "$staging/parallel-core$extension" "$output/"
     exit 0
@@ -134,7 +174,7 @@ fi
 export GOOS="$platform" GOARCH="$architecture" CGO_ENABLED=1
 if [ "$platform" = windows ]; then
   export CGO_ENABLED=0
-  version=$(node -p 'const {version, macosBuildVersion} = require("./package.json"); `${version}.${macosBuildVersion}`')
+  version=$(python3 -B -c 'import json; m = json.load(open("package.json", encoding="utf-8")); print(f"{m[\"version\"]}.{m[\"macosBuildVersion\"]}")')
   desktop="$staging/desktop"
   cp -R "$root/desktop" "$desktop"
   (

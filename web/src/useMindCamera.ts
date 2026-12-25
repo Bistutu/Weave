@@ -287,9 +287,20 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     if (gestures) gestures.magnification(event)
     else void loadGestures().then(g => g?.magnification(event))
   }
+  function gestureStart(event: Event) {
+    if (gestures) { gestures.gestureStart(event); return }
+    event.preventDefault?.()
+    void loadGestures().then(g => g?.gestureStart(event))
+  }
+  function gestureChange(event: Event) {
+    if (gestures) { gestures.gestureChange(event); return }
+    event.preventDefault?.()
+    void loadGestures().then(g => g?.gestureChange(event))
+  }
+  function gestureEnd() { gestures?.gestureEnd() }
   function begin(event: PointerEvent) { gestures?.begin(event) }
   function pan(event: PointerEvent) { gestures?.pan(event) }
-  function finish() { gestures?.finish() }
+  function finish(event: Event) { gestures?.finish(event as PointerEvent) }
   function wasDrag() { return gestures?.wasDrag() ?? false }
 
   function holdPosition(from: string, key = from) {
@@ -341,6 +352,9 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     else schedule()
   }, { flush: 'post' })
   watch(controls.dragPreview, schedule, { flush: 'post' })
+  watch(() => zoom.value < .55 ? controls.index().metaRev : undefined, rev => {
+    if (rev !== undefined) schedule()
+  }, { flush: 'post' })
   if (controls.selectedEdge) watch(controls.selectedEdge, schedule, { flush: 'post' })
 
   let cameraEvents: AbortController | undefined
@@ -364,6 +378,9 @@ export function useMindCamera(scene: ComputedRef<MindScene>, selected: Ref<strin
     on(el, 'pointerdown', begin as EventListener)
     on(el, 'pointermove', pan as EventListener)
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) on(el, name, finish)
+    on(el, 'gesturestart', gestureStart, false)
+    on(el, 'gesturechange', gestureChange, false)
+    on(el, 'gestureend', gestureEnd)
     on(window, 'parallel:canvas-zoom', magnification)
     for (const name of ['blur', 'pagehide', 'parallel:checkpoint']) on(window, name, checkpointPosition)
     on(document, 'visibilitychange', () => { if (document.hidden) checkpointPosition() })

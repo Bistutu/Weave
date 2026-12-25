@@ -3,7 +3,7 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import EditorDialog from './EditorDialog.vue'
 import Icon from './Icon.vue'
 import type { Placement, Task } from './model'
-import { findMoveTargets, moveTargetPath } from './moveTargets'
+import { duplicateMoveTargetTitles, findMoveTargets, moveTargetPath } from './moveTargets'
 import { topicKey } from './outline'
 import { placement } from './topicPlacement'
 import { t } from './locale'
@@ -13,6 +13,8 @@ const props = defineProps<{ roots: Task[]; graph: Outline; busy: boolean; error:
 const emit = defineEmits<{ move: [target: Placement]; close: [] }>()
 const pageSize = 24
 const search = ref('')
+const query = ref('')
+let timer = 0
 const page = ref(0)
 const input = ref<HTMLInputElement>()
 const list = ref<HTMLElement>()
@@ -21,22 +23,18 @@ const cursor = ref('')
 type Row = { topic: Topic; path: ReturnType<typeof moveTargetPath>; idLabel?: string }
 const picked = shallowRef<Row>()
 const excluded = computed(() => new Set(props.roots.map(task => topicKey(task.id))))
-const results = computed(() => findMoveTargets(props.graph, excluded.value, search.value))
+const results = computed(() => findMoveTargets(props.graph, excluded.value, query.value))
 const pages = computed(() => Math.max(1, Math.ceil(results.value.length / pageSize)))
 const offset = computed(() => Math.min(page.value, pages.value - 1) * pageSize)
-const duplicateTitles = computed(() => {
-  const seen = new Set<string>()
-  const duplicates = new Set<string>()
-  for (const { title } of results.value) {
-    if (seen.has(title)) duplicates.add(title)
-    else seen.add(title)
-  }
-  return duplicates
+const rows = computed<Row[]>(() => {
+  const slice = results.value.slice(offset.value, offset.value + pageSize)
+  const duplicates = duplicateMoveTargetTitles(slice)
+  return slice.map(topic => ({
+    topic,
+    path: moveTargetPath(props.graph, topic),
+    idLabel: topic.task && duplicates.has(topic.title) ? '#' + topic.task.id : undefined,
+  }))
 })
-const rows = computed<Row[]>(() => results.value.slice(offset.value, offset.value + pageSize).map(topic => ({
-  topic, path: moveTargetPath(props.graph, topic),
-  idLabel: topic.task && duplicateTitles.value.has(topic.title) ? '#' + topic.task.id : undefined,
-})))
 const chosen = computed(() => {
   const value = picked.value
   return value && rows.value.find(row => row.topic.key === value.topic.key &&
@@ -44,12 +42,19 @@ const chosen = computed(() => {
 })
 const tabStop = computed(() => rows.value.some(row => row.topic.key === cursor.value) ? cursor.value : rows.value[0]?.topic.key)
 
+const flush = () => { clearTimeout(timer); query.value = search.value }
 function resetChoice() {
   picked.value = undefined
   cursor.value = ''
   if (list.value) list.value.scrollTop = 0
 }
-watch(search, () => { page.value = 0; resetChoice() }, { flush: 'sync' })
+watch(search, (value, _, onCleanup) => {
+  page.value = 0
+  resetChoice()
+  if (!value.trim()) { query.value = ''; return }
+  timer = setTimeout(() => { query.value = value }, 60)
+  onCleanup(() => clearTimeout(timer))
+}, { flush: 'sync' })
 watch(pages, count => { page.value = Math.min(page.value, count - 1) })
 watch(chosen, (value, previous) => {
   if (value || !previous) return
@@ -57,9 +62,7 @@ watch(chosen, (value, previous) => {
   if (document.activeElement === submit.value) input.value?.focus()
 })
 
-function focusRow(index: number) {
-  list.value?.querySelectorAll<HTMLButtonElement>('button')[index]?.focus()
-}
+const focusRow = (index: number) => list.value?.querySelectorAll<HTMLButtonElement>('button')[index]?.focus()
 function changePage(step: number) {
   page.value = Math.max(0, Math.min(pages.value - 1, page.value + step))
   resetChoice()
@@ -71,25 +74,16 @@ function pick(row: Row) {
 }
 function keys(event: KeyboardEvent) {
   if (props.busy || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return
-  const searching = event.target === input.value
-  if (searching && event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    emit('close')
-    return
-  }
-  if (searching && event.key === 'Enter') {
-    event.preventDefault()
-    if (rows.value.length) pick(rows.value[0])
-    return
-  }
-  if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || !rows.value.length) return
+  const searching = event.target === input.value, k = event.key
+  if (searching && k === 'Escape') { event.preventDefault(); event.stopPropagation(); emit('close'); return }
+  const step = k === 'ArrowDown' ? 1 : k === 'ArrowUp' ? -1 : 0
+  if (searching && (k === 'Enter' || step)) flush()
+  if (searching && k === 'Enter') { event.preventDefault(); if (rows.value.length) pick(rows.value[0]); return }
+  if (!step || !rows.value.length) return
   event.preventDefault()
-  const forward = event.key === 'ArrowDown'
-  if (searching) {
-    focusRow(forward ? 0 : rows.value.length - 1)
-  } else {
-    const position = rows.value.findIndex(row => row.topic.key === cursor.value) + (forward ? 1 : -1)
+  if (searching) focusRow(step > 0 ? 0 : rows.value.length - 1)
+  else {
+    const position = rows.value.findIndex(row => row.topic.key === cursor.value) + step
     if (position < 0) input.value?.focus()
     else focusRow(Math.min(position, rows.value.length - 1))
   }

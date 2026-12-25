@@ -183,6 +183,9 @@ func (s *Store) createPlan(ctx context.Context, input PlanInput, scope int64) (C
 				}
 			}
 		}
+		now := nowUTC()
+		inserter := newBatchTaskInserter(tx, s.fts5)
+		defer inserter.close()
 		for _, index := range order {
 			key, parentID := "", input.ParentID
 			if index >= 0 {
@@ -198,16 +201,25 @@ func (s *Store) createPlan(ctx context.Context, input PlanInput, scope int64) (C
 			}
 			for offset, sibling := range siblings {
 				item := input.Items[sibling]
-				task, err := insertTaskWithSortKey(ctx, tx, s.fts5, item.Title, item.fields(projectID), parentID, first+int64(offset)*gap, sortKeys[offset])
+				fields := item.fields(projectID)
+				completedAt := ""
+				if fields.Status == "done" {
+					completedAt = now
+				}
+				task, err := inserter.insert(ctx, item.Title, fields, parentID, first+int64(offset)*gap, sortKeys[offset], now, now, completedAt)
 				if err != nil {
 					return Change{}, err
 				}
 				change.Tasks[sibling] = task
 			}
 		}
+		if err := inserter.flush(ctx); err != nil {
+			return Change{}, err
+		}
 		if err := validatePlanKeyCycles(input.Items, keys); err != nil {
 			return Change{}, err
 		}
+		var planEdges []typedDepEdge
 		for index, item := range input.Items {
 			if len(item.DependsOnKeys) == 0 {
 				continue
@@ -215,11 +227,15 @@ func (s *Store) createPlan(ctx context.Context, input PlanInput, scope int64) (C
 			task := &change.Tasks[index]
 			added := make([]int64, 0, len(item.DependsOnKeys))
 			for _, key := range item.DependsOnKeys {
-				added = append(added, change.Tasks[keys[key]].ID)
+				depID := change.Tasks[keys[key]].ID
+				added = append(added, depID)
+				planEdges = append(planEdges, typedDepEdge{taskID: task.ID, prerequisiteID: depID, kind: DepKindBlocks})
 			}
 			task.DependsOn = append(task.DependsOn, added...)
 			slices.Sort(task.DependsOn)
-			if err := insertEdges(ctx, tx, task.ID, added); err != nil {
+		}
+		if len(planEdges) > 0 {
+			if err := batchInsertTypedEdgesTx(ctx, tx, planEdges); err != nil {
 				return Change{}, err
 			}
 		}

@@ -4,7 +4,7 @@
   z-index: 40;
   padding: 5px;
   border: 1px solid var(--ui-line);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-menu);
   background: var(--ui-paper);
   color: var(--ui-ink);
   box-shadow: var(--ui-shadow-menu);
@@ -149,8 +149,29 @@
   font-weight: 560;
   color: var(--state-color, var(--ui-muted));
 }
+.ui-menu.task-menu-enter-active {
+  transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease);
+}
+.ui-menu.task-menu-leave-active {
+  transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease;
+  pointer-events: none;
+}
+.ui-menu.task-menu-enter-from,
+.ui-menu.task-menu-leave-to {
+  opacity: 0;
+  transform: translate3d(var(--menu-enter-x, 0px), var(--menu-enter-y, -4px), 0) scale(.97);
+}
+.ui-menu-item:active:not(:disabled) {
+  transform: scale(.988);
+}
 [data-motion="reduced"] .ui-menu,
-[data-motion="reduced"] .ui-menu-item {
+[data-motion="reduced"] .ui-menu.task-menu-enter-active,
+[data-motion="reduced"] .ui-menu.task-menu-leave-active,
+[data-motion="reduced"] .ui-menu-item,
+[data-motion="reduced"] .ui-menu-icon {
   animation: none;
   transition: none;
+}
+[data-motion="reduced"] .ui-menu-item:active:not(:disabled) {
+  transform: none;
 }

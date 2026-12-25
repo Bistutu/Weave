@@ -2,42 +2,186 @@ package httpapi
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-const maxWorkspaceReplyBytes = 64 * 1024 * 1024
+const (
+	maxWorkspaceReplyBytes = 64 * 1024 * 1024
+	minGzipResponseBytes   = 512
+)
+
+var responseGzipPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return w
+	},
+}
+
+func compressResponseGzip(raw []byte) []byte {
+	if len(raw) < minGzipResponseBytes {
+		return nil
+	}
+	var buf bytes.Buffer
+	buf.Grow(len(raw) / 4)
+	w := responseGzipPool.Get().(*gzip.Writer)
+	w.Reset(&buf)
+	_, werr := w.Write(raw)
+	cerr := w.Close()
+	w.Reset(io.Discard)
+	responseGzipPool.Put(w)
+	if werr != nil || cerr != nil || buf.Len() >= len(raw) {
+		return nil
+	}
+	return slices.Clip(buf.Bytes())
+}
+
+func acceptsGzip(r *http.Request) bool {
+	for _, hdr := range r.Header.Values("Accept-Encoding") {
+		if hdr == "" {
+			continue
+		}
+		for rest := hdr; ; {
+			var part string
+			if idx := strings.IndexByte(rest, ','); idx >= 0 {
+				part, rest = rest[:idx], rest[idx+1:]
+			} else {
+				part, rest = rest, ""
+			}
+			tok := strings.TrimSpace(part)
+			name := tok
+			qZero := false
+			if semi := strings.IndexByte(tok, ';'); semi >= 0 {
+				name = strings.TrimSpace(tok[:semi])
+				params := strings.ToLower(tok[semi+1:])
+				for _, p := range strings.Split(params, ";") {
+					p = strings.TrimSpace(p)
+					if val, ok := strings.CutPrefix(p, "q="); ok {
+						if q, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && q <= 0 {
+							qZero = true
+						}
+					}
+				}
+			}
+			if strings.EqualFold(name, "gzip") && !qZero {
+				return true
+			}
+			if rest == "" {
+				break
+			}
+		}
+	}
+	return false
+}
+
+func formatGzipETag(rawETag string) string {
+	if len(rawETag) >= 2 && rawETag[0] == '"' && rawETag[len(rawETag)-1] == '"' {
+		return rawETag[:len(rawETag)-1] + `-gzip"`
+	}
+	return rawETag + "-gzip"
+}
+
+func etagMatchesValues(headers []string, etag string, allowWildcard bool) bool {
+	if etag == "" {
+		return false
+	}
+	for _, header := range headers {
+		if header == "" {
+			continue
+		}
+		for rest := header; ; {
+			var part string
+			if idx := strings.IndexByte(rest, ','); idx >= 0 {
+				part, rest = rest[:idx], rest[idx+1:]
+			} else {
+				part, rest = rest, ""
+			}
+			cand := strings.TrimSpace(part)
+			if (allowWildcard && cand == "*") || cand == etag || strings.TrimPrefix(cand, "W/") == etag {
+				return true
+			}
+			if rest == "" {
+				break
+			}
+		}
+	}
+	return false
+}
+
+func writeCachedJSONResponse(w http.ResponseWriter, r *http.Request, rawETag string, rawBody []byte, getGzip func() []byte) {
+	w.Header().Set("Vary", "Accept-Encoding")
+	ifNoneMatch := r.Header.Values("If-None-Match")
+	var gzBody []byte
+	if acceptsGzip(r) && getGzip != nil {
+		gzBody = getGzip()
+	}
+	if len(gzBody) > 0 {
+		etag := formatGzipETag(rawETag)
+		w.Header().Set("ETag", etag)
+		if etagMatchesValues(ifNoneMatch, etag, true) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(len(gzBody)))
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if _, err := w.Write(gzBody); err != nil {
+			log.Printf("send response: %v", err)
+		}
+		return
+	}
+	w.Header().Set("ETag", rawETag)
+	if etagMatchesValues(ifNoneMatch, rawETag, true) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(rawBody)))
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if _, err := w.Write(rawBody); err != nil {
+		log.Printf("send response: %v", err)
+	}
+}
 
 // A reply is immutable after publication, including its encoded body.
 type workspaceReply struct {
 	revision int64
 	etag     string
 	body     []byte
+
+	gzipOnce sync.Once
+	gzipBody []byte
+}
+
+func (r *workspaceReply) compressedBody() []byte {
+	if r == nil || len(r.body) < minGzipResponseBytes {
+		return nil
+	}
+	r.gzipOnce.Do(func() {
+		r.gzipBody = compressResponseGzip(r.body)
+	})
+	return r.gzipBody
 }
 
 func etagMatches(header, etag string) bool {
 	if header == "" || etag == "" {
 		return false
 	}
-	for rest := header; ; {
-		var part string
-		if idx := strings.IndexByte(rest, ','); idx >= 0 {
-			part, rest = rest[:idx], rest[idx+1:]
-		} else {
-			part, rest = rest, ""
-		}
-		cand := strings.TrimSpace(part)
-		if cand == "*" || cand == etag || strings.TrimPrefix(cand, "W/") == etag {
-			return true
-		}
-		if rest == "" {
-			return false
-		}
-	}
+	return etagMatchesValues([]string{header}, etag, true)
 }
 
 func formatRevisionETag(rev int64) string {
@@ -85,16 +229,7 @@ func (a *routes) workspace(w http.ResponseWriter, r *http.Request) {
 	if etag == "" {
 		etag = formatRevisionETag(cached.revision)
 	}
-	w.Header().Set("ETag", etag)
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(cached.body)))
-	if _, err := w.Write(cached.body); err != nil {
-		log.Printf("send response: %v", err)
-	}
+	writeCachedJSONResponse(w, r, etag, cached.body, cached.compressedBody)
 }
 
 func (a *routes) rememberWorkspaceReply(reply *workspaceReply) {

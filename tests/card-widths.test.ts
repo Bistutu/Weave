@@ -38,3 +38,30 @@ test('keeps the one-line height and reserves rows for explicit line breaks', () 
     assert.equal(cardTitleHeight('甲' + separator + '乙', 176, 64), 82)
   }
 })
+
+test('cardTitleHeight ASCII fast path matches Unicode rules and avoids cache thrash across mixed minimum heights', () => {
+  // Edge cases: empty, whitespace, repeated spaces, wide ASCII letters, long unbreakable word, CRLF, maxLines=1
+  assert.equal(cardTitleHeight('', 128, 62), 62)
+  assert.equal(cardTitleHeight('   ', 128, 62), 62)
+  assert.equal(cardTitleHeight('alpha    beta   gamma   delta   epsilon', 128, 64), 118)
+  assert.equal(cardTitleHeight('alpha beta\r\ngamma delta\n', 128, 64, 14, 3), 100)
+  assert.equal(cardTitleHeight('alpha beta gamma delta epsilon', 128, 64, 14, 1), 64)
+  assert.equal(cardTitleHeight('SupercalifragilisticexpialidociousTaskTitle', 128, 62, 14, 3), 98)
+
+  // Mixed minimum heights (plain / preview / markers / both) must never thrash the line-count cache.
+  const titles = Array.from({ length: 2000 }, (_, i) =>
+    `Implement scalable canvas layout pass ${i} with multi-column alignment and wrapping`)
+  const minimums = [62, 84, 86, 108]
+  // Warm up cache with mixed minimums
+  const expected = titles.map((t, i) => cardTitleHeight(t, 204, minimums[i % 4], 14, 3))
+  const t0 = performance.now()
+  for (let pass = 0; pass < 5; pass++) {
+    for (let i = 0; i < titles.length; i++) {
+      const h = cardTitleHeight(titles[i], 204, minimums[(i + pass) % 4], 14, 3)
+      const delta = minimums[(i + pass) % 4] - minimums[i % 4]
+      assert.equal(h, expected[i] + delta)
+    }
+  }
+  const cachedMs = performance.now() - t0
+  assert.ok(cachedMs < 40, `expected 10,000 mixed-minimum cached lookups < 40ms, got ${cachedMs.toFixed(2)}ms`)
+})

@@ -45,6 +45,8 @@ export interface AppActionHost {
   search: Ref<HTMLInputElement | undefined>
   board: Ref<{ focusTask: (id: number) => Promise<boolean> | boolean } | undefined>
   outline?: Ref<{ focusTask: (id: number) => boolean } | undefined>
+  timeline?: Ref<{ focusTask: (id: number) => boolean } | undefined>
+  sidebarFocusPending?: Ref<boolean>
   mind: ComputedRef<{
     beforeLeave: () => Promise<boolean> | boolean
     focusNextResult: (id: number, next: typeof import('./taskResultNavigation.ts').nextVisibleTask) => void
@@ -118,10 +120,9 @@ export async function runToggleNavigation(ctx: AppActionHost) {
   }
   if (!await ctx.leaveCanvas()) return
   ctx.closeOptions()
+  if (ctx.sidebarFocusPending) ctx.sidebarFocusPending.value = true
   if (ctx.canDockSidebar.value) ctx.updatePreferences({ sidebarPinned: true })
   else ctx.navOpen.value = true
-  await nextTick()
-  document.querySelector<HTMLElement>('.sidebar button[aria-pressed=true]')?.focus()
 }
 
 export async function runFocusTaskResult(ctx: AppActionHost, id: number, replace = false, keepScope = false) {
@@ -132,7 +133,8 @@ export async function runFocusTaskResult(ctx: AppActionHost, id: number, replace
   else runSelectHiddenTask(ctx, ctx.scope.value, id, replace)
   await nextTick()
   if (ctx.mind.value) await ctx.mind.value.focusTopic(id)
-  else if (ctx.outline?.value) ctx.outline.value.focusTask(id)
+  else if (ctx.state.view === 'outline' && ctx.outline?.value) ctx.outline.value.focusTask(id)
+  else if (ctx.state.view === 'timeline' && ctx.timeline?.value) ctx.timeline.value.focusTask(id)
   else if (ctx.board.value) await ctx.board.value.focusTask(id)
   else if (ctx.state.view === 'board') {
     const ready = ctx.captureViewFocus()
@@ -206,8 +208,9 @@ export async function runFinishStatusChange(ctx: AppActionHost, id: number, rout
     if (navigation) ctx.mind.value?.focusNextResult(id, navigation.nextVisibleTask); else ctx.focusWorkspace()
   } else {
     const next = ctx.visible.value.find(item => item.id > id) ?? ctx.visible.value.at(-1)
-    if (next && ctx.state.view === 'board') await runFocusTaskResult(ctx, next.id, true)
-    else ctx.focusWorkspace()
+    if (next && (ctx.state.view === 'board' || ctx.state.view === 'outline' || ctx.state.view === 'timeline')) {
+      await runFocusTaskResult(ctx, next.id, true)
+    } else ctx.focusWorkspace()
   }
 }
 
@@ -300,10 +303,10 @@ export async function runSwitchView(ctx: AppActionHost, view: WorkspaceView) {
   if (!await ctx.leaveCanvas()) return
   const from = ctx.state.view
   ctx.detailsOpen.value = false
-  if (view === 'today' || view === 'review' || view === 'timeline') {
+  if (view === 'today' || view === 'review') {
     ctx.searchOpen.value = false
     ctx.navigate({ view, branch: null, task: null })
-  } else if (view === 'outline') {
+  } else if (view === 'outline' || view === 'timeline') {
     ctx.navigate({ view })
   } else if (view === 'board' || from === 'board') {
     const destination = ctx.previousView(view)
@@ -347,7 +350,9 @@ export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
     ctx.selectTask(null)
     const canRestore = ctx.captureViewFocus()
     void nextTick(async () => {
-      if (!canRestore() || (task && ctx.state.view === 'board' && await ctx.board.value?.focusTask(task))) return
+      if (!canRestore()) return
+      if (task && ctx.state.view === 'board' && await ctx.board.value?.focusTask(task)) return
+      if (task && ctx.state.view === 'timeline' && ctx.timeline?.value?.focusTask(task)) return
       if (canRestore()) focusNav()
     })
   } else if (ctx.state.view === 'outline') {
@@ -360,15 +365,21 @@ export function runCloseInspector(ctx: AppActionHost, focusNav: () => void) {
 }
 
 export async function runSearchConfirm(ctx: AppActionHost, id?: number) {
-  if (!id && ctx.state.view !== 'board' && !ctx.mind.value) {
+  if (!id && ctx.state.view === 'mind' && !ctx.mind.value) {
     await ctx.loadOutlineProjections().catch(() => undefined)
     await nextTick()
   }
-  id ??= ctx.state.view === 'board' ? ctx.visible.value[0]?.id : ctx.mind.value?.firstResult()
+  id ??= ctx.state.view === 'mind' ? ctx.mind.value?.firstResult() : ctx.visible.value[0]?.id
   if (!id) return
-  if (ctx.state.view !== 'board') {
+  if (ctx.state.view === 'mind') {
     ctx.navigate({ task: id })
     void nextTick(() => ctx.mind.value?.focusTopic(id))
+  } else if (ctx.state.view === 'outline') {
+    ctx.navigate({ task: id })
+    void nextTick(() => ctx.outline?.value?.focusTask(id))
+  } else if (ctx.state.view === 'timeline') {
+    ctx.selectTask(id)
+    void nextTick(() => ctx.timeline?.value?.focusTask(id))
   } else ctx.selectTask(id)
 }
 
@@ -382,12 +393,11 @@ export function runRestore(ctx: AppActionHost) {
   ctx.checkRoute()
 }
 
-export async function runToggleOptions(ctx: AppActionHost, optionsOpen: Ref<boolean>, focusButton: () => void) {
+export async function runToggleOptions(ctx: AppActionHost, optionsOpen: Ref<boolean>, _focusButton?: () => void) {
   if (optionsOpen.value) { ctx.closeOptions(true); return }
   if (!await ctx.leaveCanvas()) return
   ctx.closeNavigation(false)
   optionsOpen.value = true
-  await nextTick(focusButton)
 }
 
 export async function runOpenHelp(ctx: AppActionHost) {

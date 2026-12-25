@@ -1,8 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { Script } from 'node:vm'
 import { createRenderer, defineComponent, h, nextTick, ref } from 'vue'
 import { defaultPreferences, readPreferences } from '../web/src/preferences.ts'
 import type { Preferences } from '../web/src/preferences.ts'
+import { useMotionPreference } from '../web/src/useMotionPreference.ts'
 import { useThemePreference } from '../web/src/useThemePreference.ts'
 import { applyLocale, currentLocale, loadLocaleMessages, localeLabels, t, translate } from '../web/src/locale.ts'
 import { tText } from '../web/src/localeText.ts'
@@ -61,6 +65,127 @@ test('useThemePreference resolves system, light, and dark themes and updates doc
     globalThis.matchMedia = originalMatchMedia
     globalThis.document = originalDocument
   }
+})
+
+test('useMotionPreference syncs documentElement.dataset.motion and prioritizes prefers-reduced-motion', async () => {
+  let listener: ((event: MediaQueryListEvent) => void) | undefined
+  const originalMatchMedia = globalThis.matchMedia
+  const originalDocument = globalThis.document
+  const root = { dataset: {} as Record<string, string> }
+  globalThis.matchMedia = (() => ({
+    matches: false,
+    addEventListener: (_: string, fn: (event: MediaQueryListEvent) => void) => { listener = fn },
+    removeEventListener: (_: string, fn: (event: MediaQueryListEvent) => void) => { if (listener === fn) listener = undefined },
+  })) as unknown as typeof matchMedia
+  globalThis.document = { documentElement: root } as unknown as Document
+
+  const prefs = ref<Preferences>({ ...defaultPreferences, motion: 'expressive' })
+  const mounted = mountComposable(() => useMotionPreference(prefs))
+  try {
+    assert.equal(mounted.result.motion.value, 'expressive')
+    assert.equal(root.dataset.motion, 'expressive')
+
+    prefs.value = { ...prefs.value, motion: 'quiet' }
+    await nextTick()
+    assert.equal(mounted.result.motion.value, 'quiet')
+    assert.equal(root.dataset.motion, 'quiet')
+
+    listener?.({ matches: true } as MediaQueryListEvent)
+    await nextTick()
+    assert.equal(mounted.result.systemReduced.value, true)
+    assert.equal(mounted.result.motion.value, 'reduced')
+    assert.equal(root.dataset.motion, 'reduced')
+
+    listener?.({ matches: false } as MediaQueryListEvent)
+    await nextTick()
+    assert.equal(mounted.result.motion.value, 'quiet')
+    assert.equal(root.dataset.motion, 'quiet')
+  } finally {
+    mounted.unmount()
+    assert.equal(listener, undefined)
+    globalThis.matchMedia = originalMatchMedia
+    globalThis.document = originalDocument
+  }
+})
+
+test('theme-init.js initializes theme, motion, and locale before first paint', () => {
+  const code = readFileSync(resolve('web/public/theme-init.js'), 'utf8')
+  const script = new Script(code)
+  const run = (stored: Record<string, unknown> | null, queries: Record<string, boolean>) => {
+    const root = { dataset: {} as Record<string, string>, lang: 'zh-CN' }
+    script.runInNewContext({
+      localStorage: { getItem: () => stored ? JSON.stringify(stored) : null },
+      document: { documentElement: root },
+      window: { matchMedia: (q: string) => ({ matches: Boolean(queries[q]) }) },
+    })
+    return root
+  }
+
+  const sysDarkReduced = run(null, { '(prefers-color-scheme: dark)': true, '(prefers-reduced-motion: reduce)': true })
+  assert.equal(sysDarkReduced.dataset.theme, 'dark')
+  assert.equal(sysDarkReduced.dataset.motion, 'reduced')
+  assert.equal(sysDarkReduced.lang, 'zh-CN')
+
+  const quietEn = run({ theme: 'light', motion: 'quiet', locale: 'en' }, { '(prefers-color-scheme: dark)': true })
+  assert.equal(quietEn.dataset.theme, 'light')
+  assert.equal(quietEn.dataset.motion, 'quiet')
+  assert.equal(quietEn.lang, 'en')
+
+  const reducedOverridesQuiet = run({ motion: 'quiet' }, { '(prefers-reduced-motion: reduce)': true })
+  assert.equal(reducedOverridesQuiet.dataset.motion, 'reduced')
+
+  const legacyReduced = run({ reduceMotion: true }, {})
+  assert.equal(legacyReduced.dataset.motion, 'reduced')
+})
+
+test('ui-tokens.css maintains byte-sync, complete dark media-query parity, and WCAG AA contrast ratios', () => {
+  const appCss = readFileSync(resolve('web/src/ui-tokens.css'), 'utf8')
+  const siteCss = readFileSync(resolve('site/dist/assets/ui-tokens.css'), 'utf8')
+  assert.equal(appCss, siteCss, 'site/dist/assets/ui-tokens.css must be byte-identical to web/src/ui-tokens.css')
+
+  const extractVars = (block: string) => {
+    const map = new Map<string, string>()
+    for (const match of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      map.set(match[1], match[2].trim())
+    }
+    return map
+  }
+  const lightMatch = appCss.match(/:root\s*\{([\s\S]*?)\n\}/)
+  const darkMatch = appCss.match(/:root\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/)
+  const mediaMatch = appCss.match(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([\s\S]*?)\n  \}/)
+  assert.ok(lightMatch && darkMatch && mediaMatch)
+
+  const lightVars = extractVars(lightMatch[1])
+  const darkVars = extractVars(darkMatch[1])
+  const mediaVars = extractVars(mediaMatch[1])
+
+  for (const [key, val] of darkVars) {
+    assert.equal(mediaVars.get(key), val, `prefers-color-scheme: dark missing or drifted token ${key}`)
+  }
+  for (const color of ['violet', 'blue', 'amber', 'green', 'rose', 'slate']) {
+    assert.ok(
+      appCss.includes(`:root:not([data-theme="light"]) [data-color="${color}"]`),
+      `prefers-color-scheme: dark missing [data-color="${color}"] override`,
+    )
+  }
+
+  const lum = (hex: string) => {
+    const clean = hex.replace('#', '')
+    const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean
+    const [r, g, b] = [0, 2, 4].map(i => {
+      const v = Number.parseInt(full.slice(i, i + 2), 16) / 255
+      return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const contrast = (a: string, b: string) => {
+    const la = lum(a), lb = lum(b)
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+  }
+
+  assert.ok(contrast(darkVars.get('--ui-brand')!, darkVars.get('--ui-selection')!) >= 5.0)
+  assert.ok(contrast(darkVars.get('--ui-on-brand')!, darkVars.get('--ui-brand')!) >= 7.0)
+  assert.ok(contrast(lightVars.get('--ui-focus')!, lightVars.get('--ui-selection')!) >= 3.6)
 })
 
 test('readPreferences parses theme and locale safely with defaults', () => {

@@ -114,7 +114,10 @@ const taskLinks = computed<TaskLink[]>(() => {
   return current.link ? [{ url: current.link }] : []
 })
 const newTag = ref('')
+const showDefer = ref(false)
+const deferInput = ref<HTMLInputElement>()
 const addingLink = ref(false)
+const linkUrlInput = ref<HTMLInputElement>()
 const newLinkUrl = ref('')
 const newLinkLabel = ref('')
 const savingField = ref(false)
@@ -122,6 +125,9 @@ const newCriterion = ref('')
 const backlinks = shallowRef<TaskBacklink[]>([])
 const taskCriteria = computed<AcceptanceCriterion[]>(() => info.value?.acceptanceCriteria ?? [])
 const criteriaDoneCount = computed(() => taskCriteria.value.filter(c => c.done).length)
+const criteriaRatio = computed(() => taskCriteria.value.length ? criteriaDoneCount.value / taskCriteria.value.length : 0)
+const hasSchedule = computed(() => Boolean(info.value?.dueAt || info.value?.deferUntil || info.value?.recurrenceRule))
+const showDeferField = computed(() => Boolean(info.value?.deferUntil || showDefer.value))
 const taskFocusSeconds = computed(() => info.value?.focusSeconds ?? task.value.focusSeconds ?? 0)
 const runs = shallowRef<TaskRun[]>([])
 const latestRun = computed(() => latestTaskRun(runs.value))
@@ -455,7 +461,36 @@ watch(markerPickerOpen, (open, _, onCleanup) => {
   onCleanup(() => window.removeEventListener('pointerdown', dismiss, true))
 })
 
+function titleHeadingKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    startTitleEdit()
+  }
+}
+
+function notesTriggerKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    startNotesEdit()
+  }
+}
+
+function revealDefer() {
+  showDefer.value = true
+  void nextTick(() => deferInput.value?.focus({ preventScroll: true }))
+}
+
+function openLinkForm() {
+  addingLink.value = true
+  void nextTick(() => linkUrlInput.value?.focus({ preventScroll: true }))
+}
+
 function cancelTagInput(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
   newTag.value = ''
   ;(event.target as HTMLInputElement | null)?.blur()
 }
@@ -466,7 +501,17 @@ function cancelLinkForm() {
   newLinkLabel.value = ''
 }
 
+function linkFormKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  cancelLinkForm()
+}
+
 function cancelCriterionInput(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
   newCriterion.value = ''
   ;(event.target as HTMLInputElement | null)?.blur()
 }
@@ -513,6 +558,7 @@ watch(taskId, id => {
   markerPickerOpen.value = false
   markerCatalogOpen.value = false
   moreOpen.value = false
+  showDefer.value = false
   customMarker.value = ''
   newTag.value = ''
   newCriterion.value = ''
@@ -631,8 +677,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
         :title="t('返回') + ' ' + previousTask.title" @click="follow(previousTask.id)"><Icon name="chevron" class="inspector-back-icon" :size="16" /></button>
       <input v-if="editingTitle" ref="titleInput" v-model="titleDraft" class="inspector-title-input" maxlength="140"
         :aria-label="t('任务标题')" :disabled="savingTitle" @keydown="titleKeydown" @blur="commitTitleEdit">
-      <h2 v-else ref="heading" tabindex="-1" :class="{ editable: canEdit && !!saveDetails }"
-        :title="canEdit && saveDetails ? t('点击编辑标题') : task.title" @click="startTitleEdit">{{ task.title }}</h2>
+      <h2 v-else ref="heading" :tabindex="canEdit && saveDetails ? 0 : -1" :class="{ editable: canEdit && !!saveDetails }"
+        :title="canEdit && saveDetails ? t('点击编辑标题') : task.title" @click="startTitleEdit" @keydown="titleHeadingKeydown">{{ task.title }}</h2>
       <div class="inspector-actions">
         <button v-if="locateInMap || previousTask" type="button" class="icon-button"
           :aria-label="t(locateInMap ? '在导图中定位' : '定位任务')" :title="t(locateInMap ? '在导图中定位' : '定位任务')"
@@ -754,7 +800,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
             </ul>
           </template>
         </section>
-        <div class="inspector-marks" @keydown="markerPickerKeydown">
+        <div class="inspector-marks" :class="{ empty: !taskMarkers.length && !markerPickerOpen }" @keydown="markerPickerKeydown">
           <div class="inspector-marks-bar">
             <div class="inspector-markers" role="group" :aria-label="t('表情标记')">
               <button v-for="emoji in taskMarkers" :key="emoji" type="button" class="inspector-marker-chip"
@@ -766,57 +812,61 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               </button>
             </div>
           </div>
-          <div v-if="markerPickerOpen" class="inspector-marker-picker" role="group" :aria-label="t('选择表情标记')">
-            <div class="inspector-quick-bar">
-              <div class="inspector-quick-emojis">
-                <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="inspector-emoji-btn"
-                  :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
-                  @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
-              </div>
-              <button type="button" class="inspector-emoji-more" :aria-expanded="markerCatalogOpen"
-                :title="t(markerCatalogOpen ? '收起更多表情' : '更多表情')" :aria-label="t(markerCatalogOpen ? '收起更多表情' : '更多表情')"
-                @click="markerCatalogOpen = !markerCatalogOpen">
-                <Icon name="down" :size="12" :class="{ rotated: markerCatalogOpen }" />
-              </button>
-            </div>
-            <template v-if="markerCatalogOpen">
-              <div v-for="group in markerGroups" :key="group.label" class="inspector-emoji-group">
-                <small>{{ t(group.label) }}</small>
-                <div class="inspector-emoji-grid">
-                  <button v-for="emoji in group.items" :key="emoji" type="button" class="inspector-emoji-btn"
+          <Transition name="inspector-reveal">
+            <div v-if="markerPickerOpen" class="inspector-marker-picker" role="group" :aria-label="t('选择表情标记')">
+              <div class="inspector-quick-bar">
+                <div class="inspector-quick-emojis">
+                  <button v-for="emoji in quickMarkers" :key="emoji" type="button" class="inspector-emoji-btn"
                     :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
                     @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
                 </div>
+                <button type="button" class="inspector-emoji-more" :aria-expanded="markerCatalogOpen"
+                  :title="t(markerCatalogOpen ? '收起更多表情' : '更多表情')" :aria-label="t(markerCatalogOpen ? '收起更多表情' : '更多表情')"
+                  @click="markerCatalogOpen = !markerCatalogOpen">
+                  <Icon name="down" :size="12" :class="{ rotated: markerCatalogOpen }" />
+                </button>
               </div>
-              <form class="inspector-emoji-custom" @submit.prevent="addInspectorCustomMarker">
-                <input v-model="customMarker" type="text" maxlength="16" :aria-label="t('自定义表情')"
-                  :placeholder="t('自定义表情…')" :disabled="busy">
-                <button type="submit" class="button quiet"
-                  :disabled="busy || !normalizeMarker(customMarker) || (!markerSet.has(normalizeMarker(customMarker)) && atMarkerLimit)">{{ t('添加') }}</button>
-              </form>
-            </template>
-          </div>
+              <template v-if="markerCatalogOpen">
+                <div v-for="group in markerGroups" :key="group.label" class="inspector-emoji-group">
+                  <small>{{ t(group.label) }}</small>
+                  <div class="inspector-emoji-grid">
+                    <button v-for="emoji in group.items" :key="emoji" type="button" class="inspector-emoji-btn"
+                      :aria-pressed="markerSet.has(emoji)" :disabled="busy || (!markerSet.has(emoji) && atMarkerLimit)"
+                      @click="toggleInspectorMarker(emoji)">{{ emoji }}</button>
+                  </div>
+                </div>
+                <form class="inspector-emoji-custom" @submit.prevent="addInspectorCustomMarker">
+                  <input v-model="customMarker" type="text" maxlength="16" :aria-label="t('自定义表情')"
+                    :placeholder="t('自定义表情…')" :disabled="busy">
+                  <button type="submit" class="button quiet"
+                    :disabled="busy || !normalizeMarker(customMarker) || (!markerSet.has(normalizeMarker(customMarker)) && atMarkerLimit)">{{ t('添加') }}</button>
+                </form>
+              </template>
+            </div>
+          </Transition>
         </div>
-        <div v-if="info && saveDetails" class="inspector-schedule" :aria-label="t('计划与重复')">
+        <div v-if="info && saveDetails" class="inspector-schedule" :class="{ 'is-empty': !hasSchedule && !showDeferField }" :aria-label="t('计划与重复')">
           <label class="inspector-field">
             <span>{{ t('截止日期') }}</span>
             <input type="date" :value="toDateInputValue(info.dueAt)" :disabled="!canEdit || savingField"
               :aria-label="t('截止日期')" @change="updateSchedule('dueAt', ($event.target as HTMLInputElement).value)">
           </label>
           <label class="inspector-field">
-            <span>{{ t('延后至') }}</span>
-            <input type="date" :value="toDateInputValue(info.deferUntil)" :disabled="!canEdit || savingField"
-              :aria-label="t('延后至')" @change="updateSchedule('deferUntil', ($event.target as HTMLInputElement).value)">
-          </label>
-          <label class="inspector-field inspector-field-full">
             <span>{{ t('重复') }}</span>
             <select :value="info.recurrenceRule ?? ''" :disabled="!canEdit || savingField"
               :aria-label="t('重复周期')" @change="updateRecurrence">
               <option v-for="rule in recurrenceRules" :key="rule || 'none'" :value="rule">{{ t(recurrenceLabels[rule]) }}</option>
             </select>
           </label>
+          <Transition name="inspector-reveal">
+            <label v-if="showDeferField" class="inspector-field inspector-field-full">
+              <span>{{ t('延后至') }}</span>
+              <input ref="deferInput" type="date" :value="toDateInputValue(info.deferUntil)" :disabled="!canEdit || savingField"
+                :aria-label="t('延后至')" @change="updateSchedule('deferUntil', ($event.target as HTMLInputElement).value)">
+            </label>
+          </Transition>
         </div>
-        <div v-if="info && saveDetails" class="inspector-tags" :aria-label="t('任务标签')">
+        <div v-if="info && saveDetails" class="inspector-tags" :class="{ empty: !taskTags.length }" :aria-label="t('任务标签')">
           <span v-for="tag in taskTags" :key="tag" class="inspector-tag-pill">
             <span>#{{ tag }}</span>
             <button type="button" class="inspector-pill-x" :disabled="!canEdit || savingField"
@@ -824,7 +874,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           </span>
           <form v-if="taskTags.length < 16" class="inspector-tag-form" @submit.prevent="addTag">
             <input v-model="newTag" type="text" maxlength="32" :aria-label="t('添加标签')"
-              :placeholder="t('+ 标签')" :disabled="!canEdit || savingField" @keydown.esc.stop.prevent="cancelTagInput">
+              :placeholder="t('+ 标签')" :disabled="!canEdit || savingField" @keydown.esc="cancelTagInput">
           </form>
         </div>
         <div v-if="info || failed" class="inspector-notes">
@@ -839,10 +889,11 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
             </div>
           </div>
           <template v-else-if="info?.notes">
-            <div ref="notesTrigger" tabindex="-1" class="task-notes task-notes-md"
+            <div ref="notesTrigger" :tabindex="canEdit && saveDetails ? 0 : -1" class="task-notes task-notes-md"
               :class="{ editable: canEdit && !!saveDetails }"
               :title="canEdit && saveDetails ? t('点击编辑备注') : undefined"
-              @click="($event.target as Element)?.closest('a,button,input,label') ? undefined : startNotesEdit()">
+              @click="($event.target as Element)?.closest('a,button,input,label') ? undefined : startNotesEdit()"
+              @keydown="notesTriggerKeydown">
               <template v-if="noteBlocks.length">
                 <template v-for="(block, idx) in noteBlocks" :key="idx">
                   <div v-if="block.kind === 'heading'" class="md-heading" :data-level="block.level">
@@ -906,28 +957,35 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
               <button v-if="saveDetails" type="button" class="icon-button inspector-link-remove" :disabled="!canEdit || savingField"
                 :aria-label="t('移除链接')" @click="removeLink(idx)"><Icon name="close" :size="12" /></button>
             </div>
-            <form v-if="addingLink" class="inspector-link-form" @submit.prevent="submitLink" @keydown.esc.stop.prevent="cancelLinkForm">
-              <input v-model="newLinkUrl" type="url" maxlength="500" :aria-label="t('链接地址')" placeholder="https://…" required>
-              <input v-model="newLinkLabel" type="text" maxlength="80" :aria-label="t('链接名称')" :placeholder="t('名称（可选）')">
-              <div class="inspector-note-actions">
-                <button type="submit" class="button primary" :disabled="!canEdit || savingField">{{ t('添加') }}</button>
-                <button type="button" class="button ghost" @click="cancelLinkForm">{{ t('取消') }}</button>
-              </div>
-            </form>
+            <Transition name="inspector-reveal">
+              <form v-if="addingLink" class="inspector-link-form" @submit.prevent="submitLink" @keydown="linkFormKeydown">
+                <input ref="linkUrlInput" v-model="newLinkUrl" type="url" maxlength="500" :aria-label="t('链接地址')" placeholder="https://…" required>
+                <input v-model="newLinkLabel" type="text" maxlength="80" :aria-label="t('链接名称')" :placeholder="t('名称（可选）')">
+                <div class="inspector-note-actions">
+                  <button type="submit" class="button primary" :disabled="!canEdit || savingField">{{ t('添加') }}</button>
+                  <button type="button" class="button ghost" @click="cancelLinkForm">{{ t('取消') }}</button>
+                </div>
+              </form>
+            </Transition>
           </div>
-          <div v-if="info && canEdit && saveDetails && ((!info.notes && !editingNotes) || (!addingLink && taskLinks.length < 16))" class="inspector-quick-adds">
-            <button v-if="!info.notes && !editingNotes" ref="notesTrigger" type="button" class="text-button inspector-add-note"
-              @click="startNotesEdit"><Icon name="plus" :size="14" />{{ t('添加备注') }}</button>
-            <button v-if="!addingLink && taskLinks.length < 16" type="button" class="text-button inspector-add-note"
-              @click="addingLink = true"><Icon name="plus" :size="13" />{{ t('添加链接') }}</button>
+          <div v-if="info && canEdit && saveDetails && ((!info.notes && !editingNotes) || (!addingLink && taskLinks.length < 16) || !showDeferField)" class="inspector-quick-adds">
+            <button v-if="!info.notes && !editingNotes" ref="notesTrigger" type="button" class="inspector-add-chip inspector-add-note"
+              @click="startNotesEdit"><Icon name="plus" :size="13" />{{ t('添加备注') }}</button>
+            <button v-if="!addingLink && taskLinks.length < 16" type="button" class="inspector-add-chip inspector-add-note"
+              @click="openLinkForm"><Icon name="plus" :size="13" />{{ t('添加链接') }}</button>
+            <button v-if="!showDeferField" type="button" class="inspector-add-chip"
+              @click="revealDefer"><Icon name="plus" :size="13" />{{ t('延后至') }}</button>
           </div>
         </div>
         <section v-if="info && (taskCriteria.length || saveDetails)" class="inspector-section inspector-criteria"
           :class="{ empty: !taskCriteria.length }" data-testid="acceptance-criteria">
-          <h3>
+          <h3 v-if="taskCriteria.length">
             <span>{{ t('验收标准') }}</span>
-            <small v-if="taskCriteria.length" class="inspector-criteria-progress">{{ criteriaDoneCount }}/{{ taskCriteria.length }}</small>
+            <small class="inspector-criteria-progress">{{ criteriaDoneCount }}/{{ taskCriteria.length }}</small>
           </h3>
+          <div v-if="taskCriteria.length" class="inspector-criteria-bar" aria-hidden="true">
+            <span :style="{ transform: `scaleX(${criteriaRatio})` }"></span>
+          </div>
           <div v-if="taskCriteria.length" class="inspector-criteria-list">
             <div v-for="(item, idx) in taskCriteria" :key="idx" class="inspector-criterion-row" :class="{ done: item.done }">
               <label class="inspector-criterion-check">
@@ -942,7 +1000,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
           </div>
           <form v-if="saveDetails && taskCriteria.length < 32" class="inspector-criteria-form" @submit.prevent="addCriterion">
             <input v-model="newCriterion" type="text" maxlength="240" :aria-label="t('添加验收标准')"
-              :placeholder="t('添加验收标准…')" :disabled="!canEdit || savingField" @keydown.esc.stop.prevent="cancelCriterionInput">
+              :placeholder="t('添加验收标准…')" :disabled="!canEdit || savingField" @keydown.esc="cancelCriterionInput">
             <button type="submit" class="button quiet" :disabled="!canEdit || savingField || !newCriterion.trim()">{{ t('添加') }}</button>
           </form>
         </section>
@@ -1018,11 +1076,12 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   overflow-wrap: anywhere;
 }
 .inspector-bar .icon-button { flex: none; width: 28px; height: 28px; border-radius: var(--ui-radius-sm); color: var(--ui-muted); }
-.inspector-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding: 12px 18px 20px; }
+.inspector-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ui-scrollbar) transparent; padding: 12px 18px 20px; }
 .inspector-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ui-muted); }
 .inspector-meta > span { min-width: 0; overflow-wrap: anywhere; }
 .inspector-bar h2.editable { cursor: text; border-radius: var(--ui-radius-xs); transition: background-color .14s ease; }
-.inspector-bar h2.editable:hover { background: var(--ui-hover); }
+.inspector-bar h2.editable:hover,
+.inspector-bar h2.editable:focus-visible { background: var(--ui-hover); }
 .inspector-title-input {
   flex: 1;
   min-width: 0;
@@ -1072,11 +1131,13 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   gap: 5px;
   min-width: 0;
   background: var(--state-tint);
-  border: 1px solid color-mix(in srgb, var(--state-color) 18%, transparent);
+  border: 1px solid var(--ui-line);
+  border-color: color-mix(in srgb, var(--state-color) 18%, transparent);
   padding: 0 8px;
   border-radius: var(--ui-radius-sm);
   height: 28px;
   color: var(--state-color);
+  transition: border-color .14s ease, background-color .14s ease;
 }
 .status-select select {
   appearance: none;
@@ -1095,18 +1156,21 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .status-select option { background: var(--ui-paper); color: var(--ui-ink); }
 .inspector-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--ui-line-subtle); }
 .inspector-section h3 { display: flex; align-items: baseline; gap: 8px; color: var(--ui-muted); font-size: 11.5px; font-weight: 620; letter-spacing: .02em; margin-bottom: 8px; }
+.inspector .task-images:not(:has(.image-gallery)) { margin-top: 8px; padding-top: 4px; border-top: 0; }
 .inspector-blocker { margin: -4px 0 14px; color: var(--ui-blocked); font-size: 12px; }
-.inspector-marks { display: grid; gap: 8px; margin: -4px 0 12px; }
+.inspector-marks { display: grid; gap: 8px; margin: -4px 0 10px; }
+.inspector-marks.empty { margin-bottom: 8px; }
 .inspector-marks-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .priority-select {
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px;
   border: 1px solid var(--ui-line-subtle);
   border-radius: var(--ui-radius-sm); background: var(--ui-control); color: var(--ui-muted); flex: none;
+  transition: border-color .14s ease, background-color .14s ease;
 }
-.priority-select[data-priority="urgent"] { color: var(--ui-prio-urgent); background: var(--ui-prio-urgent-bg); border-color: color-mix(in srgb, var(--ui-prio-urgent) 20%, transparent); }
-.priority-select[data-priority="high"] { color: var(--ui-prio-high); background: var(--ui-prio-high-bg); border-color: color-mix(in srgb, var(--ui-prio-high) 20%, transparent); }
-.priority-select[data-priority="medium"] { color: var(--ui-prio-medium); background: var(--ui-prio-medium-bg); border-color: color-mix(in srgb, var(--ui-prio-medium) 20%, transparent); }
-.priority-select[data-priority="low"] { color: var(--ui-prio-low); background: var(--ui-prio-low-bg); border-color: color-mix(in srgb, var(--ui-prio-low) 18%, transparent); }
+.priority-select[data-priority="urgent"] { color: var(--ui-prio-urgent); background: var(--ui-prio-urgent-bg); border-color: var(--ui-prio-urgent); border-color: color-mix(in srgb, var(--ui-prio-urgent) 20%, transparent); }
+.priority-select[data-priority="high"] { color: var(--ui-prio-high); background: var(--ui-prio-high-bg); border-color: var(--ui-prio-high); border-color: color-mix(in srgb, var(--ui-prio-high) 20%, transparent); }
+.priority-select[data-priority="medium"] { color: var(--ui-prio-medium); background: var(--ui-prio-medium-bg); border-color: var(--ui-prio-medium); border-color: color-mix(in srgb, var(--ui-prio-medium) 20%, transparent); }
+.priority-select[data-priority="low"] { color: var(--ui-prio-low); background: var(--ui-prio-low-bg); border-color: var(--ui-prio-low); border-color: color-mix(in srgb, var(--ui-prio-low) 18%, transparent); }
 .priority-select select {
   appearance: none; border: 0; outline: 0; background: none; color: inherit;
   font-size: 12px; font-weight: 620; cursor: pointer;
@@ -1120,11 +1184,21 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   background: var(--ui-marker-bg); color: var(--ui-ink); font-size: 13px; line-height: 1;
   transition: background-color var(--status-time) ease, border-color var(--status-time) ease;
 }
+.inspector-marks.empty .inspector-marker-add {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 5px;
+}
 .inspector-marker-chip:hover:not(:disabled), .inspector-marker-add:hover:not(:disabled) {
-  background: var(--ui-marker-hover); border-color: var(--ui-focus);
+  background: var(--ui-marker-hover); border-color: var(--ui-line);
 }
 .inspector-marker-add { color: var(--ui-muted); font-size: 11.5px; font-weight: 560; }
-.inspector-marker-add[aria-expanded="true"] { background: var(--ui-selection); color: var(--ui-brand); border-color: color-mix(in srgb, var(--ui-brand) 35%, transparent); }
+.inspector-marker-add[aria-expanded="true"] {
+  background: var(--ui-selection);
+  color: var(--ui-brand);
+  border-color: var(--ui-brand);
+  border-color: color-mix(in srgb, var(--ui-brand) 35%, transparent);
+}
 .inspector-marker-picker {
   display: grid; gap: 8px; padding: 8px; border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control); background: var(--ui-surface-subtle);
@@ -1135,9 +1209,15 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-emoji-btn {
   display: inline-grid; place-items: center; height: 26px; padding: 0; border: 1px solid transparent;
   border-radius: var(--ui-radius-sm); background: transparent; font-size: 14px; line-height: 1;
+  transition: background-color .12s ease, transform .12s var(--motion-ease);
 }
 .inspector-emoji-btn:hover:not(:disabled) { background: var(--ui-hover); }
-.inspector-emoji-btn[aria-pressed="true"] { background: var(--ui-selection); border-color: color-mix(in srgb, var(--ui-brand) 36%, transparent); }
+.inspector-emoji-btn:active:not(:disabled) { transform: scale(.92); }
+.inspector-emoji-btn[aria-pressed="true"] {
+  background: var(--ui-selection);
+  border-color: var(--ui-brand);
+  border-color: color-mix(in srgb, var(--ui-brand) 36%, transparent);
+}
 .inspector-emoji-btn:disabled { opacity: .42; }
 .inspector-emoji-custom { display: flex; gap: 5px; }
 .inspector-emoji-custom input {
@@ -1163,6 +1243,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   background: transparent;
   color: var(--ui-ink);
   font-size: 12px;
+  transition: background-color .12s ease;
 }
 .relation-item:hover { background: var(--ui-hover); }
 .relation-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -1179,15 +1260,33 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   transition: background-color .15s ease, border-color .15s ease;
 }
 .task-notes.editable:hover { background: var(--ui-control); border-color: var(--ui-line); }
+.task-notes.editable:focus-visible { border-color: var(--ui-focus); }
 .inspector-quick-adds {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
-  margin-top: 4px;
+  gap: 4px 6px;
+  margin-top: 6px;
 }
-.inspector-add-note { display: inline-flex; align-items: center; gap: 4px; color: var(--ui-muted); }
-.inspector-add-note:hover { color: var(--ui-brand); text-decoration: none; }
+.inspector-add-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 11.5px;
+  font-weight: 560;
+  transition: background-color .14s ease, color .14s ease, border-color .14s ease;
+}
+.inspector-add-chip:hover:not(:disabled) {
+  background: var(--ui-hover);
+  border-color: var(--ui-line-subtle);
+  color: var(--ui-brand);
+}
 .inspector-note-editor { display: grid; gap: 7px; }
 .inspector-note-editor textarea { width: 100%; min-height: 84px; padding: 8px 10px; border: 1px solid var(--ui-focus); border-radius: var(--ui-radius-control); background: var(--ui-paper); color: var(--ui-ink); font-size: 13px; line-height: 1.6; resize: vertical; }
 .inspector-note-actions { display: flex; gap: 6px; justify-content: flex-end; }
@@ -1195,8 +1294,12 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-schedule {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 7px 8px;
   margin-bottom: 10px;
+}
+.inspector-schedule.is-empty {
+  gap: 6px;
+  margin-bottom: 8px;
 }
 .inspector-field {
   display: grid;
@@ -1209,7 +1312,7 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 .inspector-field input, .inspector-field select {
   width: 100%;
   min-width: 0;
-  height: 30px;
+  height: 29px;
   padding: 0 8px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-sm);
@@ -1219,6 +1322,18 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   font-weight: 400;
   transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
 }
+.inspector-schedule.is-empty .inspector-field input,
+.inspector-schedule.is-empty .inspector-field select {
+  height: 27px;
+  border-color: var(--ui-line-subtle);
+  background: transparent;
+  color: var(--ui-muted);
+}
+.inspector-schedule.is-empty .inspector-field :is(input, select):hover:not(:disabled) {
+  border-color: var(--ui-line);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink);
+}
 .inspector-field :is(input, select):focus,
 .inspector-criteria-form input:focus,
 .inspector-link-form input:focus,
@@ -1226,6 +1341,8 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   outline: 0;
   border-color: var(--ui-focus);
   background: var(--ui-paper);
+  color: var(--ui-ink);
+  box-shadow: 0 0 0 3px var(--ui-focus-soft);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
 }
 .inspector-tags {
@@ -1233,8 +1350,9 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
+.inspector-tags.empty { margin-bottom: 6px; }
 .inspector-tag-pill {
   display: inline-flex;
   align-items: center;
@@ -1262,17 +1380,27 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
 }
 .inspector-pill-x:hover { opacity: 1; background: var(--ui-brand-wash-hover); }
 .inspector-tag-form input {
-  width: 78px;
+  width: 96px;
   height: 24px;
-  padding: 0 6px;
-  border: 1px dashed var(--ui-line);
+  padding: 0 7px;
+  border: 1px solid transparent;
   border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-ink);
   font-size: 11.5px;
-  transition: width .15s ease, border-color .14s ease, background-color .14s ease;
+  transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease;
 }
-.inspector-tag-form input:focus { width: 116px; outline: 0; border-style: solid; border-color: var(--ui-focus); background: var(--ui-paper); }
+.inspector-tag-form input:hover:not(:focus):not(:disabled) {
+  background: var(--ui-hover);
+  border-color: var(--ui-line-subtle);
+}
+.inspector-tag-form input:focus {
+  outline: 0;
+  border-color: var(--ui-focus);
+  background: var(--ui-paper);
+  box-shadow: 0 0 0 3px var(--ui-focus-soft);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-focus) 18%, transparent);
+}
 .task-notes-md { display: grid; gap: 5px; white-space: normal; }
 .md-heading { font-weight: 660; color: var(--ui-ink); line-height: 1.4; }
 .md-heading[data-level="1"] { font-size: 15px; }
@@ -1311,10 +1439,26 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   cursor: pointer;
 }
 .md-task-ref:hover { background: var(--ui-brand-wash-hover); text-decoration: underline; }
-.inspector-criteria.empty { margin-top: 12px; padding-top: 12px; }
-.inspector-criteria.empty .inspector-criteria-form input { background: transparent; border-style: dashed; }
-.inspector-criteria.empty .inspector-criteria-form input:focus { background: var(--ui-paper); border-style: solid; }
+.inspector-criteria.empty { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ui-line-subtle); }
+.inspector-criteria.empty .inspector-criteria-form input { background: transparent; border-color: transparent; padding-inline: 6px; }
+.inspector-criteria.empty .inspector-criteria-form input:hover:not(:focus):not(:disabled) { background: var(--ui-hover); border-color: var(--ui-line-subtle); }
+.inspector-criteria.empty .inspector-criteria-form input:focus { background: var(--ui-paper); border-color: var(--ui-focus); padding-inline: 8px; }
 .inspector-criteria-progress { font-variant-numeric: tabular-nums; color: var(--ui-done); }
+.inspector-criteria-bar {
+  height: 2px;
+  border-radius: 999px;
+  background: var(--ui-line-subtle);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.inspector-criteria-bar span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: var(--ui-done);
+  transition: transform var(--status-time) var(--motion-ease);
+}
 .inspector-criteria-list { display: grid; gap: 5px; margin-bottom: 8px; }
 .inspector-criterion-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; font-size: 12.5px; color: var(--ui-ink); }
 .inspector-criterion-row.done span { color: var(--ui-muted); text-decoration: line-through; }
@@ -1350,6 +1494,18 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   color: var(--ui-ink);
   font-size: 12px;
   transition: border-color .14s ease, box-shadow .14s ease;
+}
+.inspector-reveal-enter-active {
+  transition: opacity var(--panel-enter-time) ease, transform var(--panel-enter-time) var(--motion-ease);
+}
+.inspector-reveal-leave-active {
+  transition: opacity var(--panel-exit-time) ease, transform var(--panel-exit-time) ease;
+  pointer-events: none;
+}
+.inspector-reveal-enter-from,
+.inspector-reveal-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 .inspector-review {
   display: flex;
@@ -1442,4 +1598,21 @@ defineExpose({ taskId, resetTrail, focusClose, destinationInDiagram })
   to { opacity: 1; transform: translateX(0); }
 }
 [data-motion="reduced"] .inspector-content[data-direction] { animation: none; }
+[data-motion="reduced"] .inspector-reveal-enter-active,
+[data-motion="reduced"] .inspector-reveal-leave-active,
+[data-motion="reduced"] .inspector-criteria-bar span,
+[data-motion="reduced"] .inspector-emoji-btn,
+[data-motion="reduced"] .inspector-emoji-more svg {
+  transition: none;
+}
+[data-motion="reduced"] .inspector-emoji-btn:active:not(:disabled) {
+  transform: none;
+}
+@media (max-width: 760px) {
+  .inspector input:not([type="checkbox"]):not([type="radio"]),
+  .inspector select,
+  .inspector textarea {
+    font-size: 16px;
+  }
+}
 </style>

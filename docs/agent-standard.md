@@ -131,7 +131,7 @@ Exact values mirrored from [`contracts/agent-contract.json`](../contracts/agent-
 | `maxImageBytes` | `10485760` | Maximum raw image payload (10 MiB) |
 | `maxImagesPerTask` | `8` | Maximum attached images per task |
 | `maxImagePixels` | `25000000` | Maximum decoded image resolution (25 MP) |
-| `sseRingSize` | `256` | Retained SSE incremental delta events |
+| `sseRingSize` | `4096` | Retained SSE incremental delta events |
 | `maxHttpJsonBytes` | `524288` | General loopback HTTP JSON request limit (512 KiB) |
 | `maxMcpResponseBytes` | `33554432` | MCP client HTTP response guard (32 MiB) |
 

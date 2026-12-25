@@ -31,6 +31,7 @@
 .board-filter-toggle:hover { background: var(--ui-hover); color: var(--ui-ink); }
 .board-filter-toggle[aria-pressed="true"] {
   background: var(--ui-selection);
+  border-color: var(--ui-brand);
   border-color: color-mix(in srgb, var(--ui-brand) 40%, transparent);
   color: var(--ui-brand);
 }
@@ -60,6 +61,7 @@
 }
 .board-column.drop-target {
   background: var(--ui-selection);
+  border-color: var(--ui-brand);
   border-color: color-mix(in srgb, var(--ui-brand) 38%, transparent);
 }
 .board-col-header {
@@ -77,15 +79,15 @@
   justify-content: center;
   min-width: 20px;
   height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
+  padding: 0 6px;
+  border-radius: 999px;
   background: var(--ui-control);
   color: var(--ui-muted);
   font-size: 11px;
   font-weight: 580;
   font-variant-numeric: tabular-nums;
 }
-.board-col-header .icon-button { margin-inline-start: auto; width: 26px; height: 26px; border-radius: 6px; }
+.board-col-header .icon-button { margin-inline-start: auto; width: 26px; height: 26px; border-radius: var(--ui-radius-sm); }
 .board-col-scroll {
   flex: 1;
   min-height: 0;
@@ -117,6 +119,7 @@
 .board-empty:hover:not(:disabled) {
   opacity: 1;
   background: var(--ui-hover);
+  border-color: var(--ui-brand);
   border-color: color-mix(in srgb, var(--ui-brand) 36%, var(--ui-line));
   color: var(--ui-brand);
 }
@@ -136,22 +139,21 @@
   border: 0;
   border-radius: var(--ui-radius-card);
   background: var(--card-surface, var(--ui-card-todo));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px var(--ui-card-hairline);
   text-align: left;
   cursor: pointer;
   transition: background-color .16s ease, box-shadow .16s ease;
-}
-[data-theme="dark"] .board-card {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, #ffffff 7%, transparent);
 }
 .board-card[draggable="true"] { cursor: grab; }
 .board-card[draggable="true"]:active { cursor: grabbing; }
 .board-card.selected {
   background: var(--ui-selection);
+  box-shadow: inset 0 0 0 1.5px var(--ui-brand);
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-brand) 48%, transparent), 0 2px 10px color-mix(in srgb, var(--ui-brand) 10%, transparent);
 }
 .board-card.selected[data-state="done"] {
   background: var(--ui-done-selected);
+  box-shadow: inset 0 0 0 1.5px var(--ui-done);
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-done) 48%, transparent), 0 2px 10px color-mix(in srgb, var(--ui-done) 10%, transparent);
 }
 .board-card:focus-visible { outline: 1.5px solid var(--ui-focus); outline-offset: -1px; }
@@ -159,11 +161,9 @@
 .board-card[data-drop-position="after"] { box-shadow: 0 2px 0 var(--ui-drop-line), inset 0 0 0 1px var(--ui-drop-border); }
 @media (hover: hover) {
   .board-card:not(.selected):hover {
+    background: var(--card-surface, var(--ui-card-todo));
     background: color-mix(in srgb, var(--card-surface, var(--ui-card-todo)), var(--ui-card-hover-mix) 4%);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-ink) 12%, transparent), 0 2px 8px color-mix(in srgb, var(--ui-ink) 5%, transparent);
-  }
-  [data-theme="dark"] .board-card:not(.selected):hover {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, #ffffff 13%, transparent), 0 3px 10px rgba(0, 0, 0, .28);
+    box-shadow: inset 0 0 0 1px var(--ui-card-hairline-hover), var(--ui-card-shadow-hover);
   }
 }
 .board-title {
@@ -213,6 +213,12 @@
 .board-project { font-size: 11px; color: var(--ui-muted); }
 .board-project > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-meta .node-owner { flex: none; }
+[data-motion="reduced"] .board-filter-toggle,
+[data-motion="reduced"] .board-column,
+[data-motion="reduced"] .board-empty,
+[data-motion="reduced"] .board-card {
+  transition: none;
+}
 @media (max-width: 760px) {
   .board-shell { grid-auto-columns: min(74vw, 256px); gap: 10px; }
 }

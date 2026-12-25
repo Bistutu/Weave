@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-  UI["桌面界面<br/>Vue 3 + 混合 Canvas 2D LOD"] <--> Core["本地 Go 核心 (127.0.0.1)<br/>256 步 SSE · FTS5 · 开放格式"]
+  UI["桌面界面<br/>Vue 3 + 混合 Canvas 2D LOD"] <--> Core["本地 Go 核心 (127.0.0.1)<br/>4096 步 SSE · FTS5 · 开放格式"]
   Core <--> DB[("SQLite WAL 双连接池<br/>workspace.db (schema v14)")]
   Core <--> Sync["无服务器 Op-Log 同步<br/>本地目录 · WebDAV · S3 (AES-256-GCM)<br/>Git 友好 JSONL"]
   DB --> Snap[".parallel 完整快照 (VACUUM INTO)<br/>Markdown · XMind · OPML · Mermaid · HTML"]

@@ -10,6 +10,8 @@ import type { AnalyticsViewReply } from './velocityAnalytics'
 import { formatFocusDuration } from './focusTimer'
 import { priorityLabels, statusLabels } from './model'
 import type { Project, SavedView, Status, Task, TaskIndex } from './model'
+import { isComposing } from './shortcuts'
+import { handleTablistKeydown, prefersReducedMotion } from './focusTrap'
 import { t } from './locale'
 
 const props = defineProps<{
@@ -20,6 +22,7 @@ const props = defineProps<{
   selected: number | null
   busy: boolean
   revision?: number
+  savedViews?: readonly SavedView[]
 }>()
 
 const emit = defineEmits<{
@@ -30,13 +33,15 @@ const emit = defineEmits<{
   startFocus: [id: number]
 }>()
 
+const dailyTabs = ['today', 'review'] as const
+const tablistEl = ref<HTMLElement>()
 const reviewDays = ref(7)
 const loading = ref(false)
 const error = ref('')
 const todayData = shallowRef<TodayViewReply>()
 const reviewData = shallowRef<ReviewViewReply>()
 const analyticsData = shallowRef<AnalyticsViewReply>()
-const savedViews = shallowRef<SavedView[]>([])
+const savedViews = shallowRef<SavedView[]>(props.savedViews ? [...props.savedViews] : [])
 const activeSavedId = ref<number | null>(null)
 const customFilterData = shallowRef<FilterViewReply>()
 const creatingView = ref(false)
@@ -46,6 +51,7 @@ const presetFilledName = ref('')
 const savingView = ref(false)
 const scroller = ref<HTMLElement>()
 let loadAbort: AbortController | undefined
+let revisionTimer = 0
 
 async function loadViewsList() {
   try {
@@ -54,6 +60,8 @@ async function loadViewsList() {
 }
 
 async function loadData() {
+  clearTimeout(revisionTimer)
+  revisionTimer = 0
   loadAbort?.abort()
   const ctrl = loadAbort = new AbortController()
   loading.value = true
@@ -88,13 +96,29 @@ async function loadData() {
   }
 }
 
-watch([() => props.mode, () => props.projectId, () => props.revision, reviewDays, activeSavedId], () => {
+watch([() => props.mode, () => props.projectId, reviewDays, activeSavedId], () => {
   void loadData()
 }, { immediate: true })
 
-watch(() => props.revision, () => { void loadViewsList() }, { immediate: true })
+watch(() => props.revision, (rev, prev) => {
+  if (prev === undefined || rev === prev) return
+  clearTimeout(revisionTimer)
+  revisionTimer = window.setTimeout(() => {
+    revisionTimer = 0
+    void loadData()
+    if (props.savedViews === undefined) void loadViewsList()
+  }, 220)
+})
 
-onBeforeUnmount(() => { loadAbort?.abort() })
+watch(() => props.savedViews, list => {
+  if (list) savedViews.value = [...list]
+  else void loadViewsList()
+}, { immediate: true })
+
+onBeforeUnmount(() => {
+  clearTimeout(revisionTimer)
+  loadAbort?.abort()
+})
 
 const activeSavedView = computed(() => savedViews.value.find(v => v.id === activeSavedId.value))
 const sparkline = computed(() => buildSparklineGeometry(analyticsData.value?.dailyCompleted ?? [], 280, 56))
@@ -169,6 +193,30 @@ function closeCreateView() {
   presetFilledName.value = ''
 }
 
+function onCreateViewKeydown(event: KeyboardEvent) {
+  if (isComposing(event)) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeCreateView()
+  }
+}
+
+function onTabsKeydown(event: KeyboardEvent) {
+  handleTablistKeydown(event, dailyTabs, props.mode, next => {
+    activeSavedId.value = null
+    emit('switchMode', next)
+  }, tablistEl.value)
+}
+
+function onRowKeydown(event: KeyboardEvent, id: number) {
+  if (event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    emit('select', id)
+  }
+}
+
 function applyPreset(label: string, query: string) {
   const translated = t(label)
   if (!newViewName.value.trim() || newViewName.value === presetFilledName.value) {
@@ -180,7 +228,7 @@ function applyPreset(label: string, query: string) {
 
 function scrollToSection(key: string) {
   scroller.value?.querySelector<HTMLElement>(`[data-daily-section="${key}"]`)
-    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    ?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' })
 }
 
 async function submitSavedView() {
@@ -225,14 +273,16 @@ function toggleTaskDone(task: Task) {
 <template>
   <section class="daily-shell" :aria-label="t(mode === 'today' ? '今日焦点' : '本周回顾')" data-testid="daily-focus-view">
     <header class="daily-header">
-      <div class="daily-tabs" role="tablist" :aria-label="t('每日执行视图')">
-        <button type="button" role="tab" class="daily-tab"
+      <div ref="tablistEl" class="daily-tabs" role="tablist" :aria-label="t('每日执行视图')" @keydown="onTabsKeydown">
+        <button id="daily-tab-today" type="button" role="tab" class="daily-tab"
           :aria-selected="activeSavedId === null && mode === 'today'"
+          :tabindex="mode === 'today' ? 0 : -1" aria-controls="daily-tabpanel"
           @click="activeSavedId = null; emit('switchMode', 'today')">
           <Icon name="ready" :size="15" /><span>{{ t('今日焦点') }}</span>
         </button>
-        <button type="button" role="tab" class="daily-tab"
+        <button id="daily-tab-review" type="button" role="tab" class="daily-tab"
           :aria-selected="activeSavedId === null && mode === 'review'"
+          :tabindex="mode === 'review' ? 0 : -1" aria-controls="daily-tabpanel"
           @click="activeSavedId = null; emit('switchMode', 'review')">
           <Icon name="overview" :size="15" /><span>{{ t('本周回顾') }}</span>
         </button>
@@ -265,7 +315,7 @@ function toggleTaskDone(task: Task) {
         </div>
       </div>
 
-      <form v-if="creatingView" class="daily-create-view" @submit.prevent="submitSavedView" @keydown.esc.stop.prevent="closeCreateView">
+      <form v-if="creatingView" class="daily-create-view" @submit.prevent="submitSavedView" @keydown="onCreateViewKeydown">
         <div class="daily-create-fields">
           <input v-model="newViewName" type="text" maxlength="60" :aria-label="t('视图名称')"
             :placeholder="t('视图名称，如：高优待办')" required>
@@ -292,7 +342,7 @@ function toggleTaskDone(task: Task) {
       <button type="button" class="icon-button" :aria-label="t('关闭提示')" @click="error = ''"><Icon name="close" :size="14" /></button>
     </div>
 
-    <div ref="scroller" class="daily-scroll">
+    <div id="daily-tabpanel" ref="scroller" class="daily-scroll" role="tabpanel" :aria-labelledby="'daily-tab-' + mode">
       <template v-if="activeSavedView && customFilterData">
         <div class="daily-filter-banner">
           <div>
@@ -309,8 +359,8 @@ function toggleTaskDone(task: Task) {
         </div>
         <div v-if="customFilterRows.items.length" class="daily-list">
           <div v-for="{ task, state, project, inherited } in customFilterRows.items" :key="task.id" class="daily-row"
-            :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="state"
-            @click="emit('select', task.id)">
+            :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="state" tabindex="0"
+            @click="emit('select', task.id)" @keydown="onRowKeydown($event, task.id)">
             <button type="button" class="daily-check" :aria-label="t('切换完成状态') + ' ' + task.title"
               :disabled="busy || inherited" @click.stop="toggleTaskDone(task)">
               <Icon :name="state" :size="15" />
@@ -369,8 +419,8 @@ function toggleTaskDone(task: Task) {
             <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.total }}</small></h3>
             <div class="daily-list">
               <div v-for="{ task, state, project, inherited } in sec.items" :key="task.id" class="daily-row"
-                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="state"
-                @click="emit('select', task.id)">
+                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="state" tabindex="0"
+                @click="emit('select', task.id)" @keydown="onRowKeydown($event, task.id)">
                 <button type="button" class="daily-check" :aria-label="t('切换完成状态') + ' ' + task.title"
                   :disabled="busy || inherited" @click.stop="toggleTaskDone(task)">
                   <Icon :name="state" :size="15" />
@@ -463,8 +513,8 @@ function toggleTaskDone(task: Task) {
             <h3 :data-tone="sec.tone">{{ sec.label }} <small>{{ sec.total }}</small></h3>
             <div class="daily-list">
               <div v-for="{ task, state, project, inherited } in sec.items" :key="task.id" class="daily-row"
-                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="state"
-                @click="emit('select', task.id)">
+                :class="{ selected: selected === task.id }" :data-task="task.id" :data-state="state" tabindex="0"
+                @click="emit('select', task.id)" @keydown="onRowKeydown($event, task.id)">
                 <button type="button" class="daily-check" :aria-label="t('切换完成状态') + ' ' + task.title"
                   :disabled="busy || inherited" @click.stop="toggleTaskDone(task)">
                   <Icon :name="state" :size="15" />
@@ -636,7 +686,7 @@ function toggleTaskDone(task: Task) {
   cursor: pointer;
 }
 .daily-preset-chip:hover { background: var(--ui-hover); color: var(--ui-brand); }
-.daily-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding-bottom: 24px; scrollbar-width: thin; }
+.daily-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 18px; padding-bottom: 24px; scrollbar-width: thin; }
 .daily-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; }
 .daily-stat {
   display: flex;
@@ -710,6 +760,7 @@ button.daily-stat:disabled strong { opacity: .48; }
 .daily-expand-btn { justify-self: start; min-height: 30px; padding: 0 12px; font-size: 12px; }
 .daily-row:hover { background: var(--ui-hover); border-color: var(--ui-line); }
 .daily-row.selected { background: var(--ui-selection); border-color: color-mix(in srgb, var(--ui-brand) 45%, transparent); }
+.daily-row:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
 .daily-check {
   flex: none;
   display: inline-grid;
@@ -793,6 +844,10 @@ button.daily-stat:disabled strong { opacity: .48; }
 .analytics-tags-list .daily-tag small { opacity: .75; margin-left: 2px; font-variant-numeric: tabular-nums; }
 @media (hover: none) {
   .daily-focus-btn, .daily-locate { opacity: 1; }
+}
+@media (max-width: 760px) {
+  .daily-create-fields input,
+  .daily-days-select { font-size: 16px; }
 }
 @media (max-width: 640px) {
   .daily-shell { padding: 2px 0 16px; }
