@@ -133,6 +133,7 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
             @"window": @"窗口",
             @"closeWindow": @"关闭窗口",
             @"minimize": @"最小化",
+            @"showMainWindow": @"显示主窗口",
             @"downloadErrorTitle": @"无法保存下载",
             @"downloadErrorDetail": @"请选择可写入的文件夹后重试。",
             @"startupErrorTitle": @"Weave 暂时无法启动",
@@ -164,6 +165,7 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
         @"window": @"Window",
         @"closeWindow": @"Close Window",
         @"minimize": @"Minimize",
+        @"showMainWindow": @"Show Main Window",
         @"downloadErrorTitle": @"Could Not Save Download",
         @"downloadErrorDetail": @"Choose a writable folder and try again.",
         @"startupErrorTitle": @"Weave Could Not Start",
@@ -171,7 +173,7 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
     };
 }
 
-@interface ParallelLauncher : NSObject <NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler>
+@interface ParallelLauncher : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler>
 @property(nonatomic, copy) NSString *appName;
 @property(nonatomic, copy) NSString *menuLocale;
 @property(nonatomic, strong) NSMenu *menuBar;
@@ -192,6 +194,8 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
 @property(nonatomic) BOOL forwardingCanvasMagnification;
 @property(nonatomic, copy) NSDictionary *pendingDeepLink;
 @property(nonatomic) BOOL workspaceLoaded;
+@property(nonatomic) BOOL workspaceClosed;
+@property(nonatomic) BOOL closeAfterExitingFullScreen;
 @end
 
 @implementation ParallelLauncher
@@ -314,6 +318,9 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
     NSMenu *windows = [[NSMenu alloc] initWithTitle:strings[@"window"]];
     [windows addItemWithTitle:strings[@"closeWindow"] action:@selector(performClose:) keyEquivalent:@"w"];
     [windows addItemWithTitle:strings[@"minimize"] action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [windows addItem:NSMenuItem.separatorItem];
+    NSMenuItem *showMainItem = [windows addItemWithTitle:strings[@"showMainWindow"] action:@selector(showWorkspaceWindow:) keyEquivalent:@""];
+    showMainItem.target = self;
     windowItem.submenu = windows;
     [menuBar addItem:windowItem];
     if (windowsMenuOut) *windowsMenuOut = windows;
@@ -364,7 +371,13 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
 }
 
 - (void)workspaceCommand:(NSMenuItem *)sender {
-    [self dispatchWorkspaceCommand:sender.representedObject completion:nil];
+    NSString *command = [sender.representedObject isKindOfClass:NSString.class] ? sender.representedObject : nil;
+    if (!command.length) return;
+    if (![command isEqualToString:@"settings"] &&
+        (self.workspaceClosed || !self.window.isVisible || self.window.isMiniaturized)) {
+        [self showWorkspaceWindow];
+    }
+    [self dispatchWorkspaceCommand:command completion:nil];
 }
 
 - (void)dispatchDeepLink:(NSDictionary *)payload {
@@ -528,6 +541,9 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
     self.window.backgroundColor = workspaceWindowBackgroundColor();
     self.window.contentMinSize = CGSizeMake(380, 440);
     self.window.releasedWhenClosed = NO;
+    self.window.delegate = self;
+    self.workspaceClosed = NO;
+    self.closeAfterExitingFullScreen = NO;
     [self.window center];
     [self.window setFrameAutosaveName:@"ParallelWorkspace"];
     self.downloads = NSMapTable.strongToStrongObjectsMapTable;
@@ -546,7 +562,24 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
 }
 
 - (void)showWorkspaceWindow {
+    if (!self.window || self.quitting) return;
+    self.workspaceClosed = NO;
+    self.closeAfterExitingFullScreen = NO;
+    if (self.window.isMiniaturized) {
+        [self.window deminiaturize:nil];
+    }
     [self.window makeKeyAndOrderFront:nil];
+    if (self.webView && (self.window.firstResponder == nil || self.window.firstResponder == self.window)) {
+        [self.window makeFirstResponder:self.webView];
+    }
+    NSApplication *app = NSApp;
+    if ([app respondsToSelector:@selector(activate)]) {
+        [app activate];
+    }
+}
+
+- (void)showWorkspaceWindow:(id)sender {
+    [self showWorkspaceWindow];
 }
 
 - (void)collectOutput:(NSData *)data {
@@ -575,13 +608,64 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
     }
 }
 
+- (void)checkpointWorkspace {
+    if (self.quitting || ![self isWorkspaceURL:self.webView.URL]) return;
+    [self.webView evaluateJavaScript:@"window.dispatchEvent(new Event('parallel:checkpoint'))"
+                   completionHandler:nil];
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    if (sender == self.window && !self.quitting && (sender.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+        if (!self.closeAfterExitingFullScreen) {
+            self.closeAfterExitingFullScreen = YES;
+            [sender toggleFullScreen:nil];
+        }
+        return NO;
+    }
+    return YES;
+}
+
+- (void)windowWillClose:(NSNotification *)notification {
+    if (notification.object == self.window) {
+        self.closeAfterExitingFullScreen = NO;
+        if (!self.quitting) {
+            self.workspaceClosed = YES;
+            [self checkpointWorkspace];
+        }
+    }
+}
+
+- (void)windowDidExitFullScreen:(NSNotification *)notification {
+    if (notification.object == self.window && self.closeAfterExitingFullScreen) {
+        self.closeAfterExitingFullScreen = NO;
+        if (!self.quitting) {
+            [self.window close];
+        }
+    }
+}
+
+- (void)windowDidFailToExitFullScreen:(NSWindow *)window {
+    if (window == self.window) {
+        self.closeAfterExitingFullScreen = NO;
+    }
+}
+
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)hasVisibleWindows {
-    [self showWorkspaceWindow];
+    if (!hasVisibleWindows || !self.window.isVisible || self.window.isMiniaturized) {
+        [self showWorkspaceWindow];
+    }
     return NO;
 }
 
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    if (self.workspaceClosed && !self.quitting && !self.window.isVisible && !self.window.isMiniaturized &&
+        !self.settingsWindow.isVisible) {
+        [self showWorkspaceWindow];
+    }
+}
+
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
-    return YES;
+    return NO;
 }
 
 - (BOOL)isWorkspaceURL:(NSURL *)url {
@@ -698,6 +782,9 @@ static NSDictionary<NSString *, NSString *> *localizedMenuStrings(NSString *loca
 
 - (void)showDownloadError:(NSError *)error {
     if (self.quitting) return;
+    if (!self.window.isVisible || self.window.isMiniaturized) {
+        [self showWorkspaceWindow];
+    }
     NSDictionary<NSString *, NSString *> *strings = [self currentMenuStrings];
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = strings[@"downloadErrorTitle"];
