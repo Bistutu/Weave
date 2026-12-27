@@ -53,6 +53,7 @@
 | 打开主题右键菜单 | <kbd>⇧</kbd> + <kbd>F10</kbd> | <kbd>Shift</kbd> + <kbd>F10</kbd> |
 | 打开双栏设置 | <kbd>⌘</kbd> + <kbd>,</kbd> | <kbd>Ctrl</kbd> + <kbd>,</kbd> |
 | 打开快捷键速查 / 关闭浮层 | <kbd>?</kbd> 或 <kbd>F1</kbd> / <kbd>Esc</kbd> | <kbd>?</kbd> 或 <kbd>F1</kbd> / <kbd>Esc</kbd> |
+| 关闭窗口（保持后台驻留）/ 最小化 / 彻底退出 | <kbd>⌘</kbd> + <kbd>W</kbd> · <kbd>⌘</kbd> + <kbd>M</kbd> · <kbd>⌘</kbd> + <kbd>Q</kbd> | <kbd>Alt</kbd> + <kbd>F4</kbd> |
 
 ---
 

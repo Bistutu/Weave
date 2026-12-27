@@ -7,10 +7,32 @@
 @property(nonatomic, strong) NSWindow *attachedSheet;
 @property(nonatomic, copy) NSString *title;
 @property(nonatomic) NSUInteger frontCount;
+@property(nonatomic, getter=isVisible) BOOL visible;
+@property(nonatomic, getter=isMiniaturized) BOOL miniaturized;
+@property(nonatomic) NSWindowStyleMask styleMask;
+@property(nonatomic) NSUInteger deminiaturizeCount;
+@property(nonatomic) NSUInteger closeCount;
+@property(nonatomic) NSUInteger toggleFullScreenCount;
 @end
 @implementation TestWindow
 - (void)makeKeyAndOrderFront:(id)sender {
     self.frontCount++;
+    self.visible = YES;
+}
+- (void)deminiaturize:(id)sender {
+    self.deminiaturizeCount++;
+    self.miniaturized = NO;
+}
+- (BOOL)makeFirstResponder:(NSResponder *)responder {
+    self.firstResponder = responder;
+    return YES;
+}
+- (void)close {
+    self.closeCount++;
+    self.visible = NO;
+}
+- (void)toggleFullScreen:(id)sender {
+    self.toggleFullScreenCount++;
 }
 @end
 
@@ -18,6 +40,7 @@
 @property(nonatomic, copy) NSURL *URL;
 @property(nonatomic, copy) NSString *command;
 @property(nonatomic, copy) NSDictionary *deepLink;
+@property(nonatomic) NSUInteger checkpointCount;
 @property(nonatomic, copy) void (^reply)(id, NSError *);
 @end
 @implementation TestWebView
@@ -32,6 +55,12 @@
     assert([source containsString:@"cancelable: true"]);
     self.reply = completion;
 }
+- (void)evaluateJavaScript:(NSString *)source completionHandler:(void (^)(id, NSError *))completion {
+    if ([source containsString:@"parallel:checkpoint"]) {
+        self.checkpointCount++;
+    }
+    if (completion) completion(nil, nil);
+}
 @end
 
 @interface TestApplication : NSObject
@@ -42,6 +71,7 @@
 @property(nonatomic, strong) id lastTarget;
 @property(nonatomic) SEL lastAction;
 @property(nonatomic) NSUInteger fallbackCount;
+@property(nonatomic) NSUInteger activateCount;
 @end
 @implementation TestApplication
 - (id)targetForAction:(SEL)action to:(id)target from:(id)sender {
@@ -53,6 +83,9 @@
     self.lastTarget = target;
     self.fallbackCount++;
     return YES;
+}
+- (void)activate {
+    self.activateCount++;
 }
 @end
 
@@ -163,8 +196,13 @@ static void checkMenuLocalization(void) {
     assert([[viewMenuEn itemAtIndex:2].title isEqualToString:@"Fit to Canvas"]);
     assert([[viewMenuEn itemAtIndex:3].title isEqualToString:@"Actual Size"]);
     assert([winMenuEn.title isEqualToString:@"Window"]);
+    assert(winMenuEn.numberOfItems == 4);
     assert([[winMenuEn itemAtIndex:0].title isEqualToString:@"Close Window"]);
     assert([[winMenuEn itemAtIndex:1].title isEqualToString:@"Minimize"]);
+    assert([winMenuEn itemAtIndex:2].isSeparatorItem);
+    assert([[winMenuEn itemAtIndex:3].title isEqualToString:@"Show Main Window"]);
+    assert([winMenuEn itemAtIndex:3].action == @selector(showWorkspaceWindow:));
+    assert([winMenuEn itemAtIndex:3].target == launcher);
 
     // Dynamically switch to Simplified Chinese native menu bar.
     [launcher applyMenuLocale:@"zh-CN" persist:NO];
@@ -188,8 +226,13 @@ static void checkMenuLocalization(void) {
     assert([[viewMenuZh itemAtIndex:0].title isEqualToString:@"放大画布"]);
     assert([[viewMenuZh itemAtIndex:2].title isEqualToString:@"适应画布"]);
     assert([winMenuZh.title isEqualToString:@"窗口"]);
+    assert(winMenuZh.numberOfItems == 4);
     assert([[winMenuZh itemAtIndex:0].title isEqualToString:@"关闭窗口"]);
     assert([[winMenuZh itemAtIndex:1].title isEqualToString:@"最小化"]);
+    assert([winMenuZh itemAtIndex:2].isSeparatorItem);
+    assert([[winMenuZh itemAtIndex:3].title isEqualToString:@"显示主窗口"]);
+    assert([winMenuZh itemAtIndex:3].action == @selector(showWorkspaceWindow:));
+    assert([winMenuZh itemAtIndex:3].target == launcher);
 
     // Unknown locale does not overwrite active locale.
     [launcher applyMenuLocale:@"de-DE" persist:NO];
@@ -197,11 +240,197 @@ static void checkMenuLocalization(void) {
     launcher.settingsWindow = nil;
 }
 
+static void checkWindowCloseAndReopen(void) {
+    TestApplication *app = [TestApplication new];
+    NSApp = (NSApplication *)app;
+    TestWindow *win = [TestWindow new];
+    TestWindow *settingsWin = [TestWindow new];
+    TestWebView *web = [TestWebView new];
+    web.URL = [NSURL URLWithString:@"http://127.0.0.1:47633/?desktop=1"];
+    ParallelLauncher *launcher = [ParallelLauncher new];
+    launcher.address = [NSURL URLWithString:@"http://127.0.0.1:47633"];
+    launcher.window = (NSWindow *)win;
+    launcher.settingsWindow = (NSWindow *)settingsWin;
+    launcher.webView = (WKWebView *)web;
+    win.visible = YES;
+
+    // Closing the main window keeps the app and WeaveCore alive.
+    assert(![launcher applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app]);
+
+    // Normal main-window close sets workspaceClosed and triggers a checkpoint.
+    assert([launcher windowShouldClose:(NSWindow *)win]);
+    [launcher windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:win]];
+    win.visible = NO;
+    assert(launcher.workspaceClosed);
+    assert(web.checkpointCount == 1);
+
+    // Closing the Settings window does not mark the workspace closed or checkpoint it.
+    launcher.workspaceClosed = NO;
+    [launcher windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:settingsWin]];
+    assert(!launcher.workspaceClosed);
+    assert(web.checkpointCount == 1);
+
+    // Dock click reopens a closed main window, clears workspaceClosed, focuses webView, and activates the app.
+    launcher.workspaceClosed = YES;
+    win.visible = NO;
+    win.firstResponder = nil;
+    assert(![launcher applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:NO]);
+    assert(!launcher.workspaceClosed);
+    assert(win.isVisible);
+    assert(win.frontCount == 1);
+    assert(win.firstResponder == (NSResponder *)web);
+    assert(app.activateCount == 1);
+
+    // Cmd+Tab (applicationDidBecomeActive:) reopens only when workspaceClosed and neither Settings nor quitting intervenes.
+    launcher.workspaceClosed = YES;
+    win.visible = NO;
+    settingsWin.visible = NO;
+    [launcher applicationDidBecomeActive:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification object:app]];
+    assert(!launcher.workspaceClosed);
+    assert(win.isVisible);
+    assert(win.frontCount == 2);
+    assert(app.activateCount == 2);
+
+    launcher.workspaceClosed = YES;
+    win.visible = NO;
+    settingsWin.visible = YES;
+    [launcher applicationDidBecomeActive:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification object:app]];
+    assert(launcher.workspaceClosed);
+    assert(!win.isVisible);
+    assert(win.frontCount == 2);
+
+    launcher.workspaceClosed = NO;
+    win.visible = NO;
+    win.miniaturized = YES;
+    settingsWin.visible = NO;
+    [launcher applicationDidBecomeActive:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification object:app]];
+    assert(!win.isVisible);
+    assert(win.isMiniaturized);
+    assert(win.deminiaturizeCount == 0);
+    assert(win.frontCount == 2);
+
+    launcher.workspaceClosed = YES;
+    win.visible = NO;
+    win.miniaturized = NO;
+    launcher.quitting = YES;
+    [launcher applicationDidBecomeActive:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification object:app]];
+    assert(launcher.workspaceClosed);
+    assert(!win.isVisible);
+    assert(win.frontCount == 2);
+    launcher.quitting = NO;
+
+    // Dock click deminiaturizes a minimized main window and brings it to front.
+    launcher.workspaceClosed = NO;
+    win.visible = NO;
+    win.miniaturized = YES;
+    assert(![launcher applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:NO]);
+    assert(!win.isMiniaturized);
+    assert(win.deminiaturizeCount == 1);
+    assert(win.isVisible);
+    assert(win.frontCount == 3);
+    assert(app.activateCount == 3);
+
+    // Dock click with an already-visible main window (Settings on top) does not steal focus.
+    settingsWin.visible = YES;
+    assert(![launcher applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:YES]);
+    assert(win.frontCount == 3);
+    assert(app.activateCount == 3);
+
+    // Dock click with Settings visible but main window closed still reopens the main window.
+    launcher.workspaceClosed = YES;
+    win.visible = NO;
+    assert(![launcher applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:YES]);
+    assert(!launcher.workspaceClosed);
+    assert(win.isVisible);
+    assert(win.frontCount == 4);
+    assert(app.activateCount == 4);
+
+    // Window -> Show Main Window action reopens closed and minimized states.
+    launcher.workspaceClosed = YES;
+    win.visible = NO;
+    [launcher showWorkspaceWindow:nil];
+    assert(!launcher.workspaceClosed);
+    assert(win.isVisible);
+    assert(win.frontCount == 5);
+    assert(app.activateCount == 5);
+
+    win.visible = NO;
+    win.miniaturized = YES;
+    [launcher showWorkspaceWindow:nil];
+    assert(!win.isMiniaturized);
+    assert(win.deminiaturizeCount == 2);
+    assert(win.isVisible);
+    assert(win.frontCount == 6);
+    assert(app.activateCount == 6);
+
+    // workspaceCommand: reopens a closed main window for workspace commands, but not for settings.
+    launcher.workspaceClosed = YES;
+    win.visible = NO;
+    NSMenuItem *settingsItem = [[NSMenuItem alloc] init];
+    settingsItem.representedObject = @"settings";
+    [launcher workspaceCommand:settingsItem];
+    assert([web.command isEqualToString:@"settings"]);
+    assert(launcher.workspaceClosed);
+    assert(!win.isVisible);
+    assert(win.frontCount == 6);
+    web.reply = nil;
+
+    NSMenuItem *newTaskItem = [[NSMenuItem alloc] init];
+    newTaskItem.representedObject = @"newTask";
+    [launcher workspaceCommand:newTaskItem];
+    assert([web.command isEqualToString:@"newTask"]);
+    assert(!launcher.workspaceClosed);
+    assert(win.isVisible);
+    assert(win.frontCount == 7);
+    web.reply = nil;
+
+    // Full-screen close exits fullscreen first (idempotently), handles failure, and closes after exit.
+    win.styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullScreen;
+    assert(![launcher windowShouldClose:(NSWindow *)win]);
+    assert(launcher.closeAfterExitingFullScreen);
+    assert(win.toggleFullScreenCount == 1);
+    assert(![launcher windowShouldClose:(NSWindow *)win]);
+    assert(launcher.closeAfterExitingFullScreen);
+    assert(win.toggleFullScreenCount == 1);
+
+    [launcher windowDidFailToExitFullScreen:(NSWindow *)win];
+    assert(!launcher.closeAfterExitingFullScreen);
+    assert(win.closeCount == 0);
+    assert(win.isVisible);
+
+    assert(![launcher windowShouldClose:(NSWindow *)win]);
+    assert(launcher.closeAfterExitingFullScreen);
+    assert(win.toggleFullScreenCount == 2);
+    [launcher windowDidExitFullScreen:[NSNotification notificationWithName:NSWindowDidExitFullScreenNotification object:win]];
+    assert(!launcher.closeAfterExitingFullScreen);
+    assert(win.closeCount == 1);
+    assert(!win.isVisible);
+
+    // Quitting while closing clears closeAfterExitingFullScreen without marking workspaceClosed or checkpointing again.
+    launcher.workspaceClosed = NO;
+    launcher.closeAfterExitingFullScreen = YES;
+    launcher.quitting = YES;
+    [launcher windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:win]];
+    assert(!launcher.closeAfterExitingFullScreen);
+    assert(!launcher.workspaceClosed);
+    assert(web.checkpointCount == 1);
+
+    // Quitting before exiting fullscreen suppresses the deferred close.
+    launcher.closeAfterExitingFullScreen = YES;
+    [launcher windowDidExitFullScreen:[NSNotification notificationWithName:NSWindowDidExitFullScreenNotification object:win]];
+    assert(!launcher.closeAfterExitingFullScreen);
+    assert(win.closeCount == 1);
+    launcher.quitting = NO;
+
+    NSApp = nil;
+}
+
 int main(void) {
     @autoreleasepool {
         checkWorkspaceArguments();
         checkDeepLinks();
         checkMenuLocalization();
+        checkWindowCloseAndReopen();
         TestApplication *app = [TestApplication new];
         NSApp = (NSApplication *)app;
         TestWindow *mainWindow = [TestWindow new];

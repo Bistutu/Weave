@@ -53,6 +53,7 @@ Press <kbd>?</kbd> or <kbd>F1</kbd> anywhere inside Weave (outside text inputs) 
 | Open topic context menu | <kbd>⇧</kbd> + <kbd>F10</kbd> | <kbd>Shift</kbd> + <kbd>F10</kbd> |
 | Open Settings | <kbd>⌘</kbd> + <kbd>,</kbd> | <kbd>Ctrl</kbd> + <kbd>,</kbd> |
 | Shortcut guide / Dismiss overlay | <kbd>?</kbd> or <kbd>F1</kbd> / <kbd>Esc</kbd> | <kbd>?</kbd> or <kbd>F1</kbd> / <kbd>Esc</kbd> |
+| Close window (keep running in Dock) / Minimize / Quit | <kbd>⌘</kbd> + <kbd>W</kbd> · <kbd>⌘</kbd> + <kbd>M</kbd> · <kbd>⌘</kbd> + <kbd>Q</kbd> | <kbd>Alt</kbd> + <kbd>F4</kbd> |
 
 ---
 
